@@ -259,6 +259,17 @@ func TestAgentAdditionMasterMultiplexesSingleAuthenticationAcrossSteps(t *testin
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("ssh client not installed")
 	}
+	root, err := os.MkdirTemp(".", ".add-mux-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("TMPDIR", root)
+
 	public, _, _, err := device.Generate("MuxAgent")
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +294,7 @@ func TestAgentAdditionMasterMultiplexesSingleAuthenticationAcrossSteps(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyPath := filepath.Join(t.TempDir(), "operator-key")
+	keyPath := filepath.Join(root, "operator-key")
 	if err := secure.Create(keyPath, pem.EncodeToMemory(privatePEM)); err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +424,10 @@ func TestAgentAdditionMasterMultiplexesSingleAuthenticationAcrossSteps(t *testin
 
 	port := endpoint.Addr().(*net.TCPAddr).Port
 	target := additionTarget{Host: "127.0.0.1", Port: port, User: "worker", Name: "MuxAgent", IdentityFile: keyPath}
-	evidenceDir := t.TempDir()
+	evidenceDir := filepath.Join(root, "evidence")
+	if err := secure.Dir(evidenceDir); err != nil {
+		t.Fatal(err)
+	}
 	address := net.JoinHostPort(target.Host, strconv.Itoa(port))
 	if err := secure.Create(filepath.Join(evidenceDir, "known_hosts"),
 		[]byte(knownhosts.Line([]string{address}, hostSigner.PublicKey())+"\n")); err != nil {
@@ -429,7 +443,7 @@ func TestAgentAdditionMasterMultiplexesSingleAuthenticationAcrossSteps(t *testin
 		t.Fatal(err)
 	}
 
-	diagFile, err := os.CreateTemp(t.TempDir(), "diag-")
+	diagFile, err := os.CreateTemp(root, "diag-")
 	if err != nil {
 		t.Fatal(err)
 	}
