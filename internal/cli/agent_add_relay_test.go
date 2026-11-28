@@ -360,16 +360,22 @@ func TestAgentAdditionMasterMultiplexesSingleAuthenticationAcrossSteps(t *testin
 							}
 							_ = req.Reply(true, nil)
 							if strings.Contains(payload.Command, "fdn-ready") {
-								_, _ = io.WriteString(channel, "fdn-ready\n")
-								_, _ = io.Copy(io.Discard, channel)
-								_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+								shCmd := exec.Command("/bin/sh", "-c", payload.Command)
+								shCmd.Stdin = channel
+								shCmd.Stdout = channel
+								shCmd.Stderr = channel.Stderr()
+								var status uint32
+								if err := shCmd.Run(); err != nil {
+									status = 1
+								}
+								_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
 								return
 							}
 							remoteCommands.Add(1)
 							var resp any
 							switch {
 							case strings.Contains(payload.Command, "--version"):
-								resp = map[string]any{"version": "0.3.64", "commit": commit, "api_version": domain.APIVersion, "schema_version": domain.SchemaVersion}
+								resp = map[string]any{"version": "0.3.65", "commit": commit, "api_version": domain.APIVersion, "schema_version": domain.SchemaVersion}
 							case strings.Contains(payload.Command, " prepare --name "):
 								resp = public
 							case strings.Contains(payload.Command, " service install "):
@@ -403,7 +409,7 @@ func TestAgentAdditionMasterMultiplexesSingleAuthenticationAcrossSteps(t *testin
 	_, file, _ := operationCLIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/upgrades/context":
-			diagnosticsEnvelope(t, w, domain.UpgradeContext{InstanceID: instance, Version: "0.3.64", Commit: commit}, nil)
+			diagnosticsEnvelope(t, w, domain.UpgradeContext{InstanceID: instance, Version: "0.3.65", Commit: commit}, nil)
 		case "/v1/identity/register":
 			diagnosticsEnvelope(t, w, domain.AgentIdentity{AgentID: agentID, InstanceID: instance, RequestID: public.RequestID, Generation: 1, State: "registered"}, nil)
 		case "/local/profile":
@@ -437,7 +443,7 @@ func TestAgentAdditionMasterMultiplexesSingleAuthenticationAcrossSteps(t *testin
 		OperationID: a.operation, FounderID: res.client.Credential.AgentID, InstanceID: instance,
 		Target: target, Stage: "installed", Installed: true, Directory: evidenceDir,
 		Home: "/home/worker", UID: 1001, GID: 1001,
-		Release: domain.UpgradeRelease{Version: "0.3.64", Commit: commit, Platform: "linux-amd64"},
+		Release: domain.UpgradeRelease{Version: "0.3.65", Commit: commit, Platform: "linux-amd64"},
 	}
 	if err := res.state.Put(context.Background(), "agent-add:"+a.operation, saved); err != nil {
 		t.Fatal(err)
