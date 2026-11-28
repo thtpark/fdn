@@ -277,12 +277,20 @@ func (a *app) addAgentWith(ctx context.Context, r *resources, target additionTar
 		additionNote(diagnostic, "==> [1/6] Connecting to %s@%s:%d (verify SSH host key and sign in once)...",
 			target.User, target.Host, target.Port)
 		args := additionSSHControl(target, knownHosts, socket, true, firstConnect)
+		authSock := os.Getenv("SSH_AUTH_SOCK")
+		if target.IdentityFile == "" && authSock == "" {
+			args = append([]string{
+				"-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+				"-o", "PubkeyAuthentication=no",
+				"-o", "PreferredAuthentications=keyboard-interactive,password",
+			}, args...)
+		}
 		if proxy != "" {
 			args = append([]string{"-o", "ProxyCommand=" + proxy, "-o", "ProxyUseFdpass=no"}, args...)
 		}
-		args = append(args, "/bin/sh -c 'printf fdn-ready\\n && cat >/dev/null'")
+		args = append(args, "/bin/sh -c "+additionQuote("echo fdn-ready && cat >/dev/null"))
 		env := process.Environment()
-		if authSock := os.Getenv("SSH_AUTH_SOCK"); authSock != "" {
+		if authSock != "" {
 			env = append(env, "SSH_AUTH_SOCK="+authSock)
 		}
 		closer, err := process.StartSession(ctx, process.Spec{
