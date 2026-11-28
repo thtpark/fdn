@@ -147,20 +147,56 @@ func additionFounder(ctx context.Context, r *resources) error {
 func additionQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 
 func additionSSH(target additionTarget, known string, first bool) []string {
+	return additionSSHControl(target, known, "", false, first)
+}
+
+func additionSSHControl(target additionTarget, known, controlSocket string, master, first bool) []string {
 	check := "yes"
 	if first {
 		check = "ask"
+	}
+	controlMaster, controlPath := "no", "none"
+	if controlSocket != "" {
+		controlPath = controlSocket
+		if master {
+			controlMaster = "yes"
+		}
 	}
 	args := []string{"-F", "/dev/null", "-T", "-p", strconv.Itoa(target.Port), "-l", target.User,
 		"-o", "StrictHostKeyChecking=" + check, "-o", "UserKnownHostsFile=" + known,
 		"-o", "GlobalKnownHostsFile=/dev/null", "-o", "UpdateHostKeys=no",
 		"-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
-		"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=15",
+		"-o", "ControlMaster=" + controlMaster, "-o", "ControlPath=" + controlPath, "-o", "ConnectTimeout=15",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"}
 	if target.IdentityFile != "" {
 		args = append(args, "-o", "IdentitiesOnly=yes", "-i", target.IdentityFile)
 	}
+	if controlSocket != "" && !master {
+		args = append(args, "-o", "BatchMode=yes")
+	}
 	return append(args, target.Host)
+}
+
+func newAdditionControlSocket() (string, string, error) {
+	if dir, err := os.MkdirTemp("", "fdn-add-"); err == nil {
+		socket := filepath.Join(dir, "s")
+		if len(socket)+20 < 104 {
+			return dir, socket, nil
+		}
+		_ = os.RemoveAll(dir)
+	}
+	dir, err := os.MkdirTemp("/tmp", "fdn-add-")
+	if err != nil {
+		return "", "", err
+	}
+	return dir, filepath.Join(dir, "s"), nil
+}
+
+func additionNote(diagnostic *os.File, format string, args ...any) {
+	if diagnostic == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(diagnostic, format+"\n", args...)
 }
 
 func (a *app) addAgentWith(ctx context.Context, r *resources, target additionTarget, catalog upgrade.Catalog, runner process.Runner, input, diagnostic *os.File) (_ any, err error) {
@@ -213,12 +249,69 @@ func (a *app) addAgentWith(ctx context.Context, r *resources, target additionTar
 		}
 		proxy = additionProxyCommand(executable, configuration, a.operation, a.timeout)
 	}
+	knownHosts := filepath.Join(saved.Directory, "known_hosts")
+	_, useMaster := runner.(process.Native)
+	var controlDir, controlSocket string
+	var closeMaster func() error
+	defer func() {
+		if closeMaster != nil {
+			_ = closeMaster()
+		}
+		if controlDir != "" {
+			_ = os.RemoveAll(controlDir)
+		}
+	}()
+	ensureMaster := func(first bool) error {
+		if !useMaster || controlSocket != "" {
+			return nil
+		}
+		dir, socket, err := newAdditionControlSocket()
+		if err != nil {
+			return err
+		}
+		controlDir = dir
+		firstConnect := first
+		if info, statErr := os.Stat(knownHosts); statErr == nil && info.Size() > 0 {
+			firstConnect = false
+		}
+		additionNote(diagnostic, "==> [1/6] Connecting to %s@%s:%d (verify SSH host key and sign in once)...",
+			target.User, target.Host, target.Port)
+		args := additionSSHControl(target, knownHosts, socket, true, firstConnect)
+		if proxy != "" {
+			args = append([]string{"-o", "ProxyCommand=" + proxy, "-o", "ProxyUseFdpass=no"}, args...)
+		}
+		args = append(args, "/bin/sh -c 'printf fdn-ready\\n && cat >/dev/null'")
+		env := process.Environment()
+		if authSock := os.Getenv("SSH_AUTH_SOCK"); authSock != "" {
+			env = append(env, "SSH_AUTH_SOCK="+authSock)
+		}
+		closer, err := process.StartSession(ctx, process.Spec{
+			Path: "ssh", Args: args, Stderr: diagnostic, Terminal: input, Env: env,
+		}, "fdn-ready\n")
+		if err != nil {
+			_ = os.RemoveAll(controlDir)
+			controlDir = ""
+			return domain.Fail(domain.Unavailable, "SSH authentication or host-key verification failed before target changes; check the message above and retry")
+		}
+		controlSocket, closeMaster = socket, closer
+		return nil
+	}
 	call := func(script string, body io.Reader, first bool) ([]byte, error) {
 		if err := additionFounder(ctx, r); err != nil {
 			return nil, err
 		}
+		if err := ensureMaster(first); err != nil {
+			return nil, err
+		}
 		output := process.NewBuffer(domain.MaxBody)
-		args := additionSSH(target, filepath.Join(saved.Directory, "known_hosts"), first)
+		var args []string
+		callTerminal := input
+		if controlSocket != "" {
+			args = additionSSHControl(target, knownHosts, controlSocket, false, false)
+			callTerminal = nil
+		} else {
+			args = additionSSH(target, knownHosts, first)
+		}
 		if proxy != "" {
 			args = append([]string{"-o", "ProxyCommand=" + proxy, "-o", "ProxyUseFdpass=no"}, args...)
 		}
@@ -228,7 +321,7 @@ func (a *app) addAgentWith(ctx context.Context, r *resources, target additionTar
 			env = append(env, "SSH_AUTH_SOCK="+socket)
 		}
 		if err := runner.Run(ctx, process.Spec{Path: "ssh", Args: args, Stdin: body,
-			Stdout: output, Stderr: diagnostic, Terminal: input, Env: env}); err != nil {
+			Stdout: output, Stderr: diagnostic, Terminal: callTerminal, Env: env}); err != nil {
 			return nil, domain.Fail(domain.Unavailable, "SSH addition step failed; inspect the protected terminal and retained operation before continuing")
 		}
 		return output.Bytes()
@@ -243,14 +336,40 @@ func (a *app) addAgentWith(ctx context.Context, r *resources, target additionTar
 		return call(script, body, false)
 	}
 	if saved.Stage == "created" {
+		if err := ensureMaster(true); err != nil {
+			return nil, err
+		}
+		additionNote(diagnostic, "==> [2/6] Inspecting target OS, account, and user service manager...")
 		facts, err := call(`set -eu
-test "$(id -u)" -ne 0
-test -d "$HOME" && test ! -L "$HOME"
-test ! -e "$HOME/.foundation" && test ! -L "$HOME/.foundation"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "Error: target SSH user must not be root." >&2
+  exit 6
+fi
+if [ ! -d "$HOME" ] || [ -L "$HOME" ]; then
+  echo "Error: target HOME ($HOME) must be an existing non-symlink directory." >&2
+  exit 6
+fi
+if [ -e "$HOME/.foundation" ] || [ -L "$HOME/.foundation" ]; then
+  echo "Error: $HOME/.foundation already exists on target; clean up any aborted unenrolled directory or inspect the existing installation first." >&2
+  exit 6
+fi
 case "$(uname -s)" in
-Linux) systemctl --user show-environment >/dev/null ;;
-Darwin) launchctl print "gui/$(id -u)" >/dev/null ;;
-*) exit 6 ;;
+Linux)
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "Error: Linux user $(id -un) has no active systemd --user manager (enable loginctl enable-linger)." >&2
+    exit 6
+  fi
+  ;;
+Darwin)
+  if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+    echo "Error: macOS user $(id -un) has no active GUI login domain; sign into the Mac desktop as $(id -un) first." >&2
+    exit 6
+  fi
+  ;;
+*)
+  echo "Error: unsupported target OS $(uname -s)." >&2
+  exit 6
+  ;;
 esac
 printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HOME"
 `, nil, true)
@@ -260,10 +379,14 @@ printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HO
 		if err := saved.setFacts(facts); err != nil {
 			return nil, err
 		}
+		additionNote(diagnostic, "    Verified %s user %s (uid %d, home %s).",
+			saved.Release.Platform, target.User, saved.UID, saved.Home)
 		authority, err := api.Call[domain.UpgradeContext](ctx, r.client, "GET", "/v1/upgrades/context", nil)
 		if err != nil {
 			return nil, err
 		}
+		additionNote(diagnostic, "==> [3/6] Checking published Foundation v%s release (%s)...",
+			authority.Version, saved.Release.Platform)
 		release, err := catalog.Published(ctx, authority.Version, saved.Release.Platform)
 		if err != nil {
 			if domain.AsFault(err).Code == domain.Prerequisite {
@@ -296,6 +419,8 @@ printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HO
 	cli := binary("agent-cli") + " --config " + additionQuote(workerConfig)
 	marker := "test \"$(cat " + additionQuote(filepath.Join(root, "addition-operation")) + ")\" = " + additionQuote(a.operation) + "\n"
 	if saved.Stage == "inspected" {
+		additionNote(diagnostic, "==> [4/6] Downloading, verifying, and installing Foundation v%s into %s...",
+			saved.Release.Version, root)
 		archive, err := additionArchive(ctx, catalog, saved)
 		if err != nil {
 			return nil, err
@@ -313,6 +438,8 @@ printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HO
 		}
 	}
 	if saved.Stage == "installed" {
+		additionNote(diagnostic, "==> [5/6] Preparing fresh device keys and registering %s on Foundation...",
+			target.Name)
 		data, err := call(binary("agent-cli")+" --version", nil, false)
 		if err != nil {
 			return nil, err
@@ -398,6 +525,7 @@ printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HO
 	}
 	profilePath, optionsPath := filepath.Join(root, "public-profile.json"), filepath.Join(root, "services.json")
 	if saved.Stage == "registered" {
+		additionNote(diagnostic, "==> [6/6] Installing native services and verifying live connection...")
 		profileScript, err := additionJSON(profilePath, profile)
 		if err != nil {
 			return nil, err
@@ -452,6 +580,7 @@ printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HO
 	if err := save(); err != nil {
 		return nil, err
 	}
+	additionNote(diagnostic, "==> %s (%s) is installed, enrolled, and connected!", target.Name, saved.Identity.AgentID)
 	return saved, nil
 }
 
