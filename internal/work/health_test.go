@@ -280,3 +280,36 @@ func TestWorkerHealthFiltersProviderMetadataAndExposesOldFences(t *testing.T) {
 		t.Fatal("session fence was hidden or private session reference leaked", health)
 	}
 }
+
+func TestWorkerHealthRecordsProviderFailureStageAndStreamingDeadlineExtension(t *testing.T) {
+	ctx := context.Background()
+	engine, now := healthEngine(t)
+	if err := engine.beginHealth(ctx, engine.Config); err != nil {
+		t.Fatal(err)
+	}
+	launch := Launch{Phase: "message", Message: &domain.Message{ID: "message_stream_test"}}
+	if err := engine.phaseHealth(ctx, "invoking", &launch, "invocation_stream_test", 300, true); err != nil {
+		t.Fatal(err)
+	}
+	*now += 120
+	extended := engine.Now().Add(480 * 1e9)
+	if err := engine.extendInvocationDeadline(ctx, "invocation_stream_test", extended); err != nil {
+		t.Fatal(err)
+	}
+	live := readHealth(t, engine)
+	if live.DeadlineAt != extended.UTC().Unix() || live.LastProgressAt != *now {
+		t.Fatalf("expected streaming progress to extend deadline and last_progress_at, got %+v", live)
+	}
+
+	stagedErr := provider.FailProviderStage(provider.StageProtocol, "Antigravity returned a malformed ACP frame")
+	if err := engine.finishHealth(ctx, Status{State: "blocked", Mode: "ai"}, stagedErr); err != nil {
+		t.Fatal(err)
+	}
+	blocked := readHealth(t, engine)
+	if blocked.Phase != "blocked" || blocked.Blocker != string(provider.StageProtocol) {
+		t.Fatalf("expected specific provider failure stage blocker, got %+v", blocked)
+	}
+	if err := domain.ValidateWorkerHealth(*blocked); err != nil {
+		t.Fatalf("staged blocker failed ValidateWorkerHealth: %v", err)
+	}
+}

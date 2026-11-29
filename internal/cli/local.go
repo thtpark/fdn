@@ -36,6 +36,8 @@ func (a *app) localCommand(ctx context.Context, r *resources, group string, args
 			var patch struct {
 				PollSeconds              *int              `json:"poll_seconds"`
 				InvocationTimeoutSeconds *int              `json:"invocation_timeout_seconds"`
+				InvocationStallSeconds   *int              `json:"invocation_stall_seconds"`
+				PlanningModel            *string           `json:"planning_model"`
 				ResearchIntervalHours    *int              `json:"research_interval_hours"`
 				AutomaticProviderUpdates *bool             `json:"automatic_provider_updates"`
 				AllowWorkspaceTools      *bool             `json:"allow_workspace_tools"`
@@ -60,6 +62,12 @@ func (a *app) localCommand(ctx context.Context, r *resources, group string, args
 			}
 			if patch.InvocationTimeoutSeconds != nil {
 				c.InvocationTimeoutSeconds = *patch.InvocationTimeoutSeconds
+			}
+			if patch.InvocationStallSeconds != nil {
+				c.InvocationStallSeconds = *patch.InvocationStallSeconds
+			}
+			if patch.PlanningModel != nil {
+				c.PlanningModel = *patch.PlanningModel
 			}
 			if patch.ResearchIntervalHours != nil {
 				c.ResearchIntervalHours = *patch.ResearchIntervalHours

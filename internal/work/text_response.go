@@ -31,6 +31,7 @@ type TextResponseBlock struct {
 	CreatedAt  int64  `json:"created_at"`
 	ResolvedAt int64  `json:"resolved_at,omitempty"`
 	Failure    string `json:"failure,omitempty"`
+	Stage      string `json:"stage,omitempty"`
 	Attempts   int    `json:"attempts,omitempty"`
 	RetryAt    int64  `json:"retry_at,omitempty"`
 }
@@ -221,8 +222,12 @@ func (e *Engine) textResponseBlocked(ctx context.Context, c config.Worker, launc
 	if block.State != "blocked" {
 		return domain.Fail(domain.Prerequisite, "unknown retained text-response fence state")
 	}
+	blocker := "work-prerequisite"
+	if provider.ValidFailureStage(block.Stage) {
+		blocker = block.Stage
+	}
 	_, helpErr := e.requestPermission(ctx, c, launch.Task, "text-response:"+block.JournalID, "provider-response")
-	return textResponseFenced{errors.Join(domain.Fail(domain.Prerequisite, "failed tool-disabled review retained in "+block.JournalID+"; exact local work recover is required before repeating this source"), helpErr, e.blockHealth(ctx, "work-prerequisite"))}
+	return textResponseFenced{errors.Join(domain.Fail(domain.Prerequisite, "failed tool-disabled review retained in "+block.JournalID+"; exact local work recover is required before repeating this source"), helpErr, e.blockHealth(ctx, blocker))}
 }
 
 func (e *Engine) rejectTextResponse(ctx context.Context, journal *local.Journal, launch Launch, cause error) error {
@@ -230,12 +235,12 @@ func (e *Engine) rejectTextResponse(ctx context.Context, journal *local.Journal,
 		return cause
 	}
 	block := TextResponseBlock{Version: textResponseFormat, ActionHash: textActionHash(launch), JournalID: journal.ID, Phase: launch.Phase,
-		State: "blocked", CreatedAt: e.Now().UTC().Unix()}
+		State: "blocked", Stage: string(provider.StageReplyInvalid), CreatedAt: e.Now().UTC().Unix()}
 	if launch.Task != nil {
 		block.TaskID = launch.Task.ID
 	}
 	journal.State, journal.TextActionHash = "reply-rejected", block.ActionHash
-	journal.Problem = "provider response violated the tool-disabled phase contract; original reply retained and this action requires exact local retry recovery"
+	journal.Problem = "provider response violated the tool-disabled phase contract (provider-reply-invalid); original reply retained and this action requires exact local retry recovery"
 	if err := e.State.SaveTextResponse(ctx, *journal, block.ActionHash, block); err != nil {
 		return errors.Join(cause, err)
 	}
@@ -244,7 +249,7 @@ func (e *Engine) rejectTextResponse(ctx context.Context, journal *local.Journal,
 		return errors.Join(cause, err)
 	}
 	_, helpErr := e.requestPermission(ctx, c, launch.Task, "text-response:"+journal.ID, "provider-response")
-	return errors.Join(cause, helpErr)
+	return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, cause), helpErr)
 }
 
 func (e *Engine) recoverTextResponse(ctx context.Context, journal *local.Journal) error {

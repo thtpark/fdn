@@ -301,10 +301,14 @@ over another user's files. It never enrolls/authenticates or enables work.
 | `agent-cli service status` | Same local status, including `health`, without requiring network |
 
 Configuration patches accept only `poll_seconds` (1-3600),
-`invocation_timeout_seconds` (1-86400), `research_interval_hours` (12 or 24),
+`invocation_timeout_seconds` (1-86400), `invocation_stall_seconds` (0-86400),
+`planning_model` (optional safe model ID used for tool-disabled planning/message
+phases when no task model is pinned), `research_interval_hours` (12 or 24),
 `automatic_provider_updates`, `allow_workspace_tools`, `provider_paths`,
 `screens`, and `ssh`. Provider paths are absolute and only
 name codex/copilot/antigravity. Transport/provider-path changes require service restart.
+Streaming provider calls extend their initial deadline while frames actively
+arrive (up to the invocation/workspace ceiling) and fail early if output stalls.
 From 0.3.22, `allow_workspace_tools` is a retained legacy configuration slot,
 not an extra local permission gate. Fresh defaults are true; old false values
 do not block automatic owned project directories. Explicit binding disables,
@@ -522,11 +526,15 @@ OpenSSH may ask again for credentials on subsequent connections.
 The CLI checks the target OS/user/HOME and existing native user manager, refuses
 an existing `.foundation` installation, downloads the exact **published server
 version and commit** through the trusted release catalog, checks ZIP/manifest/
-archive contents, and installs under that same user's HOME. Fresh private keys
-are generated only on the target. Founder registers its signed public request,
-returns only the approved public profile, attaches the identity proxy/runner,
-and verifies the installed CLI source, both user services and the connected
-public AgentID. New workers retain the normal default **ai** mode; the command
+archive contents, and installs the canonical managed archive layout
+(`~/.foundation/lib/fdn/current` and `~/.foundation/bin/*` symlinks) under that
+same user's HOME. Fresh private keys are generated only on the target. Founder
+registers its signed public request, returns only the approved public profile,
+attaches the identity proxy/runner, provisions the user-scoped archive updater
+policy (`~/.foundation-updater/<name>/policy.json`) with its independent
+`org.foundation.maintenance.<name>` / `fdn-maintenance-<name>.service`
+`request-worker` receiver, and verifies the installed CLI source, native user
+services and the connected public AgentID. New workers retain the normal default **ai** mode; the command
 does not pause them or change existing automation/spending gates. Supported
 targets are Linux amd64/arm64 and macOS arm64 with their existing user manager/
 GUI login domain. There is no sudo, account creation, host-service/root policy
@@ -752,8 +760,10 @@ message/receipt evidence separately; do not treat a phase as lifecycle completio
 `work status`, `service status` and `agent-service status` include a local `health`
 snapshot: effective mode/provider/model, configured `preferred_provider` and
 timestamped authentication observation, phase/action/start/deadline, separate
-loop/progress clocks, pending report count, safe blockers and timestamped
-component problem codes. Idle polling/heartbeats are not task progress.
+loop/progress clocks, pending report count, safe blockers (including non-secret
+provider failure stages `provider-protocol-error`, `provider-reply-invalid`,
+`provider-stalled`, `provider-timeout-streaming` and `provider-process-failed`)
+and timestamped component problem codes. Idle polling/heartbeats are not task progress.
 Unknown/missing/stale data includes a reason and next inspection step, not a
 healthy fallback. A successful login exit is not authentication readiness.
 A worker can publish `invoking` with the matching action/deadline before the

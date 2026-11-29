@@ -59,12 +59,14 @@ type Worker struct {
 	Mode                     string            `json:"mode"`
 	Provider                 string            `json:"provider"`
 	Model                    string            `json:"model,omitempty"`
+	PlanningModel            string            `json:"planning_model,omitempty"`
 	ProviderPaths            map[string]string `json:"provider_paths"`
 	AutomaticProviderUpdates bool              `json:"automatic_provider_updates"`
 	WorkspaceRoot            string            `json:"workspace_root"`
 	AllowWorkspaceTools      bool              `json:"allow_workspace_tools"`
 	PollSeconds              int               `json:"poll_seconds"`
 	InvocationTimeoutSeconds int               `json:"invocation_timeout_seconds"`
+	InvocationStallSeconds   int               `json:"invocation_stall_seconds,omitempty"`
 	ResearchIntervalHours    int               `json:"research_interval_hours"`
 	VNCAddress               string            `json:"vnc_address,omitempty"`
 	VNCVerified              bool              `json:"vnc_verified,omitempty"`
@@ -190,12 +192,19 @@ func (c Worker) ValidateForOwner(ownerUID uint32) error {
 	if err := domain.CheckText(c.Model, "preferred model", 256, false); err != nil {
 		return err
 	}
+	if err := domain.CheckText(c.PlanningModel, "preferred planning model", 256, false); err != nil {
+		return err
+	}
+	if c.PlanningModel != "" && !domain.ValidModelID(c.PlanningModel) {
+		return domain.Fail(domain.Invalid, "preferred planning model must be a safe model identifier")
+	}
 	for name, path := range c.ProviderPaths {
 		if !domain.ValidProvider(name) || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
 			return domain.Fail(domain.Invalid, "provider paths must name supported adapters and absolute executables")
 		}
 	}
 	if c.PollSeconds < 1 || c.PollSeconds > 3600 || c.InvocationTimeoutSeconds < 1 || c.InvocationTimeoutSeconds > 86400 ||
+		c.InvocationStallSeconds < 0 || c.InvocationStallSeconds > 86400 ||
 		!slices.Contains([]int{12, 24}, c.ResearchIntervalHours) {
 		return domain.Fail(domain.Invalid, "invalid poll, execution timeout, or idle research interval (12 or 24 hours)")
 	}

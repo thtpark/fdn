@@ -434,9 +434,10 @@ printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HO
 			return nil, err
 		}
 		defer archive.Close()
-		script := "set -eu\numask 077\nmkdir -m 700 " + additionQuote(root) +
-			"\nprintf '%s' " + additionQuote(a.operation) + " > " + additionQuote(filepath.Join(root, "addition-operation")) +
-			"\ntar -xzf - -C " + additionQuote(root) + "\nchmod 700 " + additionQuote(filepath.Join(root, "bin")) + "\n"
+		script, err := saved.archiveInstallScript(a.operation)
+		if err != nil {
+			return nil, err
+		}
 		if _, err := native("installed", script, archive); err != nil {
 			return nil, err
 		}
@@ -542,9 +543,14 @@ printf '%s\n' "$(uname -s)" "$(uname -m)" "$(id -u)" "$(id -g)" "$(id -un)" "$HO
 		if err != nil {
 			return nil, err
 		}
+		maintenanceScript, err := saved.maintenanceInstallScript(options, identityConfig, workerConfig, optionsPath)
+		if err != nil {
+			return nil, err
+		}
 		script := "set -eu\numask 077\n" + marker + profileScript + optionsScript +
 			identity + " connect --profile " + additionQuote(profilePath) + " >&2\n" +
 			binary("agent-identity") + " service install --input " + additionQuote(optionsPath) + " --apply >&2\n" +
+			maintenanceScript +
 			"i=0\nuntil " + cli + " --timeout 5 connect >&2; do i=$((i + 1)); test \"$i\" -lt 15; sleep 1; done\n" +
 			cli + " doctor"
 		data, err := native("activated", script, nil)
@@ -694,6 +700,126 @@ func (s agentAddition) serviceOptions() (platform.IdentityServiceOptions, error)
 	}
 	_, err = platform.RenderIdentityServices(options)
 	return options, err
+}
+
+func (s agentAddition) archiveInstallScript(operationID string) (string, error) {
+	if s.Release.Version == "" || s.Release.Platform == "" {
+		return "", domain.Fail(domain.Invalid, "addition archive script requires a verified release version and platform")
+	}
+	root := filepath.Join(s.Home, ".foundation")
+	libDir := filepath.Join(root, "lib", "fdn")
+	releaseDir := filepath.Join(libDir, fmt.Sprintf("fdn-%s-%s", s.Release.Version, s.Release.Platform))
+	currentLink := filepath.Join(libDir, "current")
+	binDir := filepath.Join(root, "bin")
+
+	var b strings.Builder
+	b.WriteString("set -eu\numask 077\n")
+	b.WriteString("mkdir -m 700 " + additionQuote(root) + " " + additionQuote(filepath.Join(root, "lib")) + " " + additionQuote(libDir) + " " + additionQuote(releaseDir) + " " + additionQuote(binDir) + "\n")
+	b.WriteString("printf '%s' " + additionQuote(operationID) + " > " + additionQuote(filepath.Join(root, "addition-operation")) + "\n")
+	b.WriteString("tar -xzf - -C " + additionQuote(releaseDir) + "\n")
+	b.WriteString("chmod 755 " + additionQuote(releaseDir) + " " + additionQuote(filepath.Join(releaseDir, "bin")))
+	for _, name := range []string{"agent-cli", "agent-service", "agent-identity", "fdn-service"} {
+		b.WriteString(" " + additionQuote(filepath.Join(releaseDir, "bin", name)))
+	}
+	b.WriteString("\n")
+	b.WriteString("find " + additionQuote(filepath.Join(releaseDir, "guide")) + " -type d -exec chmod 755 {} +\n")
+	b.WriteString("find " + additionQuote(filepath.Join(releaseDir, "guide")) + " -type f -exec chmod 644 {} +\n")
+	if s.Release.BundleSHA256 != "" {
+		b.WriteString("printf '%s\\n' " + additionQuote(s.Release.BundleSHA256) + " > " + additionQuote(filepath.Join(releaseDir, "bundle.sha256")) + "\n")
+	}
+	b.WriteString("ln -s " + additionQuote(releaseDir) + " " + additionQuote(currentLink) + "\n")
+	for _, name := range []string{"agent-cli", "agent-service", "agent-identity", "fdn-service"} {
+		b.WriteString("ln -s " + additionQuote(filepath.Join(currentLink, "bin", name)) + " " + additionQuote(filepath.Join(binDir, name)) + "\n")
+	}
+	return b.String(), nil
+}
+
+func (s agentAddition) maintenancePolicyAndService(options platform.IdentityServiceOptions, identityConfig, workerConfig, optionsPath string) (upgrade.Policy, platform.Definition, error) {
+	if s.Identity == nil || s.Identity.AgentID == "" || s.InstanceID == "" {
+		return upgrade.Policy{}, platform.Definition{}, domain.Fail(domain.Invalid, "maintenance receiver requires a registered agent identity and instance")
+	}
+	root := filepath.Join(s.Home, ".foundation")
+	updaterBase := filepath.Join(s.Home, ".foundation-updater")
+	updaterDir := filepath.Join(updaterBase, options.Name)
+	policyPath := filepath.Join(updaterDir, "policy.json")
+	stateDir := filepath.Join(updaterDir, "state")
+	definitionPath := filepath.Join(s.Home, ".config", "systemd", "user", "fdn-maintenance-"+options.Name+".service")
+	if options.OS == "darwin" {
+		definitionPath = filepath.Join(s.Home, "Library", "LaunchAgents", "org.foundation.maintenance."+options.Name+".plist")
+	}
+	policy := upgrade.Policy{
+		Role:           "agent",
+		Name:           options.Name,
+		InstanceID:     s.InstanceID,
+		TargetID:       s.Identity.AgentID,
+		CAFile:         filepath.Join(root, "identity", "ca.pem"),
+		StateDir:       stateDir,
+		Method:         "archive",
+		Prefix:         root,
+		BinaryDir:      filepath.Join(root, "bin"),
+		User:           s.Target.User,
+		Home:           s.Home,
+		ConfigFile:     workerConfig,
+		IdentityConfig: identityConfig,
+		ServiceOptions: optionsPath,
+		BackupPaths: []string{
+			options.IdentityDefinition,
+			options.WorkerDefinition,
+			filepath.Join(root, "lib", "fdn"),
+		},
+	}
+	definition, err := platform.RenderMaintenanceService(platform.MaintenanceServiceOptions{
+		OS:            options.OS,
+		Name:          options.Name,
+		User:          s.Target.User,
+		UID:           s.UID,
+		GID:           s.GID,
+		Home:          s.Home,
+		Prefix:        root,
+		ServiceBinary: filepath.Join(root, "bin", "agent-service"),
+		PolicyFile:    policyPath,
+		StateDir:      stateDir,
+		Definition:    definitionPath,
+	})
+	return policy, definition, err
+}
+
+func (s agentAddition) maintenanceInstallScript(options platform.IdentityServiceOptions, identityConfig, workerConfig, optionsPath string) (string, error) {
+	policy, definition, err := s.maintenancePolicyAndService(options, identityConfig, workerConfig, optionsPath)
+	if err != nil {
+		return "", err
+	}
+	updaterBase := filepath.Join(s.Home, ".foundation-updater")
+	updaterDir := filepath.Dir(definitionPathForPolicy(policy))
+	policyPath := filepath.Join(updaterDir, "policy.json")
+	policyScript, err := additionJSON(policyPath, policy)
+	if err != nil {
+		return "", err
+	}
+	defDelimiter := "FDN_MAINT_" + domain.Hash(definition.Content)
+	var b strings.Builder
+	b.WriteString("mkdir -p -m 700 " + additionQuote(updaterBase) + " " + additionQuote(updaterDir) + " " + additionQuote(policy.StateDir) + "\n")
+	b.WriteString(policyScript)
+	b.WriteString("set -C\ncat > " + additionQuote(definition.Path) + " <<'" + defDelimiter + "'\n" + definition.Content + "\n" + defDelimiter + "\nset +C\n")
+	if options.OS == "darwin" {
+		target := "gui/" + strconv.Itoa(s.UID)
+		serviceTarget := target + "/org.foundation.maintenance." + options.Name
+		b.WriteString("if /bin/launchctl print " + additionQuote(serviceTarget) + " >/dev/null 2>&1; then\n")
+		b.WriteString("  /bin/launchctl kickstart " + additionQuote(serviceTarget) + " >&2\n")
+		b.WriteString("else\n")
+		b.WriteString("  /bin/launchctl bootstrap " + additionQuote(target) + " " + additionQuote(definition.Path) + " >&2\n")
+		b.WriteString("fi\n")
+	} else {
+		runtimeDir := "/run/user/" + strconv.Itoa(s.UID)
+		envPrefix := "XDG_RUNTIME_DIR=" + additionQuote(runtimeDir) + " DBUS_SESSION_BUS_ADDRESS=" + additionQuote("unix:path="+runtimeDir+"/bus") + " "
+		b.WriteString(envPrefix + "/usr/bin/systemctl --user daemon-reload >&2\n")
+		b.WriteString(envPrefix + "/usr/bin/systemctl --user enable --now " + additionQuote(filepath.Base(definition.Path)) + " >&2\n")
+	}
+	return b.String(), nil
+}
+
+func definitionPathForPolicy(policy upgrade.Policy) string {
+	return filepath.Join(filepath.Dir(policy.StateDir), "policy.json")
 }
 
 func additionArchive(ctx context.Context, catalog upgrade.Catalog, saved agentAddition) (*os.File, error) {
