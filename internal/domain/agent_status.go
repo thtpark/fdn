@@ -64,6 +64,16 @@ func SummarizeActivity(h WorkerHealth) ActivitySummary {
 			status.Text = "Waiting for provider permission"
 		case "provider-unavailable", "provider-model-unavailable":
 			status.Text = "Waiting for an available provider"
+		case "provider-protocol-error":
+			status.Text = "Blocked by provider protocol mismatch"
+		case "provider-reply-invalid":
+			status.Text = "Blocked by invalid provider reply"
+		case "provider-stalled":
+			status.Text = "Blocked after provider stalled"
+		case "provider-timeout-streaming":
+			status.Text = "Blocked after provider streaming timeout"
+		case "provider-process-failed":
+			status.Text = "Blocked after provider execution error"
 		case "approval-required":
 			status.Text = "Waiting for task approval"
 			if h.Activity == "retry" {

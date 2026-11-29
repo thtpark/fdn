@@ -53,7 +53,9 @@ It requires an already available user manager/GUI login domain, and selects the
 exact published running-server version/source. Existing state, unpublished
 sources and missing native prerequisites fail closed. Use protected human SSH
 host-key/password input; never collect those credentials through model/chat
-or structured output. `agent add-status OP` inspects retained installed,
+or structured output. It activates the canonical `~/.foundation/lib/fdn/current`
+archive links and provisions the independent user-scoped `~/.foundation-updater/<name>`
+`request-worker` receiver alongside `agent-identity` and `agent-service`. `agent add-status OP` inspects retained installed,
 enrolled and connected stages without remote effects. An uncertain native step
 needs operator inspection, not an automatic retry, upgrade, recovery or a new
 operation. The macOS app hosts this same Founder CLI flow; it does not provision

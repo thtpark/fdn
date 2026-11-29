@@ -608,3 +608,35 @@ func TestHealthAuxiliaryTelemetryProblemsDoNotBlockOrAlertAndResolvedNoticesAreN
 		}
 	}
 }
+
+func TestHealthSurfacesSpecificProviderFailureStagesInsteadOfGenericControllerError(t *testing.T) {
+	stages := []string{
+		"provider-protocol-error",
+		"provider-reply-invalid",
+		"provider-stalled",
+		"provider-timeout-streaming",
+		"provider-process-failed",
+	}
+	for _, stage := range stages {
+		t.Run(stage, func(t *testing.T) {
+			f := newFixture(t)
+			h := observedHealth(f.now.Unix())
+			h.Phase, h.Blocker, h.BlockedSinceAt = "blocked", stage, h.ObservedAt
+			h.Problems = []domain.HealthProblem{{
+				Component:   "controller",
+				Code:        domain.Provider,
+				FirstSeenAt: h.ObservedAt,
+				LastSeenAt:  h.ObservedAt,
+			}}
+			publishHealth(t, f.s, f.worker.ID, h)
+			sweepHealth(t, f.s)
+			d := diagnoseHealth(t, f.s, f.founder.ID, f.worker.ID)
+			if d.State != "blocked" || d.Reason != stage || d.Incident == nil || d.Incident.Reason != stage {
+				t.Fatalf("expected specific stage %q in AgentDiagnostics, got state=%q reason=%q incident=%+v", stage, d.State, d.Reason, d.Incident)
+			}
+			if strings.Contains(d.NextAction, "controller diagnostic code") {
+				t.Fatalf("expected stage-specific NextAction, got generic controller message: %q", d.NextAction)
+			}
+		})
+	}
+}

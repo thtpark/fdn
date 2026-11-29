@@ -189,17 +189,20 @@ type Health struct {
 }
 
 type Invocation struct {
-	TaskID    string
-	RunID     string
-	ID        string
-	Provider  string
-	Model     string
-	Path      string
-	Prompt    string
-	Workspace string
-	Coding    bool
-	Timeout   time.Duration
-	Started   func(int) error
+	TaskID       string
+	RunID        string
+	ID           string
+	Provider     string
+	Model        string
+	Path         string
+	Prompt       string
+	Workspace    string
+	Coding       bool
+	Timeout      time.Duration
+	StallTimeout time.Duration
+	MaxTimeout   time.Duration
+	OnProgress   func(time.Time)
+	Started      func(int) error
 }
 
 type Executor interface {
@@ -511,8 +514,13 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 		}
 		cwd = inv.Workspace
 	}
-	ctx, cancel := context.WithTimeout(ctx, inv.Timeout)
-	defer cancel()
+	// Copilot disables streaming (--stream off) and emits buffered machine events on completion.
+	effective := inv
+	if inv.Provider == "copilot" {
+		effective.StallTimeout = 0
+	}
+	watchdog := newInvocationWatchdog(ctx, effective, nil)
+	defer watchdog.Stop()
 	stdout, err := newInvocationOutput(filepath.Join(dir, "stdout.log"), 16<<20)
 	if err != nil {
 		return reply, err
@@ -523,19 +531,28 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 		return reply, errors.Join(err, closeErr)
 	}
 	environment := invocationEnvironment(m.Config, inv)
-	runErr := m.Runner.Run(ctx, process.Spec{Path: inv.Path, Args: args, Dir: cwd, Env: environment,
-		Stdin: strings.NewReader(inv.Prompt), Stdout: stdout, Stderr: stderr, Started: inv.Started})
+	runErr := m.Runner.Run(watchdog.Context(), process.Spec{Path: inv.Path, Args: args, Dir: cwd, Env: environment,
+		Stdin: strings.NewReader(inv.Prompt), Stdout: activityWriter{dst: stdout, onObserve: watchdog.ObserveActivity}, Stderr: stderr, Started: inv.Started})
+	runErr = watchdog.WrapError(runErr)
 	out, outErr := stdout.finish()
 	_, diagErr := stderr.finish()
 	if err := errors.Join(runErr, outErr, diagErr); err != nil {
+		if watchdog.Stage() != "" {
+			return reply, err
+		}
 		if ctx.Err() != nil {
 			return reply, errors.Join(fmt.Errorf("provider stopped: %w", ctx.Err()), err)
 		}
-		return reply, errors.Join(domain.Fail(domain.Provider, "provider failed; private local evidence retained and side effects require reconciliation"), err)
+		return reply, WithFailureStage(StageProcessFailed, errors.Join(domain.Fail(domain.Provider, "provider failed; private local evidence retained and side effects require reconciliation"), err))
 	}
 	response := bytes.TrimSpace(out)
+	var persistCanonicalCodex bool
 	if inv.Provider == "codex" {
-		response, err = secure.Read(outputFile, 256<<10)
+		lastMessage, err := secure.Read(outputFile, 256<<10)
+		if err != nil {
+			return reply, err
+		}
+		response, persistCanonicalCodex, err = codexFinalResponse(out, lastMessage, inv.Coding)
 		if err != nil {
 			return reply, err
 		}
@@ -546,16 +563,20 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 		}
 	}
 	if len(response) > 256<<10 {
-		return reply, domain.Fail(domain.Provider, "provider final response exceeds its size limit")
+		return reply, FailProviderStage(StageReplyInvalid, "provider final response exceeds its size limit")
 	}
 	if err := config.Decode(response, &reply); err != nil {
-		return reply, domain.Fail(domain.Provider, "provider did not return the required structured reply")
+		return reply, FailProviderStage(StageReplyInvalid, "provider did not return the required structured reply")
 	}
 	if err := reply.Validate(); err != nil {
-		return reply, err
+		return reply, WithFailureStage(StageReplyInvalid, err)
 	}
 	if inv.Provider != "codex" {
 		if err := secure.Create(outputFile, response); err != nil {
+			return reply, err
+		}
+	} else if persistCanonicalCodex {
+		if err := secure.Write(outputFile, response); err != nil {
 			return reply, err
 		}
 	}

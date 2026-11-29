@@ -11,8 +11,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -409,5 +412,141 @@ func TestAgentAdditionJSONUsesLiteralDataAndExclusiveFiles(t *testing.T) {
 	}
 	if _, err := additionJSON(path, make(chan int)); err == nil {
 		t.Fatal("invalid configuration was not surfaced")
+	}
+}
+
+func TestAgentAdditionProvisionsManagedArchiveLayoutAndIndependentRequestWorker(t *testing.T) {
+	tempHome := t.TempDir()
+	saved := agentAddition{
+		OperationID: "op_managed_archive_test",
+		InstanceID:  "instance_fixture",
+		Target:      additionTarget{Host: "192.0.2.10", Port: 22, User: "worker", Name: "MacAgent"},
+		Home:        tempHome,
+		UID:         1001,
+		GID:         1001,
+		Release: domain.UpgradeRelease{
+			Version:      "0.3.66",
+			Commit:       strings.Repeat("a", 40),
+			Platform:     "darwin-arm64",
+			BundleSHA256: strings.Repeat("b", 64),
+		},
+		Identity: &domain.AgentIdentity{
+			AgentID:    "agent_macagent_fixture",
+			InstanceID: "instance_fixture",
+			Generation: 1,
+		},
+	}
+
+	var tarBuf bytes.Buffer
+	gz := gzip.NewWriter(&tarBuf)
+	tw := tar.NewWriter(gz)
+	for _, entry := range []struct {
+		name string
+		mode int64
+		body string
+	}{
+		{"bin/agent-cli", 0755, "#!/bin/sh\necho cli\n"},
+		{"bin/agent-service", 0755, "#!/bin/sh\necho service\n"},
+		{"bin/agent-identity", 0755, "#!/bin/sh\necho identity\n"},
+		{"bin/fdn-service", 0755, "#!/bin/sh\necho fdn\n"},
+		{"guide/MANIFEST.json", 0644, "{}"},
+		{"guide/AGENTS.md", 0644, "# Guide\n"},
+		{"THIRD_PARTY_NOTICES", 0644, "notices\n"},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Mode: entry.mode, Size: int64(len(entry.body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(entry.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	installScript, err := saved.archiveInstallScript(saved.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", installScript)
+	cmd.Stdin = bytes.NewReader(tarBuf.Bytes())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("archiveInstallScript failed: %s (%v)", out, err)
+	}
+
+	root := filepath.Join(tempHome, ".foundation")
+	expectedRelease := filepath.Join(root, "lib", "fdn", "fdn-0.3.66-darwin-arm64")
+	currentTarget, err := os.Readlink(filepath.Join(root, "lib", "fdn", "current"))
+	if err != nil || currentTarget != expectedRelease {
+		t.Fatalf("expected current symlink -> %s, got %q (%v)", expectedRelease, currentTarget, err)
+	}
+	for _, bin := range []string{"agent-cli", "agent-service", "agent-identity", "fdn-service"} {
+		linkTarget, err := os.Readlink(filepath.Join(root, "bin", bin))
+		want := filepath.Join(root, "lib", "fdn", "current", "bin", bin)
+		if err != nil || linkTarget != want {
+			t.Fatalf("expected bin/%s -> %s, got %q (%v)", bin, want, linkTarget, err)
+		}
+	}
+
+	for _, platformName := range []string{"darwin-arm64", "linux-amd64"} {
+		t.Run(platformName, func(t *testing.T) {
+			s := saved
+			s.Release.Platform = platformName
+			opts, err := s.serviceOptions()
+			if err != nil {
+				t.Fatal(err)
+			}
+			identityCfg := filepath.Join(s.Home, ".foundation", "config", "identity.json")
+			workerCfg := filepath.Join(s.Home, ".foundation", "config", "agent.json")
+			optsPath := filepath.Join(s.Home, ".foundation", "services.json")
+			policy, def, err := s.maintenancePolicyAndService(opts, identityCfg, workerCfg, optsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if policy.Method != "archive" || policy.Prefix != filepath.Join(s.Home, ".foundation") || policy.TargetID != s.Identity.AgentID {
+				t.Fatalf("unexpected maintenance policy: %+v", policy)
+			}
+			script, err := s.maintenanceInstallScript(opts, identityCfg, workerCfg, optsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(script, "request-worker") || !strings.Contains(def.Content, "request-worker") {
+				t.Fatalf("maintenance install script omitted request-worker: %s", script)
+			}
+		})
+	}
+
+	if os.Geteuid() != 0 && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+		acct, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		uid, _ := strconv.Atoi(acct.Uid)
+		gid, _ := strconv.Atoi(acct.Gid)
+		realUser := saved
+		realUser.Target.User = acct.Username
+		realUser.Home = acct.HomeDir
+		realUser.UID, realUser.GID = uid, gid
+		if runtime.GOOS == "linux" {
+			realUser.Release.Platform = "linux-amd64"
+		} else {
+			realUser.Release.Platform = "darwin-arm64"
+		}
+		opts, err := realUser.serviceOptions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy, _, err := realUser.maintenancePolicyAndService(
+			opts,
+			filepath.Join(acct.HomeDir, ".foundation", "config", "identity.json"),
+			filepath.Join(acct.HomeDir, ".foundation", "config", "agent.json"),
+			filepath.Join(acct.HomeDir, ".foundation", "services.json"),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := policy.Validate(); err != nil {
+			t.Fatalf("generated maintenance policy failed upgrade.Policy.Validate(): %v", err)
+		}
 	}
 }

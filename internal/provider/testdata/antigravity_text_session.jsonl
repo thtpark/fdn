@@ -1,0 +1,8 @@
+{"jsonrpc":"2.0","id":1,"_meta":{"serverVersion":"1.5.20"},"result":{"protocolVersion":1}}
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"session_golden_text_01","models":{"availableModels":[{"modelId":"gemini-4-carbon-high"}]}}}
+{"jsonrpc":"2.0","id":3,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session_golden_text_01","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Planning tool-disabled room message reply and standalone adhoc check.\n"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session_golden_text_01","update":{"sessionUpdate":"tool_call","toolCallId":"call_blocked_01","title":"run_command","kind":"execute","status":"failed","rawInput":{"command":"ioreg -p IOUSB"},"content":[{"type":"content","content":{"type":"text","text":"Tool execution disabled in text session"}}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session_golden_text_01","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"{\"outcome\":\"responded\",\"summary\":\"Scheduling a read-only local USB check to confirm iPhone attachment.\",\"evidence\":[],\"questions\":[],\"answer_ids\":[],\"safe_to_retry\":false,\"response_requested\":false,\"action\":{\"title\":\"Check USB iPhone attachment\",\"description\":\"Inspect USB and CoreDevice listings on this Mac.\",\"acceptance_criteria\":\"Verify physical USB iPhone state without mutating device state.\",\"instructions\":\"Run read-only USB and devicectl checks and report observed hardware state.\"}}"}}}}
+{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","id":5,"result":{}}

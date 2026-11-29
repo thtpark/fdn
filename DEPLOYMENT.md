@@ -834,9 +834,15 @@ The target must have no existing `.foundation` state and must already provide
 its current user's Linux user manager or macOS GUI login domain. This is native
 **user** installation, never root/server provisioning or OS-account creation.
 Independently verify the first SSH host key; passwords/passphrases stay in the
-human PTY. The exact published server version/source is downloaded and verified,
-not rebuilt on the worker or replaced with latest/Actions artifacts. Keys remain
-on the target and only signed public requests/profiles cross SSH.
+human PTY. The exact published server version/source is downloaded, verified and
+installed in the canonical `~/.foundation/lib/fdn/current` managed archive
+layout, not rebuilt on the worker or replaced with latest/Actions artifacts. Keys
+remain on the target and only signed public requests/profiles cross SSH. Stage 6
+also provisions a user-scoped `method:"archive"` updater policy under
+`~/.foundation-updater/<name>/policy.json` (outside backup paths) and starts the
+independent `org.foundation.maintenance.<name>` LaunchAgent or
+`fdn-maintenance-<name>.service` `request-worker` receiver so subsequent
+Founder-authorized `upgrade plan/apply` rollouts require no SSH access.
 
 `agent add-status OPERATION_ID` distinguishes installed, enrolled and connected.
 An uncertain native stage requires retained-evidence/operator inspection, not

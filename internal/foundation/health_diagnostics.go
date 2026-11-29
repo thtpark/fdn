@@ -128,6 +128,16 @@ func healthBlockerAction(blocker string) (string, bool) {
 		return "Founder may arrange an authorized provider sign-in handoff; no sign-in or refresh was started.", true
 	case "authentication-unknown", "provider-unavailable", "provider-model-unavailable", "provider-permission":
 		return "Inspect provider readiness and the approved configuration; do not infer authentication or launch a model.", true
+	case "provider-protocol-error":
+		return "Inspect the provider CLI version and local invocation protocol diagnostics; upgrade Foundation or the provider CLI before retrying.", true
+	case "provider-reply-invalid":
+		return "Inspect retained invocation reply diagnostics; the provider did not return a valid structured response for this phase.", true
+	case "provider-stalled":
+		return "Inspect provider connectivity and retained invocation logs; the provider produced no output before its stall timeout.", true
+	case "provider-timeout-streaming":
+		return "The provider was still streaming when its invocation ceiling elapsed; raise invocation_timeout_seconds or configure planning_model for faster text routing.", true
+	case "provider-process-failed":
+		return "Inspect provider CLI health and the private invocation stderr log; review possible side effects before any retry.", true
 	case "identity-unavailable", "transport-unavailable":
 		return "Inspect the identity proxy and transport through an authorized operator; do not rotate keys automatically.", true
 	case "approval-required", "work-prerequisite":
