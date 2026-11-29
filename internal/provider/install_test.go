@@ -126,3 +126,16 @@ func TestRPCBoundsAndResponseIdentity(t *testing.T) {
 		t.Fatal("wrong RPC request")
 	}
 }
+
+func TestMaybeUpdateSkipsUninstalledProvidersWithoutNPMInstall(t *testing.T) {
+	c := config.DefaultWorker(filepath.Join(t.TempDir(), "state"))
+	c.AutomaticProviderUpdates = true
+	fixture := &npmFixture{}
+	m := &Manager{Config: c, Runner: fixture}
+	if err := m.MaybeUpdate(context.Background()); err != nil {
+		t.Fatalf("expected MaybeUpdate to skip uninstalled providers cleanly, got %v", err)
+	}
+	if len(fixture.calls) != 0 {
+		t.Fatalf("MaybeUpdate invoked subprocesses for uninstalled providers: %+v", fixture.calls)
+	}
+}

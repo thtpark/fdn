@@ -512,4 +512,242 @@ func TestAntigravityStateHomeOAuthBridgesWhenLaunchAgentHomeDiffers(t *testing.T
 	}
 }
 
+type multiStepACPUpdateRunner struct {
+	updates []map[string]any
+}
+
+func (r *multiStepACPUpdateRunner) Run(ctx context.Context, spec process.Spec) error {
+	if spec.Started != nil {
+		if err := spec.Started(34567); err != nil {
+			return err
+		}
+	}
+	reader := bufio.NewScanner(spec.Stdin)
+	reader.Buffer(make([]byte, 4096), domain.MaxBody)
+	writer := json.NewEncoder(spec.Stdout)
+	for reader.Scan() {
+		var request struct {
+			ID     int    `json:"id"`
+			Method string `json:"method"`
+		}
+		if err := json.Unmarshal(reader.Bytes(), &request); err != nil {
+			return err
+		}
+		reply := func(result any) error {
+			return writer.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
+		}
+		switch request.Method {
+		case "initialize":
+			if err := reply(map[string]any{"protocolVersion": 1}); err != nil {
+				return err
+			}
+		case "session/new":
+			if err := reply(map[string]any{
+				"sessionId": "session_multistep",
+				"models":    map[string]any{"availableModels": []map[string]string{{"modelId": "gemini-4-carbon-high"}}},
+			}); err != nil {
+				return err
+			}
+		case "session/set_model":
+			if err := reply(map[string]any{}); err != nil {
+				return err
+			}
+		case "session/prompt":
+			for _, u := range r.updates {
+				if err := writer.Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"method":  "session/update",
+					"params": map[string]any{
+						"sessionId": "session_multistep",
+						"update":    u,
+					},
+				}); err != nil {
+					return err
+				}
+			}
+			if err := reply(map[string]string{"stopReason": "end_turn"}); err != nil {
+				return err
+			}
+		case "session/close":
+			if err := reply(map[string]any{}); err != nil {
+				return err
+			}
+		}
+	}
+	return errors.Join(reader.Err(), ctx.Err())
+}
+
+func TestAntigravityCodingHandlesToolCallContentArraysPreToolCommentaryAndFences(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	state := filepath.Join(home, ".foundation", "state")
+	c := config.DefaultWorker(state)
+
+	t.Run("array_tool_output_and_fenced_post_tool_json", func(t *testing.T) {
+		runner := &multiStepACPUpdateRunner{
+			updates: []map[string]any{
+				{
+					"sessionUpdate": "agent_message_chunk",
+					"content":       map[string]string{"type": "text", "text": "Checking connected USB devices on this Mac...\n"},
+				},
+				{
+					"sessionUpdate": "tool_call",
+					"toolCallId":    "tc_usb",
+					"title":         "run_command",
+					"kind":          "execute",
+					"status":        "pending",
+					"rawInput":      map[string]any{"command": "system_profiler SPUSBDataType"},
+				},
+				{
+					"sessionUpdate": "tool_call_update",
+					"toolCallId":    "tc_usb",
+					"title":         "run_command",
+					"kind":          "execute",
+					"status":        "completed",
+					"content": []map[string]any{
+						{"type": "content", "content": map[string]string{"type": "text", "text": "USB 3.1 Bus: no iPhone attached"}},
+					},
+				},
+				{
+					"sessionUpdate": "agent_message_chunk",
+					"content": map[string]string{
+						"type": "text",
+						"text": "```json\n{\"outcome\":\"completed\",\"summary\":\"No physical iPhone is connected over USB or devicectl.\",\"evidence\":[\"Checked system_profiler SPUSBDataType\"],\"questions\":[],\"answer_ids\":[],\"safe_to_retry\":false,\"public_report\":{\"summary\":\"Completed read-only USB and device check.\",\"evidence\":[\"Verified USB bus enumeration\"]}}\n```",
+					},
+				},
+			},
+		}
+		manager := &Manager{Config: c, Runner: runner}
+		invID := "invocation_coding_multistep"
+		reply, err := manager.Invoke(context.Background(), Invocation{
+			ID:        invID,
+			Provider:  "antigravity",
+			Path:      "/fixture/agy",
+			Model:     "gemini-4-carbon-high",
+			Prompt:    "Inspect local host for connected iPhone devices",
+			Workspace: t.TempDir(),
+			Coding:    true,
+			Timeout:   5e9,
+		})
+		if err != nil || reply.Outcome != "completed" || reply.PublicReport == nil {
+			t.Fatalf("expected multi-step coding invocation to succeed, got reply=%+v err=%v", reply, err)
+		}
+		saved, err := secure.Read(filepath.Join(state, "invocations", invID, "reply.json"), domain.MaxBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var roundTrip Reply
+		if err := config.Decode(saved, &roundTrip); err != nil || roundTrip.Outcome != "completed" {
+			t.Fatalf("saved reply.json was not canonical raw JSON: %s (%v)", string(saved), err)
+		}
+	})
+
+	t.Run("send_message_fallback_in_coding", func(t *testing.T) {
+		runner := &multiStepACPUpdateRunner{
+			updates: []map[string]any{
+				{
+					"sessionUpdate": "tool_call",
+					"toolCallId":    "tc_msg",
+					"title":         "send_message",
+					"kind":          "other",
+					"status":        "completed",
+					"rawInput": map[string]any{
+						"message": `{"outcome":"completed","summary":"Delivered report via send_message","evidence":["Checked USB"],"questions":[],"answer_ids":[],"safe_to_retry":false}`,
+					},
+				},
+			},
+		}
+		manager := &Manager{Config: c, Runner: runner}
+		reply, err := manager.Invoke(context.Background(), Invocation{
+			ID:        "invocation_coding_send_message",
+			Provider:  "antigravity",
+			Path:      "/fixture/agy",
+			Model:     "gemini-4-carbon-high",
+			Prompt:    "Inspect local host",
+			Workspace: t.TempDir(),
+			Coding:    true,
+			Timeout:   5e9,
+		})
+		if err != nil || reply.Outcome != "completed" || reply.Summary != "Delivered report via send_message" {
+			t.Fatalf("expected send_message fallback to decode reply, got reply=%+v err=%v", reply, err)
+		}
+	})
+
+	t.Run("text_only_recovers_rejected_tool_but_rejects_completed_execute", func(t *testing.T) {
+		recoverRunner := &multiStepACPUpdateRunner{
+			updates: []map[string]any{
+				{
+					"sessionUpdate": "agent_message_chunk",
+					"content":       map[string]string{"type": "text", "text": "Let me check..."},
+				},
+				{
+					"sessionUpdate": "tool_call",
+					"toolCallId":    "tc_rejected",
+					"title":         "run_command",
+					"kind":          "execute",
+					"status":        "pending",
+				},
+				{
+					"sessionUpdate": "tool_call_update",
+					"toolCallId":    "tc_rejected",
+					"title":         "run_command",
+					"kind":          "execute",
+					"status":        "failed",
+					"content":       []map[string]any{{"type": "content", "content": map[string]string{"type": "text", "text": "denied by strict policy"}}},
+				},
+				{
+					"sessionUpdate": "agent_message_chunk",
+					"content": map[string]string{
+						"type": "text",
+						"text": `{"outcome":"responded","summary":"Creating adhoc inspection task.","evidence":[],"questions":[],"answer_ids":[],"safe_to_retry":true}`,
+					},
+				},
+			},
+		}
+		manager := &Manager{Config: c, Runner: recoverRunner}
+		reply, err := manager.Invoke(context.Background(), Invocation{
+			ID:       "invocation_text_recovered",
+			Provider: "antigravity",
+			Path:     "/fixture/agy",
+			Model:    "gemini-4-carbon-high",
+			Prompt:   "Reply to message",
+			Coding:   false,
+			Timeout:  5e9,
+		})
+		if err != nil || reply.Outcome != "responded" {
+			t.Fatalf("expected rejected in-turn tool call to recover cleanly, got reply=%+v err=%v", reply, err)
+		}
+
+		execRunner := &multiStepACPUpdateRunner{
+			updates: []map[string]any{
+				{
+					"sessionUpdate": "tool_call_update",
+					"toolCallId":    "tc_exec",
+					"title":         "run_command",
+					"kind":          "execute",
+					"status":        "completed",
+				},
+				{
+					"sessionUpdate": "agent_message_chunk",
+					"content": map[string]string{
+						"type": "text",
+						"text": `{"outcome":"responded","summary":"Should not succeed","evidence":[],"questions":[],"answer_ids":[],"safe_to_retry":false}`,
+					},
+				},
+			},
+		}
+		execManager := &Manager{Config: c, Runner: execRunner}
+		if _, err := execManager.Invoke(context.Background(), Invocation{
+			ID:       "invocation_text_exec_denied",
+			Provider: "antigravity",
+			Path:     "/fixture/agy",
+			Prompt:   "Reply to message",
+			Coding:   false,
+			Timeout:  5e9,
+		}); err == nil || domain.AsFault(err).Code != domain.Provider {
+			t.Fatalf("expected completed execute tool in text-only call to fail with provider fault, got %v", err)
+		}
+	})
+}
+
 var _ process.Runner = (*antigravityRunner)(nil)
