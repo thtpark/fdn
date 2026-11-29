@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
@@ -157,6 +158,25 @@ func (e *Engine) phaseHealth(ctx context.Context, phase string, launch *Launch, 
 	return err
 }
 
+func (e *Engine) extendInvocationDeadline(ctx context.Context, journalID string, deadline time.Time) error {
+	if journalID == "" || deadline.IsZero() {
+		return nil
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return e.changeHealth(saveCtx, func(state *workerHealthState) {
+		h := &state.Health
+		if h.Phase != "invoking" || h.JournalID != journalID {
+			return
+		}
+		now := e.Now().UTC().Unix()
+		h.LastProgressAt = now
+		if dl := deadline.UTC().Unix(); dl > h.DeadlineAt {
+			h.DeadlineAt = dl
+		}
+	})
+}
+
 func (e *Engine) blockHealth(ctx context.Context, blocker string) error {
 	return e.changeHealth(ctx, func(state *workerHealthState) {
 		h := &state.Health
@@ -208,11 +228,15 @@ func (e *Engine) finishHealth(ctx context.Context, status Status, stepErr error)
 		switch {
 		case stepErr != nil:
 			if blocker == "" {
-				blocker = "controller-error"
-				if domain.AsFault(stepErr).Code == domain.Unavailable {
-					blocker = "transport-unavailable"
-				} else if domain.AsFault(stepErr).Code == domain.Prerequisite || domain.AsFault(stepErr).Code == domain.Denied || domain.AsFault(stepErr).Code == domain.Conflict {
-					blocker = "work-prerequisite"
+				if stage := provider.ProviderFailureStage(stepErr); stage != "" {
+					blocker = string(stage)
+				} else {
+					blocker = "controller-error"
+					if domain.AsFault(stepErr).Code == domain.Unavailable {
+						blocker = "transport-unavailable"
+					} else if domain.AsFault(stepErr).Code == domain.Prerequisite || domain.AsFault(stepErr).Code == domain.Denied || domain.AsFault(stepErr).Code == domain.Conflict {
+						blocker = "work-prerequisite"
+					}
 				}
 			}
 			h.Phase = "blocked"

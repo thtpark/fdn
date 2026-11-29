@@ -9,6 +9,7 @@ import (
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/local"
+	"github.com/thtpark/fdn/internal/provider"
 )
 
 const maxTextAttempts = 3
@@ -29,8 +30,9 @@ func (e *Engine) settleTextFailure(saveCtx, scheduling context.Context, c config
 			attempts += previous.Attempts
 		}
 	}
+	stage := provider.ProviderFailureStage(cause)
 	block := TextResponseBlock{Version: textResponseFormat, ActionHash: hash, JournalID: journal.ID,
-		Phase: launch.Phase, State: "blocked", CreatedAt: e.Now().UTC().Unix(), Failure: "interrupted", Attempts: attempts}
+		Phase: launch.Phase, State: "blocked", CreatedAt: e.Now().UTC().Unix(), Failure: "interrupted", Stage: string(stage), Attempts: attempts}
 	if launch.Task != nil {
 		block.TaskID = launch.Task.ID
 	}
@@ -41,7 +43,11 @@ func (e *Engine) settleTextFailure(saveCtx, scheduling context.Context, c config
 		block.RetryAt = e.Now().Add(time.Duration(5*attempts) * time.Second).Unix()
 	}
 	journal.State, journal.TextActionHash = "text-failed", hash
-	journal.Problem = fmt.Sprintf("tool-disabled planning stopped before any reply was applied; attempt %d/%d; original private evidence retained", attempts, maxTextAttempts)
+	if stage != "" {
+		journal.Problem = fmt.Sprintf("tool-disabled planning stopped (%s) before any reply was applied; attempt %d/%d; original private evidence retained", stage, attempts, maxTextAttempts)
+	} else {
+		journal.Problem = fmt.Sprintf("tool-disabled planning stopped before any reply was applied; attempt %d/%d; original private evidence retained", attempts, maxTextAttempts)
+	}
 	if err := e.State.SaveTextResponse(saveCtx, *journal, hash, block); err != nil {
 		return errors.Join(cause, err)
 	}

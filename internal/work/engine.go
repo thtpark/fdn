@@ -754,6 +754,10 @@ func (e *Engine) selected(ctx context.Context, c config.Worker, launch Launch) (
 			model = task.Model
 		}
 	}
+	if !domain.CodingRun(launch.Phase) && c.PlanningModel != "" && name == c.Provider &&
+		(launch.Task == nil || launch.Attention != nil || launch.Phase == domain.VerificationRun || launch.Task.Model == "") {
+		model = c.PlanningModel
+	}
 	return e.selectProvider(ctx, c, name, model, launch.Task)
 }
 
@@ -911,7 +915,8 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 			}
 		}
 	}
-	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, min(c.InvocationTimeoutSeconds, 300), true); err != nil {
+	initialTimeout, stallTimeout, maxTimeout := textInvocationTimeouts(c, launch)
+	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, int(initialTimeout/time.Second)), true); err != nil {
 		return err
 	}
 	j.State = "invoking"
@@ -920,10 +925,13 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	}
 	go e.guardMode(invocationCtx, cancel, manual, "")
 	reply, err := e.Executor.Invoke(invocationCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: path, Model: j.Model,
-		Prompt: prompt, Timeout: improvementTimeout(launch, time.Duration(min(c.InvocationTimeoutSeconds, 300))*time.Second),
-		Started: func(pid int) error { j.PID = pid; return e.State.SaveJournal(invocationCtx, *j) }})
+		Prompt: prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
+		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(invocationCtx, j.ID, deadline) },
+		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(invocationCtx, *j) }})
 	if err == nil {
-		err = reply.Validate()
+		if validateErr := reply.Validate(); validateErr != nil {
+			err = provider.WithFailureStage(provider.StageReplyInvalid, validateErr)
+		}
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
@@ -947,6 +955,36 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 		return err
 	}
 	return e.applyText(saveCtx, j, launch, reply)
+}
+
+func textInvocationTimeouts(c config.Worker, launch Launch) (initial, stall, ceiling time.Duration) {
+	initial = improvementTimeout(launch, time.Duration(min(c.InvocationTimeoutSeconds, 300))*time.Second)
+	stall = initial
+	if c.InvocationStallSeconds > 0 {
+		stall = min(initial, time.Duration(c.InvocationStallSeconds)*time.Second)
+	} else if c.InvocationTimeoutSeconds >= 300 {
+		stall = min(initial, 180*time.Second)
+	}
+	ceiling = initial
+	if c.InvocationTimeoutSeconds >= 300 {
+		ceilingSeconds := min(max(c.InvocationTimeoutSeconds, 900), 1800)
+		ceiling = max(initial, improvementTimeout(launch, time.Duration(ceilingSeconds)*time.Second))
+	}
+	return initial, stall, ceiling
+}
+
+func codingInvocationTimeouts(c config.Worker, binding local.Binding, launch Launch) (initial, stall, ceiling time.Duration) {
+	initial = improvementTimeout(launch, time.Duration(min(binding.TimeoutSeconds, c.InvocationTimeoutSeconds))*time.Second)
+	stall = initial
+	if c.InvocationStallSeconds > 0 {
+		stall = min(initial, time.Duration(c.InvocationStallSeconds)*time.Second)
+	}
+	ceiling = initial
+	if c.InvocationTimeoutSeconds >= 300 && binding.TimeoutSeconds > c.InvocationTimeoutSeconds {
+		ceilingSeconds := min(binding.TimeoutSeconds, max(c.InvocationTimeoutSeconds, 900))
+		ceiling = max(initial, improvementTimeout(launch, time.Duration(ceilingSeconds)*time.Second))
+	}
+	return initial, stall, ceiling
 }
 
 func (e *Engine) guardMode(ctx context.Context, cancel context.CancelCauseFunc, manual bool, workspace string) {

@@ -133,7 +133,8 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 			return errors.Join(err, e.notStarted(ctx, &j, "source preparation could not be verified; existing files were preserved"))
 		}
 	}
-	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, min(binding.TimeoutSeconds, c.InvocationTimeoutSeconds), true); err != nil {
+	initialTimeout, stallTimeout, maxTimeout := codingInvocationTimeouts(c, binding, launch)
+	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, int(initialTimeout/time.Second)), true); err != nil {
 		return err
 	}
 	j.State = "invoking"
@@ -143,10 +144,13 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	go e.guardMode(runCtx, cancel, manual, binding.Ref)
 	reply, invokeErr := e.Executor.Invoke(runCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: health.Path, Model: model,
 		Prompt: prompt, Workspace: workspace, Coding: true, TaskID: task.ID, RunID: run.ID,
-		Timeout: improvementTimeout(launch, time.Duration(min(binding.TimeoutSeconds, c.InvocationTimeoutSeconds))*time.Second),
-		Started: func(pid int) error { j.PID = pid; return e.State.SaveJournal(runCtx, j) }})
+		Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
+		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(runCtx, j.ID, deadline) },
+		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(runCtx, j) }})
 	if invokeErr == nil {
-		invokeErr = reply.Validate()
+		if validateErr := reply.Validate(); validateErr != nil {
+			invokeErr = provider.WithFailureStage(provider.StageReplyInvalid, validateErr)
+		}
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
@@ -158,8 +162,13 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if invokeErr != nil {
 		outcome := "failed"
 		failureCode := domain.Provider
+		stage := provider.ProviderFailureStage(invokeErr)
 		summary := "provider failed; private evidence retained; review possible side effects before retry"
+		if stage != "" {
+			summary = fmt.Sprintf("provider failed (%s); private evidence retained; review possible side effects before retry", stage)
+		}
 		if runCtx.Err() != nil {
+			stage = ""
 			outcome = "stopped"
 			summary = "provider stopped by cancellation or a current mode/authority/workspace guard; partial private evidence retained"
 			if errors.Is(context.Cause(runCtx), errAuthorityFeedInterrupted) {
@@ -179,7 +188,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		if failureCode == domain.Unavailable {
 			return errors.Join(domain.Fail(failureCode, summary+"; a fenced report was recorded, not completion"), helpErr)
 		}
-		return errors.Join(domain.Fail(failureCode, "provider failed or stopped; a fenced failure report was recorded, not completion"), helpErr)
+		return errors.Join(provider.WithFailureStage(stage, domain.Fail(failureCode, "provider failed or stopped; a fenced failure report was recorded, not completion")), helpErr)
 	}
 	validReply := reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil && reply.Recovery == nil &&
 		(launch.ConversationID != "" || reply.ResponseRequested == nil) && validExecutionOutcome(reply.Outcome)
@@ -209,7 +218,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		return err
 	}
 	if reply.Description != nil || reply.AcceptanceCriteria != nil || !validReply {
-		summary := "provider returned an invalid coding contract; private evidence retained"
+		summary := "provider returned an invalid coding contract (provider-reply-invalid); private evidence retained"
 		if recovery {
 			summary = "Recovery did not establish a native inspection and valid observed outcome; rejected reply retained privately. No execution was retried."
 		}
@@ -219,7 +228,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		if err := e.queueReport(saveCtx, &j); err != nil {
 			return err
 		}
-		return errors.Join(domain.Fail(domain.Provider, "invalid coding result was recorded as failure, not acceptance"), inspectionErr, e.flushReports(saveCtx))
+		return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, domain.Fail(domain.Provider, "invalid coding result was recorded as failure, not acceptance")), inspectionErr, e.flushReports(saveCtx))
 	}
 	j.State = "reply-prepared"
 	if err := e.State.SaveJournal(saveCtx, j); err != nil {

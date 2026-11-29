@@ -1,0 +1,8 @@
+{"type":"user.message","timestamp":"2026-11-29T00:00:00Z","data":{"content":"Inspect workspace"}}
+{"type":"assistant.message","timestamp":"2026-11-29T00:00:01Z","data":{"apiCallId":"call_pre_1","content":null,"phase":"commentary","toolRequests":[{"toolCallId":"tc_1","name":"bash","arguments":{"command":"uname -s"}}]}}
+{"type":"tool.execution_start","data":{"toolCallId":"tc_1","toolName":"bash"}}
+{"type":"tool.execution_complete","data":{"toolCallId":"tc_1","success":true,"result":[{"type":"text","text":"Darwin"}]}}
+{"type":"assistant.message","timestamp":"2026-11-29T00:00:02Z","data":{"apiCallId":"call_final_1","chunkIndex":0,"chunkCount":2,"phase":"final_answer","content":"{\"outcome\":\"paused\",\"summary\":\"inter"}}
+{"type":"assistant.message","timestamp":"2026-11-29T00:00:03Z","data":{"apiCallId":"call_final_1","chunkIndex":1,"chunkCount":2,"phase":"final_answer","content":"{\"outcome\":\"completed\",\"summary\":\"Inspected Darwin host cleanly.\",\"evidence\":[\"uname -s\"],\"questions\":[],\"answer_ids\":[],\"safe_to_retry\":false}"}}
+{"type":"assistant.turn_end","data":{"turnId":"turn_01"}}
+{"type":"result","sessionId":"sess_copilot_golden","exitCode":0,"isError":false}

@@ -40,7 +40,7 @@ func ValidateWorkerHealth(h WorkerHealth) error {
 	if !slices.Contains([]string{"", "onboarding", "message", "attention", "task", "research"}, h.ActionKind) || !slices.Contains([]string{"", "onboarding", "message", "attention", "task", "research"}, h.LastActionKind) {
 		return Fail(Invalid, "health action kind is unsupported")
 	}
-	if !slices.Contains([]string{"", "configuration", "identity-unavailable", "transport-unavailable", "authentication-required", "authentication-unknown", "provider-unavailable", "provider-permission", "provider-model-unavailable", "founder-paused", "maintenance", "session-fence", "session-active", "invocation-uncertain", "unreconciled-claim", "workspace-permission", "approval-required", "retry-wait", "report-pending", "slot-occupied", "work-prerequisite", "controller-error"}, h.Blocker) {
+	if !slices.Contains([]string{"", "configuration", "identity-unavailable", "transport-unavailable", "authentication-required", "authentication-unknown", "provider-unavailable", "provider-permission", "provider-model-unavailable", "provider-protocol-error", "provider-reply-invalid", "provider-stalled", "provider-timeout-streaming", "provider-process-failed", "founder-paused", "maintenance", "session-fence", "session-active", "invocation-uncertain", "unreconciled-claim", "workspace-permission", "approval-required", "retry-wait", "report-pending", "slot-occupied", "work-prerequisite", "controller-error"}, h.Blocker) {
 		return Fail(Invalid, "health blocker is unsupported")
 	}
 	for _, id := range []string{h.ActionID, h.TaskID, h.JournalID, h.LastActionID} {

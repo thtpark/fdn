@@ -68,19 +68,19 @@ func acpCall(reader *bufio.Reader, writer io.Writer, id int, method string, para
 		data, err := reader.ReadSlice('\n')
 		if err != nil {
 			if errors.Is(err, bufio.ErrBufferFull) {
-				return nil, domain.Fail(domain.Provider, "Antigravity ACP frame exceeds its bound")
+				return nil, FailProviderStage(StageProtocol, "Antigravity ACP frame exceeds its bound")
 			}
 			return nil, err
 		}
 		if len(data) > maxACPFrameBytes {
-			return nil, domain.Fail(domain.Provider, "Antigravity ACP frame exceeds its bound")
+			return nil, FailProviderStage(StageProtocol, "Antigravity ACP frame exceeds its bound")
 		}
 		var frame acpFrame
-		if err := config.Decode(data, &frame); err != nil {
-			return nil, domain.Fail(domain.Provider, "Antigravity returned a malformed ACP frame")
+		if err := decodeExternalJSON(data, &frame); err != nil {
+			return nil, FailProviderStage(StageProtocol, "Antigravity returned a malformed ACP frame")
 		}
 		if frame.JSONRPC != "2.0" {
-			return nil, domain.Fail(domain.Provider, "Antigravity ACP protocol is unsupported")
+			return nil, FailProviderStage(StageProtocol, "Antigravity ACP protocol is unsupported")
 		}
 		if frame.Method != "" {
 			if frame.ID != nil {
@@ -109,17 +109,17 @@ func acpCall(reader *bufio.Reader, writer io.Writer, id int, method string, para
 			continue
 		}
 		if frame.ID == nil || *frame.ID != id {
-			return nil, domain.Fail(domain.Provider, "Antigravity ACP response does not match its exact request")
+			return nil, FailProviderStage(StageProtocol, "Antigravity ACP response does not match its exact request")
 		}
 		if frame.Error != nil {
 			return nil, frame.Error
 		}
 		if len(frame.Result) == 0 || bytes.Equal(frame.Result, []byte("null")) {
-			return nil, domain.Fail(domain.Provider, "Antigravity ACP response omitted its result")
+			return nil, FailProviderStage(StageProtocol, "Antigravity ACP response omitted its result")
 		}
 		return frame.Result, nil
 	}
-	return nil, domain.Fail(domain.Provider, "Antigravity ACP exceeded its notification budget")
+	return nil, FailProviderStage(StageProtocol, "Antigravity ACP exceeded its notification budget")
 }
 
 func acpInitialize(reader *bufio.Reader, writer io.Writer) error {
@@ -565,8 +565,8 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 	if apiKey != "" {
 		environment = append(environment, "GEMINI_API_KEY="+apiKey)
 	}
-	ctx, cancel := context.WithTimeout(ctx, inv.Timeout)
-	defer cancel()
+	watchdog := newInvocationWatchdog(ctx, inv, nil)
+	defer watchdog.Stop()
 	stdout, err := newInvocationOutput(filepath.Join(directory, "stdout.log"), 16<<20)
 	if err != nil {
 		return reply, err
@@ -582,8 +582,8 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 	var postToolResponse strings.Builder
 	var fallbackToolMessage string
 	var sawTextToolAttempt bool
-	err = m.exchangeProcess(ctx, process.Spec{Path: inv.Path, Args: args, Dir: workspace, Env: environment,
-		Stdout: stdout, Stderr: stderr, Started: inv.Started}, func(input io.Reader, output io.Writer) error {
+	err = m.exchangeProcess(watchdog.Context(), process.Spec{Path: inv.Path, Args: args, Dir: workspace, Env: environment,
+		Stdout: activityWriter{dst: stdout, onObserve: watchdog.ObserveActivity}, Stderr: stderr, Started: inv.Started}, func(input io.Reader, output io.Writer) error {
 		reader := bufio.NewReaderSize(input, maxACPFrameBytes)
 		if err := acpInitialize(reader, output); err != nil {
 			return err
@@ -618,6 +618,7 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 		result, err := acpCall(reader, output, nextID, "session/prompt", map[string]any{
 			"sessionId": session.SessionID, "prompt": []map[string]string{{"type": "text", "text": inv.Prompt}},
 		}, func(frame acpFrame) error {
+			watchdog.ObserveActivity()
 			if frame.Method != "session/update" {
 				return nil
 			}
@@ -632,10 +633,12 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 					Content  json.RawMessage `json:"content"`
 				} `json:"update"`
 			}
-			if err := json.Unmarshal(frame.Params, &envelope); err != nil || envelope.SessionID != session.SessionID {
-				return domain.Fail(domain.Provider, "Antigravity update belongs to a different session")
+			if err := decodeExternalJSON(frame.Params, &envelope); err != nil || envelope.SessionID != session.SessionID {
+				return FailProviderStage(StageProtocol, "Antigravity update belongs to a different session")
 			}
 			switch envelope.Update.Type {
+			case "agent_thought_chunk":
+				return nil
 			case "tool_call", "tool_call_update":
 				status := strings.ToLower(strings.TrimSpace(envelope.Update.Status))
 				kind := strings.ToLower(strings.TrimSpace(envelope.Update.Kind))
@@ -643,7 +646,7 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 				if !inv.Coding {
 					sawTextToolAttempt = true
 					if status == "completed" && (!isSendMessage || slices.Contains([]string{"read", "edit", "delete", "move", "search", "execute", "fetch"}, kind)) {
-						return domain.Fail(domain.Provider, "Antigravity text-only call attempted a disabled tool")
+						return FailProviderStage(StageReplyInvalid, "Antigravity text-only call attempted a disabled tool")
 					}
 				}
 				if (isSendMessage || (inv.Coding && (kind == "other" || kind == ""))) &&
@@ -664,14 +667,14 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 					Type string `json:"type"`
 					Text string `json:"text"`
 				}
-				if len(envelope.Update.Content) == 0 || json.Unmarshal(envelope.Update.Content, &content) != nil {
-					return domain.Fail(domain.Provider, "Antigravity returned a malformed message chunk")
+				if len(envelope.Update.Content) == 0 || decodeExternalJSON(envelope.Update.Content, &content) != nil {
+					return FailProviderStage(StageProtocol, "Antigravity returned a malformed message chunk")
 				}
 				if content.Type != "text" {
 					return nil
 				}
 				if postToolResponse.Len()+len(content.Text) > maxAntigravityReplyBytes {
-					return domain.Fail(domain.Provider, "Antigravity final structured reply exceeds its bound")
+					return FailProviderStage(StageReplyInvalid, "Antigravity final structured reply exceeds its bound")
 				}
 				postToolResponse.WriteString(content.Text)
 				if allResponse.Len()+len(content.Text) <= maxAntigravityStreamBytes {
@@ -687,19 +690,23 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 		var finished struct {
 			Reason string `json:"stopReason"`
 		}
-		if err := json.Unmarshal(result, &finished); err != nil || finished.Reason != "end_turn" {
-			return domain.Fail(domain.Provider, "Antigravity turn did not complete; retain native evidence without replay")
+		if err := decodeExternalJSON(result, &finished); err != nil || finished.Reason != "end_turn" {
+			return FailProviderStage(StageProtocol, "Antigravity turn did not complete; retain native evidence without replay")
 		}
 		_, err = acpCall(reader, output, nextID, "session/close", map[string]string{"sessionId": session.SessionID}, nil)
 		return err
 	})
+	err = watchdog.WrapError(err)
 	_, outErr := stdout.finish()
 	_, diagErr := stderr.finish()
 	if err := errors.Join(err, outErr, diagErr, syncBack()); err != nil {
+		if domain.AsFault(err).Code == domain.Provider && ProviderFailureStage(err) == "" {
+			err = WithFailureStage(StageProcessFailed, err)
+		}
 		return reply, err
 	}
 	if !inv.Coding && sawTextToolAttempt && strings.TrimSpace(postToolResponse.String()) == "" && fallbackToolMessage == "" {
-		return reply, domain.Fail(domain.Provider, "Antigravity text-only call attempted a disabled tool")
+		return reply, FailProviderStage(StageReplyInvalid, "Antigravity text-only call attempted a disabled tool")
 	}
 	candidates := []string{postToolResponse.String(), fallbackToolMessage}
 	if inv.Coding || !sawTextToolAttempt {
@@ -723,9 +730,9 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 	}
 	if len(data) == 0 {
 		if validationErr != nil {
-			return reply, validationErr
+			return reply, WithFailureStage(StageReplyInvalid, validationErr)
 		}
-		return reply, domain.Fail(domain.Provider, "Antigravity did not return the required structured reply")
+		return reply, FailProviderStage(StageReplyInvalid, "Antigravity did not return the required structured reply")
 	}
 	return reply, secure.Create(filepath.Join(directory, "reply.json"), data)
 }
@@ -735,7 +742,7 @@ func decodeAntigravityReply(raw string) (Reply, []byte, error) {
 	var zero Reply
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return zero, nil, domain.Fail(domain.Provider, "Antigravity did not return the required structured reply")
+		return zero, nil, FailProviderStage(StageReplyInvalid, "Antigravity did not return the required structured reply")
 	}
 	tryExact := func(candidate string) (Reply, []byte, bool, error) {
 		candidate = strings.TrimSpace(candidate)
@@ -747,7 +754,7 @@ func decodeAntigravityReply(raw string) (Reply, []byte, error) {
 			return zero, nil, false, nil
 		}
 		if err := reply.Validate(); err != nil {
-			return zero, nil, true, err
+			return zero, nil, true, WithFailureStage(StageReplyInvalid, err)
 		}
 		return reply, []byte(candidate), true, nil
 	}
@@ -786,9 +793,9 @@ func decodeAntigravityReply(raw string) (Reply, []byte, error) {
 		}
 	}
 	if validationErr != nil {
-		return zero, nil, validationErr
+		return zero, nil, WithFailureStage(StageReplyInvalid, validationErr)
 	}
-	return zero, nil, domain.Fail(domain.Provider, "Antigravity did not return the required structured reply")
+	return zero, nil, FailProviderStage(StageReplyInvalid, "Antigravity did not return the required structured reply")
 }
 
 func unwrapAntigravityCodeFence(text string) (string, bool) {
