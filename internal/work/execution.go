@@ -33,15 +33,6 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if !domain.CodingRun(launch.Phase) {
 		return domain.Fail(domain.Internal, "coding invocation requires its explicit execution, verification or recovery phase")
 	}
-	if err := e.reserveImprovement(ctx, &launch); err != nil {
-		return err
-	}
-	defer func() { settleAfterImprovement(e, launch, &err) }()
-	if launch.Maintenance != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(launch.Maintenance.Seconds)*time.Second)
-		defer cancel()
-	}
 	if err := e.phaseHealth(ctx, "preparing", &launch, "", 120, false); err != nil {
 		return err
 	}
@@ -79,9 +70,6 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	j.State, j.WorkspaceRef, j.Token = "claim-prepared", binding.Ref, domain.NewToken()
 	j.Claim = &domain.ClaimRequest{Command: domain.Command{OperationID: j.ID + ".claim", ExpectedRevision: task.Revision}, SpecGeneration: task.SpecGeneration, TokenHash: domain.Hash(j.Token), Provider: health.Provider, Model: model}
-	if launch.Maintenance != nil {
-		j.Claim.MaintenanceID = launch.Maintenance.ID
-	}
 	if verification {
 		j.Claim.Kind, j.Claim.ResultGeneration, j.Claim.ProjectEpoch = domain.VerificationRun, task.ResultGeneration, launch.Project.Epoch
 	} else if recovery {

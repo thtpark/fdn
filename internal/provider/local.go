@@ -577,7 +577,7 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 	switch phase {
 	case "onboarding":
 		outcomes = []string{"reviewed", "blocked", "paused"}
-	case "scope", "acceptance", "preflight":
+	case "scope", "acceptance", "preflight", "task-readiness":
 		outcomes = []string{"clear", "blocked", "paused"}
 	case "message", "attention":
 		outcomes = []string{"responded"}
@@ -585,7 +585,7 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 		outcomes = []string{"responded"}
 	case "research":
 		outcomes = []string{"researched", "blocked", "paused"}
-	case "improvement-triage":
+	case "task-triage":
 		outcomes = []string{"reviewed"}
 	case "execution":
 		outcomes = []string{"completed", "blocked", "paused", "failed"}
@@ -631,19 +631,19 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 			},
 		}
 	}
-	if phase == "improvement-triage" {
-		props["improvement"] = map[string]any{
+	if phase == "task-triage" {
+		props["triage"] = map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
-			"required":             []string{"decision", "reason"},
+			"required":             []string{"decision"},
 			"properties": map[string]any{
-				"decision":     map[string]any{"type": "string", "enum": []string{"accept", "defer", "decline", "duplicate"}},
-				"assignee_id":  map[string]any{"type": "string"},
-				"duplicate_of": map[string]any{"type": "string"},
-				"reason":       map[string]any{"type": "string"},
+				"decision":    map[string]any{"type": "string", "enum": []string{"accept", "defer", "decline"}},
+				"assignee_id": map[string]any{"type": "string"},
+				"priority":    map[string]any{"type": "integer", "minimum": 1, "maximum": 4},
+				"importance":  map[string]any{"type": "integer", "minimum": 1, "maximum": 3},
 			},
 		}
-		required = append(required, "improvement")
+		required = append(required, "triage")
 	}
 	if isConversation && coding {
 		props["public_report"] = map[string]any{

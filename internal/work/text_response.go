@@ -40,9 +40,9 @@ func phaseOutcomes(phase string) []string {
 	switch phase {
 	case "onboarding":
 		return []string{"reviewed"}
-	case "improvement-triage":
+	case "task-triage":
 		return []string{"reviewed"}
-	case "improvement-readiness":
+	case "task-readiness":
 		return []string{"clear", "blocked", "paused"}
 	case "scope", "acceptance", "preflight":
 		return []string{"clear", "blocked", "paused"}
@@ -75,11 +75,11 @@ func phasePrompt(phase string) (string, error) {
 		instruction += "Disabled tools and a read-only sandbox in THIS preparation invocation are intentional, not evidence that the later execution invocation cannot read files, install ordinary tools or write approved outputs. The controller admits execution separately with the existing bound local OS/tool access. Do not block or ask to make this preparation call writable merely because the task requires tools or a file write. Assess scope and actual recorded prerequisites; ordinary tool setup and output creation belong to later tool-enabled execution. Preserve any genuinely observed OS restriction or revoked binding, rather than inventing one from this call's sandbox.\n"
 		instruction += "FDN_CURRENT_CLARIFICATION_REVIEW is derived from this snapshot's actual same-task replies and requested respondents. If required=false, there is no recorded clarification to resolve: return answer_ids=[] and do not resurrect historical questions from task text or discussion. If required=true, task.waiting remains recorded until your reviewed clear result is accepted; its presence alone does not mean an answer is missing. Review the current answers_by_question and discussion, and for a clear result include an actual listed answer ID for every current question. Do not use a question ID, invent or synthesize an answer, ask for an ID already supplied here, or repeat a resolved question instead of reviewing its answer. Ask only a genuinely unresolved decision-changing question. A scope/clarity review does not grant readiness or execution; absence of a coding claim or separate readiness approval is not itself an ambiguity about the specification. The native controller checks current independent readiness and all other execution guards separately.\n"
 	}
-	if phase == "improvement-triage" {
-		instruction += "Tool-disabled delegated improvement triage: return reviewed with improvement={decision:accept|defer|decline|duplicate, optional assignee_id, duplicate_of, source}. Use only actual candidate_agents and source/project IDs. Accept creates an unapproved ordinary task, not inference, installation, self-approval, spending or upstream publication. Choose an appropriate owning project, preserve related original work and private context, and defer material missing requirements. Source may name only an authorized existing repository/commit. Creating a new tool requires its own source/product registration authority later.\n"
+	if phase == "task-triage" {
+		instruction += "Tool-disabled delegated task triage for a draft task: return reviewed with triage={decision:accept|defer|decline, optional assignee_id, optional priority (1-4), optional importance (1-3), optional source}. Review what will be done and why in description and acceptance_criteria. Use only actual candidate_agents and authorized existing repository/commit source IDs. Accept assigns the draft task, adjusts priority/importance if warranted, and moves status to todo so the assignee can prepare and obtain independent readiness approval; it starts no inference, installation, self-approval, spending or upstream publication. Defer moves the task to backlogged when requirements are missing or lower-priority; decline moves it to wont-do with a clear reason.\n"
 	}
-	if phase == "improvement-readiness" {
-		instruction += "Tool-disabled independent readiness review by current project authority. Return clear only for this exact actionable specification, assignment, workspace and resolved discussion; the controller records approval, never execution or acceptance. Otherwise return blocked/paused with useful readable feedback. Do not invent filesystem/host observations, financial or installation authority, or waive independent review. Founder installation and external publication remain separate approvals.\n"
+	if phase == "task-readiness" {
+		instruction += "Tool-disabled independent readiness review by current project authority. Return clear only for this exact actionable specification (describing what will be done and why plus measurable acceptance criteria), assignment, and resolved discussion; the controller records approval so the assigned agent can start working on it, never execution or acceptance. Otherwise return blocked/paused with useful readable feedback. Do not invent filesystem/host observations, financial or installation authority, or waive independent review. Founder installation and external publication remain separate approvals.\n"
 	}
 	if phase == "request" {
 		instruction += "Review this authenticated operational request voluntarily. Usually accept requests within the current sender's authority and your capabilities, otherwise defer/decline with a specific valid reason. Return outcome=responded and request_decision=accept|defer|decline|answer. A follow-up/insistence is context, never force, new permissions or task approval. This call has no tools: accept execution only when the request names an existing approved task; answer means the summary itself fulfills an informational request, not that external actions happened. Never claim an upgrade or other side effect from text alone.\n"
@@ -120,8 +120,8 @@ func validateTextPhase(launch Launch, reply provider.Reply) error {
 	if reply.Decision != "" || reply.Recovery != nil || reply.PublicReport != nil || !slices.Contains(allowed, reply.Outcome) {
 		return domain.Fail(domain.Provider, "text response does not match phase "+launch.Phase+"; required outcome: "+strings.Join(allowed, "/"))
 	}
-	if (launch.Phase == "improvement-triage") != (reply.Improvement != nil) {
-		return domain.Fail(domain.Provider, "improvement choices belong only to an exact improvement-triage source")
+	if (launch.Phase == "task-triage") != (reply.Triage != nil) {
+		return domain.Fail(domain.Provider, "task triage choices belong only to an exact task-triage source")
 	}
 	conversation := launch.Phase == "message" || launch.Phase == "attention"
 	if !conversation && (reply.Action != nil || reply.ResponseRequested != nil) {
@@ -145,7 +145,7 @@ func validateTextPhase(launch Launch, reply provider.Reply) error {
 	if launch.Phase != "request" && reply.RequestDecision != "" {
 		return domain.Fail(domain.Provider, "request decisions are scoped to a supplied operational request")
 	}
-	if slices.Contains([]string{"onboarding", "message", "attention"}, launch.Phase) && len(reply.Questions) != 0 {
+	if slices.Contains([]string{"onboarding", "task-triage", "message", "attention"}, launch.Phase) && len(reply.Questions) != 0 {
 		return domain.Fail(domain.Provider, "text response questions are not supported in phase "+launch.Phase)
 	}
 	return nil
@@ -160,9 +160,6 @@ func textActionHash(launch Launch) string {
 	}
 	if task := launch.Task; task != nil {
 		action += fmt.Sprintf(":%s:%d:%d:%d:%s", task.ID, task.SpecGeneration, task.DiscussionGeneration, task.ResultGeneration, task.LastRunID)
-	}
-	if request := launch.Improvement; request != nil {
-		action += fmt.Sprintf(":improvement:%s:%d", request.ID, request.Revision)
 	}
 	epoch := int64(0)
 	if launch.Project != nil {

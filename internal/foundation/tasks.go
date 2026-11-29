@@ -12,7 +12,7 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
-func validateContent(t domain.Task) error {
+func validateContent(t domain.Task, requireSpec bool) error {
 	for _, field := range []struct {
 		value    string
 		name     string
@@ -20,8 +20,8 @@ func validateContent(t domain.Task) error {
 		required bool
 	}{
 		{t.Title, "title", 512, true},
-		{t.Description, "description", 65536, t.ProjectID == domain.AdhocProjectID},
-		{t.AcceptanceCriteria, "acceptance criteria", 32768, t.ProjectID == domain.AdhocProjectID},
+		{t.Description, "description", 65536, requireSpec},
+		{t.AcceptanceCriteria, "acceptance criteria", 32768, requireSpec},
 	} {
 		if err := domain.CheckText(field.value, field.name, field.max, field.required); err != nil {
 			return err
@@ -66,7 +66,7 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 		if req.ProjectID == domain.AdhocProjectID {
 			p, err = s.adhocProject(ctx, tx, a)
 		} else {
-			p, err = get[domain.Project](ctx, tx, "projects", req.ProjectID)
+			p, err = s.writeProject(ctx, tx, req.ProjectID, a.ID)
 		}
 		if err != nil {
 			return domain.Task{}, err
@@ -83,9 +83,13 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 		if req.Importance == 0 {
 			req.Importance = 2
 		}
+		internalDelivery, err := internalSoftwareProject(ctx, tx, p.ID)
+		if err != nil {
+			return domain.Task{}, err
+		}
 		t := domain.Task{ID: domain.NewID("task"), ProjectID: req.ProjectID, Title: req.Title,
 			Description: req.Description, AcceptanceCriteria: req.AcceptanceCriteria, ParentID: req.ParentID,
-			Provider: req.Provider, Model: req.Model,
+			RelatedTaskID: req.RelatedTaskID, Provider: req.Provider, Model: req.Model,
 			Repetitive: req.Repetitive, Status: domain.Draft, Priority: req.Priority, Importance: req.Importance,
 			SpecGeneration: 1, CreatedBy: a.ID, CreatedAt: s.timestamp(),
 			Policy:      domain.ApprovalPolicy{RequiredActors: []string{}},
@@ -100,7 +104,7 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			t.Source = req.Source
 			t.Policy.IndependentReadiness, t.Policy.IndependentVerification = true, true
 		}
-		if p.ID == domain.FoundationProjectID {
+		if p.ID == domain.FoundationProjectID || internalDelivery {
 			t.Policy.IndependentReadiness, t.Policy.IndependentVerification = true, true
 		}
 		if p.ID == domain.AdhocProjectID {
@@ -111,7 +115,7 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			t.Policy.IndependentVerification = true
 			t.RetryPolicy.MaxRetries = 0
 		}
-		if err := validateContent(t); err != nil {
+		if err := validateContent(t, p.ID == domain.AdhocProjectID || p.ID == domain.FoundationProjectID || t.Source != nil || internalDelivery); err != nil {
 			return t, err
 		}
 		t.Attachments, err = s.resolveAttachments(ctx, tx, a.ID, "", req.AttachmentIDs)
@@ -120,6 +124,11 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 		}
 		if err := checkInlineAttachments(t.Description+"\n"+t.AcceptanceCriteria, t.Attachments); err != nil {
 			return t, err
+		}
+		if req.RelatedTaskID != "" {
+			if _, err := get[domain.Task](ctx, tx, "tasks", req.RelatedTaskID); err != nil {
+				return t, err
+			}
 		}
 		if req.ParentID != "" {
 			parent, err := get[domain.Task](ctx, tx, "tasks", req.ParentID)
@@ -228,6 +237,10 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 		if err != nil {
 			return t, err
 		}
+		internalDelivery, err := internalSoftwareProject(ctx, tx, p.ID)
+		if err != nil {
+			return t, err
+		}
 		if err := expect(t.Revision, req.ExpectedRevision); err != nil {
 			return t, err
 		}
@@ -258,6 +271,12 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			if req.Title == nil && req.Description == nil && req.AcceptanceCriteria == nil && req.Priority == nil && req.Importance == nil && req.AttachmentIDs == nil {
 				return t, domain.Fail(domain.Invalid, "edit must include an editable field")
 			}
+			if (req.Priority != nil || req.Importance != nil) && p.ID != domain.AdhocProjectID {
+				if err := requireAuthority(a, p); err != nil {
+					return t, err
+				}
+			}
+			specChanged := req.Title != nil || req.Description != nil || req.AcceptanceCriteria != nil || req.AttachmentIDs != nil
 			if req.Title != nil {
 				t.Title = *req.Title
 			}
@@ -282,7 +301,9 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			if err := checkInlineAttachments(t.Description+"\n"+t.AcceptanceCriteria, t.Attachments); err != nil {
 				return t, err
 			}
-			invalidate(&t)
+			if specChanged {
+				invalidate(&t)
+			}
 		case "assign", "provider":
 			if err := domain.ValidateProviderModel(req.Provider, req.Model); err != nil {
 				return t, err
@@ -325,8 +346,8 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			if req.Policy == nil || len(req.Policy.RequiredActors) > 32 {
 				return t, domain.Fail(domain.Invalid, "bounded approval policy is required")
 			}
-			if (p.ID == domain.FoundationProjectID || t.Source != nil) && (!req.Policy.IndependentReadiness || !req.Policy.IndependentVerification) {
-				return t, domain.Fail(domain.Denied, "Foundation and source-bound software work retain independent readiness and verification")
+			if (p.ID == domain.FoundationProjectID || t.Source != nil || internalDelivery) && (!req.Policy.IndependentReadiness || !req.Policy.IndependentVerification) {
+				return t, domain.Fail(domain.Denied, "Foundation and internal software work retain independent readiness and verification")
 			}
 			for _, actor := range req.Policy.RequiredActors {
 				if _, err := activeIdentitySubject(ctx, tx, actor); err != nil {
@@ -538,7 +559,7 @@ ON CONFLICT(agent_id,entry_id,generation) DO UPDATE SET state='handled'`, a.ID, 
 				t.Waiting = &domain.Waiting{Kind: "retry", Reason: req.Reason, Since: s.timestamp()}
 			}
 		}
-		if err := validateContent(t); err != nil {
+		if err := validateContent(t, p.ID == domain.AdhocProjectID || p.ID == domain.FoundationProjectID || t.Source != nil || internalDelivery); err != nil {
 			return t, err
 		}
 		err = s.saveTask(ctx, tx, &t, a.ID, req.Kind, req.Reason)

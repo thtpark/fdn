@@ -14,27 +14,34 @@ source-bound software tests and has not been performed.
 
 ## Internal contribution and delivery
 
-Read [IMPROVEMENT.md](IMPROVEMENT.md). SQL12 appends improvement requests,
-repositories, registry artifacts, software products/builds/releases, installed
-inventory, consumers, private native preflights/deployments and durable
-maintenance reservations. SQL13 appends realtime Messenger rooms (`direct`,
-`group` and `project`), room messages (`reply_to_id`, mentions, inline media and
-file attachments, per-member read receipts) and per-recipient room response
-deliveries without rewriting SQL1-SQL12.
+Read [IMPROVEMENT.md](IMPROVEMENT.md). Shipped SQL12 retains its immutable
+delivery tables (`repositories`, `delivery_artifacts`, `software_products`,
+`software_builds`, `software_releases`, `software_inventory`,
+`software_consumers`, `software_deployments`, `software_preflights`, plus
+legacy `improvements`/`maintenance_reservations`). SQL13 appends realtime
+Messenger rooms (`direct`, `group` and `project`), room messages (`reply_to_id`,
+mentions, inline media and file attachments, per-member read receipts) and
+per-recipient room response deliveries without rewriting SQL1-SQL12.
 
-`project_foundation` is initialized exactly once by Founder configuration;
-name collisions never confer authority. Requests are shared safe context, not
-Adhoc standing readiness. Related original tasks retain their own project,
-parent, approval/retry and acceptance. Current delegates can triage/approve and
-independently verify ordinary exact tasks. Founder alone configures bounded
-maintenance and native rollout intent.
+`project_foundation` is built in whenever an active Founder exists and is
+materialized transactionally on first write; name collisions never confer
+authority. Self-healing, self-improvement and internal tools always start with
+creating a `Task` (`project_foundation` or the tool's owning project, with
+required `description` explaining what will be done and why, `acceptance_criteria`,
+optional `related_task_id`, and server-only `incident_id` for deduplicated
+health-episode draft proposals), never Adhoc standing readiness. Related
+original tasks retain their own project, parent, approval/retry and acceptance.
+Current Founder or appointed project delegates triage/assign tasks, adjust
+`priority`/`importance` (without invalidating readiness or resetting retry
+counters), approve readiness so agents can start working, and independently
+verify completed tasks. Founder alone configures native rollout intent.
 
-Maintenance charges the full reserved upper bound in server-clock windows;
-settlement/new operations/restarts/policy edits do not refund it. One existing
-local/server work slot still covers preparation, coding, builds and review.
-Source and build changes invalidate task readiness; claims bind exact
-maintenance/source context. Actual integration precedes source acceptance and
-independently accepted platform builds precede atomic release publication.
+There is no separate maintenance-allowance, window or slice limit on
+self-healing, self-improvement or internal tools: tasks run in unified
+`priority`/`importance` order under the existing single local/server work slot.
+Source and build changes invalidate task readiness; claims bind exact source
+context. Actual integration precedes source acceptance and independently
+accepted platform builds precede atomic release publication.
 
 Git bundles are immutable complete SHA-256-verified files; branch changes and
 operation receipts commit transactionally. Only the active assigned coding run

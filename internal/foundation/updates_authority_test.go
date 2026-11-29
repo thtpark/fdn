@@ -245,8 +245,17 @@ func TestUpdatesRevocationAndHealthMaintenanceWakeAffectedSubscribers(t *testing
 			t.Fatal(err)
 		}
 		delivered := awaitUpdateWait(t, result)
-		if delivered.err != nil || len(delivered.page.Items) != 1 || delivered.page.Items[0].Topic != "message" {
-			t.Fatal("health maintenance omitted its durable private delivery", delivered.page, delivered.err)
+		hasMessage, hasTask := false, false
+		for _, item := range delivered.page.Items {
+			if item.Topic == "message" {
+				hasMessage = true
+			}
+			if item.Topic == "task" && item.ProjectID == domain.FoundationProjectID {
+				hasTask = true
+			}
+		}
+		if delivered.err != nil || !hasMessage || !hasTask {
+			t.Fatal("health maintenance omitted its durable private delivery or self-healing draft task", delivered.page, delivered.err)
 		}
 		if page := updateReplay(t, f.s, f.other.ID, otherCursor); len(page.Items) != 0 {
 			t.Fatal("health maintenance woke an unrelated identity", page)

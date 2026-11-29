@@ -15,7 +15,9 @@ local identity proxy without opening runner state, preserving cold-backup
 quiescence. Backup roots are deduplicated only after protected-path validation;
 required coverage and strict archive failures remain unchanged.
 Keep reserved Foundation project identity, ordinary scoped delegated authority,
-independent source/build acceptance and durable maintenance allowance separate.
+task-first self-healing/self-improvement/internal-tool intake with priority
+scheduling, and independent source/build acceptance separate; impose no
+artificial maintenance-allowance limit.
 Git is bundle-backed over the existing identity transport; source/release files
 enter explicit immutable registry custody in the existing file store. Preserve
 source/old-ref hashes, complete bundle bounds, exact replay and current project/

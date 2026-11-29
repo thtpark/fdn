@@ -182,8 +182,9 @@ remain unchanged; source archive/Git bundle/manifest are companion assets.
 Internal builds use approved recipes under existing work, not fabricated
 Actions events or compilation by an updater.
 
-Test new/existing tools, feature/incident intake, delegate readiness, capacity
-windows/slices, exact Git source/integration, build output shapes, signing,
+Test new/existing tools, task-first self-healing/self-improvement/incident
+intake, delegate triage/readiness and priority ordering without maintenance
+limits, exact Git source/integration, build output shapes, signing,
 adoption/consumer compatibility, server-first rollout, backup/uncertain replay
 and unchanged modes/identities. Typed DTO changes require current native ledger
 generation. Server SQL13 is ordered after immutable SQL12; local SQL1 and

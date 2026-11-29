@@ -23,7 +23,7 @@ func (s *Store) CreateSoftwareProduct(ctx context.Context, actor string, req dom
 		if !a.Founder {
 			return zero, domain.Fail(domain.Denied, "only Founder may register software source, ownership and trust policy")
 		}
-		project, err := get[domain.Project](ctx, tx, "projects", req.ProjectID)
+		project, err := s.writeProject(ctx, tx, req.ProjectID, a.ID)
 		if err != nil {
 			return zero, err
 		}
@@ -203,8 +203,7 @@ func (s *Store) validateSubmittedBuild(ctx context.Context, q queryer, task doma
 		(build.Source.ProductID != "" && build.Source.ProductID != build.ProductID) ||
 		task.ArchivedAt != 0 || current.TaskID != task.ID || current.AgentID != actor.ID ||
 		current.SpecGeneration != task.SpecGeneration || current.State != "running" ||
-		current.Kind != domain.ExecutionRun || (!actor.Founder && actor.Mode != "ai") ||
-		(current.DeadlineAt != 0 && current.DeadlineAt <= s.timestamp()) {
+		current.Kind != domain.ExecutionRun || (!actor.Founder && actor.Mode != "ai") {
 		return domain.Fail(domain.Prerequisite, "build completion requires matching submitted custody and a current authorized execution")
 	}
 	original, err := get[domain.Run](ctx, q, "runs", build.RunID)
@@ -264,12 +263,8 @@ func (s *Store) SubmitSoftwareBuild(ctx context.Context, actor, id string, req d
 			task.ActiveRun.Kind == domain.VerificationRun || build.State != "prepared" {
 			return build, domain.Fail(domain.Denied, "build output requires its current assigned source/recipe specification and active execution")
 		}
-		run, err := get[domain.Run](ctx, tx, "runs", req.RunID)
-		if err != nil {
+		if _, err := get[domain.Run](ctx, tx, "runs", req.RunID); err != nil {
 			return build, err
-		}
-		if run.DeadlineAt != 0 && run.DeadlineAt <= s.timestamp() {
-			return build, domain.Fail(domain.Conflict, "build maintenance slice expired; retain partial evidence")
 		}
 		for _, value := range []string{req.Toolchain, req.Summary} {
 			if err := domain.CheckText(value, "bounded build evidence", 2048, true); err != nil {
@@ -455,7 +450,7 @@ func (s *Store) validateSoftwareDependency(ctx context.Context, q queryer, actor
 func (s *Store) BindSoftwareConsumer(ctx context.Context, actor string, req domain.SoftwareConsumerRequest) (domain.SoftwareConsumer, error) {
 	return mutate(ctx, s, actor, "software.consumer", req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.SoftwareConsumer, error) {
 		var zero domain.SoftwareConsumer
-		project, err := get[domain.Project](ctx, tx, "projects", req.ProjectID)
+		project, err := s.writeProject(ctx, tx, req.ProjectID, a.ID)
 		if err != nil {
 			return zero, err
 		}

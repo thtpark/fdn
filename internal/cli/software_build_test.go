@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
@@ -197,23 +196,9 @@ func testImprovementBuildCLI(t *testing.T, target string, capabilities []string,
 	}
 	defer server.Close()
 	var requests atomic.Int64
-	var observedRun atomic.Pointer[domain.Run]
-	var observedMaintenance atomic.Pointer[domain.MaintenanceStatus]
-	var observationDelay atomic.Int64
 	handler := server.Handler()
 	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
-		if run := observedRun.Load(); run != nil && r.Method == http.MethodGet {
-			if r.URL.Path == api.Path("runs", run.ID) {
-				diagnosticsEnvelope(t, w, *run, nil)
-				return
-			}
-			if r.URL.Path == api.Path("maintenance-reservations", run.MaintenanceID) {
-				time.Sleep(time.Duration(observationDelay.Load()))
-				diagnosticsEnvelope(t, w, *observedMaintenance.Load(), nil)
-				return
-			}
-		}
 		if r.Method != http.MethodGet {
 			requests.Add(1)
 		}
@@ -337,52 +322,6 @@ func testImprovementBuildCLI(t *testing.T, target string, capabilities []string,
 	}
 	t.Setenv(workTaskEnvironment, task.ID)
 	t.Setenv(workRunEnvironment, next.ID)
-	if target == runtime.GOOS+"-"+runtime.GOARCH && len(capabilities) == 0 {
-		for _, test := range []struct {
-			name    string
-			observe int64
-			delay   time.Duration
-			change  func(*domain.MaintenanceStatus)
-			allowed bool
-		}{
-			{name: "target-clock-ahead", observe: 1000, allowed: true},
-			{name: "target-clock-behind", observe: time.Now().Unix() + 86400, allowed: true},
-			{name: "server-expired", observe: 1000, change: func(s *domain.MaintenanceStatus) { s.ServerObservedAt = s.Reservation.ExpiresAt }},
-			{name: "settled", observe: 1000, change: func(s *domain.MaintenanceStatus) { s.Reservation.State = "settled" }},
-			{name: "changed-reservation", observe: 1000, change: func(s *domain.MaintenanceStatus) { s.Reservation.ID += "-changed" }},
-			{name: "foreign-run", observe: 1000, change: func(s *domain.MaintenanceStatus) { s.Reservation.RunID = run.ID }},
-			{name: "foreign-task", observe: 1000, change: func(s *domain.MaintenanceStatus) { s.Reservation.SourceID += "-foreign" }},
-			{name: "foreign-actor", observe: 1000, change: func(s *domain.MaintenanceStatus) { s.Reservation.AgentID = founder.ID }},
-			{name: "changed-deadline", observe: 1000, change: func(s *domain.MaintenanceStatus) { s.Reservation.ExpiresAt++ }},
-			{name: "expired-in-transit", observe: 1000, delay: 1100 * time.Millisecond, change: func(s *domain.MaintenanceStatus) { s.ServerObservedAt = s.Reservation.ExpiresAt - 1 }},
-		} {
-			t.Run(test.name, func(t *testing.T) {
-				current := next
-				current.MaintenanceID, current.DeadlineAt = "maintenance-fixture", test.observe+60
-				status := domain.MaintenanceStatus{ServerObservedAt: test.observe, Reservation: domain.MaintenanceReservation{
-					ID: current.MaintenanceID, RunID: current.ID, AgentID: worker.ID, ProjectID: project.ID,
-					SourceID: task.ID, Kind: domain.ExecutionRun, State: "admitted", ExpiresAt: current.DeadlineAt}}
-				if test.change != nil {
-					test.change(&status)
-				}
-				observedMaintenance.Store(&status)
-				observedRun.Store(&current)
-				observationDelay.Store(int64(test.delay))
-				before := requests.Load()
-				reused, err := app.runSoftwareBuild(ctx, res, []string{build.ID})
-				if test.allowed && (err != nil || !reflect.DeepEqual(reused, submitted)) {
-					t.Fatal("server-live submitted custody rejected under target clock skew", reused, err)
-				}
-				if !test.allowed && (err == nil || domain.AsFault(err).Code != domain.Denied) {
-					t.Fatal("invalid maintenance admission was not explicitly denied", err)
-				}
-				if requests.Load() != before {
-					t.Fatal("maintenance validation mutated remote custody")
-				}
-			})
-		}
-		observedRun.Store(nil)
-	}
 	if err := state.EnableWorkspace(ctx, binding.Ref, false); err != nil {
 		t.Fatal(err)
 	}

@@ -19,8 +19,6 @@ type peerContextKey struct{}
 
 var ordinaryRoutes = map[string][]string{
 	http.MethodGet: {
-		"/v1/improvement-policy", "/v1/improvements", "/v1/improvements/*", "/v1/maintenance-usage",
-		"/v1/maintenance-reservations/*",
 		"/v1/repositories", "/v1/repositories/*", "/v1/repositories/*/file", "/v1/artifacts/*", "/v1/artifacts/*/chunks",
 		"/v1/software-products", "/v1/software-products/*", "/v1/software-builds/*", "/v1/software-releases", "/v1/software-releases/*",
 		"/v1/software-inventory", "/v1/software-consumers", "/v1/software-preflights/*", "/v1/software-preflight-requests",
@@ -41,8 +39,6 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/upgrades/preflight/*", "/v1/upgrades/preflight-requests",
 	},
 	http.MethodPost: {
-		"/v1/improvement-policy", "/v1/improvements", "/v1/improvements/*/decision",
-		"/v1/maintenance-reservations", "/v1/maintenance-reservations/*/settle",
 		"/v1/repositories", "/v1/repositories/*/push", "/v1/repositories/*/merge", "/v1/repositories/*/upstream", "/v1/software-products",
 		"/v1/software-builds", "/v1/software-builds/*/result", "/v1/software-releases", "/v1/software-releases/*/revoke",
 		"/v1/software-observations", "/v1/software-consumers", "/v1/software-preflights", "/v1/software-preflight-results",
@@ -95,7 +91,7 @@ func ordinaryPath(method string, u *url.URL) bool {
 		}
 		if match {
 			switch pattern {
-			case "/v1/improvements", "/v1/repositories", "/v1/software-products", "/v1/software-releases",
+			case "/v1/repositories", "/v1/software-products", "/v1/software-releases",
 				"/v1/repositories/*/file", "/v1/artifacts/*/chunks", "/v1/software-consumers":
 				query, err := url.ParseQuery(u.RawQuery)
 				if err != nil {
@@ -103,8 +99,7 @@ func ordinaryPath(method string, u *url.URL) bool {
 				}
 				for name, values := range query {
 					allowed := method == http.MethodGet &&
-						((pattern == "/v1/improvements" && (name == "project" || name == "state" || name == "cursor" || name == "limit")) ||
-							((pattern == "/v1/repositories" || pattern == "/v1/software-products") && (name == "project" || name == "cursor" || name == "limit")) ||
+						(((pattern == "/v1/repositories" || pattern == "/v1/software-products") && (name == "project" || name == "cursor" || name == "limit")) ||
 							(pattern == "/v1/software-releases" && (name == "product" || name == "cursor" || name == "limit")) ||
 							(pattern == "/v1/repositories/*/file" && (name == "commit" || name == "path")) ||
 							(pattern == "/v1/artifacts/*/chunks" && name == "offset") ||
@@ -113,9 +108,7 @@ func ordinaryPath(method string, u *url.URL) bool {
 						return false
 					}
 				}
-			case "/v1/improvement-policy", "/v1/improvements/*", "/v1/improvements/*/decision",
-				"/v1/maintenance-usage", "/v1/maintenance-reservations", "/v1/maintenance-reservations/*", "/v1/maintenance-reservations/*/settle",
-				"/v1/repositories/*", "/v1/repositories/*/push", "/v1/repositories/*/merge", "/v1/repositories/*/upstream", "/v1/artifacts/*",
+			case "/v1/repositories/*", "/v1/repositories/*/push", "/v1/repositories/*/merge", "/v1/repositories/*/upstream", "/v1/artifacts/*",
 				"/v1/software-products/*", "/v1/software-builds", "/v1/software-builds/*", "/v1/software-builds/*/result",
 				"/v1/software-releases/*", "/v1/software-releases/*/revoke", "/v1/software-inventory", "/v1/software-observations",
 				"/v1/software-preflights", "/v1/software-preflights/*", "/v1/software-preflight-requests", "/v1/software-preflight-results",

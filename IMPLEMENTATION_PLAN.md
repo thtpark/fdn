@@ -18,13 +18,15 @@ requires >=64 GiB. Verified weights publish `authenticated` `model-options` and
 can immediately set the agent's preferred model (`--set-preference`), waking
 eligible `ai` onboarding/work without cloud provider login.
 
-### Internal continuous improvement and tools (0.3.45 source)
+### Internal continuous improvement and tools (0.3.45+ source)
 
-Feature requests, enhancements, bugs, incident-derived proposals and new/existing
-internal tools share one owning-project/task/contribution/build/release flow.
+Self-healing, self-improvement, incident-derived draft tasks and new/existing
+internal tools share one owning-project/task/contribution/build/release flow,
+starting directly with creating a task that describes what will be done and why.
 The reserved Founder-owned Foundation project does not inherit Adhoc authority.
-Current independent delegates handle routine triage/readiness/review under a
-durable, explicitly configured idle-first maintenance allowance and one slot.
+Founder and current appointed delegates triage, adjust task priorities and
+approve readiness/verification under the single work slot without artificial
+maintenance-allowance limits.
 External contribution remains a separate Founder-approved optional action.
 
 Hosted Git is immutable bundle-backed transport and transactional exact refs,

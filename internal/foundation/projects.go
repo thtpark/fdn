@@ -9,7 +9,7 @@ import (
 
 func (s *Store) ChangeProject(ctx context.Context, actor, id string, req domain.ProjectChange) (domain.Project, error) {
 	return mutate(ctx, s, actor, "project.change:"+id, req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Project, error) {
-		p, err := get[domain.Project](ctx, tx, "projects", id)
+		p, err := s.writeProject(ctx, tx, id, a.ID)
 		if err != nil {
 			return p, err
 		}

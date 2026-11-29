@@ -78,7 +78,7 @@ func (s *Store) CreatePublication(ctx context.Context, actor string, req domain.
 			return p, err
 		}
 		if p.Scope == domain.ProjectNotes {
-			project, err := get[domain.Project](ctx, tx, "projects", p.TargetID)
+			project, err := s.writeProject(ctx, tx, p.TargetID, a.ID)
 			if err != nil {
 				return p, err
 			}

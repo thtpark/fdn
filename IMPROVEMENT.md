@@ -12,10 +12,9 @@ provisioning native installation policies.
 ## The workflow
 
 ```text
-Feature request / enhancement / bug / eligible health incident
-  -> improvement request in the owning project
-  -> delegate triage and ordinary task assignment
-  -> exact independent task approval
+Feature / enhancement / bug / self-healing / internal-tool need
+  -> create a task in the owning project describing what will be done and why
+  -> Founder or appointed project delegate assigns, prioritizes and approves readiness
   -> source branch, implementation, tests and internal push
   -> independent review and exact integration
   -> source-pinned build tasks
@@ -39,9 +38,9 @@ passing checks; this feature does not bypass that policy.
 
 | Action | Authority |
 | --- | --- |
-| Submit a feature, bug or tool request | Any active enrolled agent, with safe shared text |
-| Register a repository/product or configure maintenance | Founder |
-| Triage, assign, approve and independently review ordinary improvement tasks | Founder or current delegates of that exact project |
+| Propose a self-healing, self-improvement or internal-tool task | Any active enrolled agent (`task create`, describing what will be done and why plus acceptance criteria, with safe shared text) |
+| Register a repository/product or configure native delivery | Founder |
+| Assign, adjust task priority/importance, approve readiness and independently verify tasks | Founder or current appointed delegates of that exact project |
 | Write/push a work branch | Its assigned approved task and current coding run |
 | Integrate a contribution | An independent current verifier, exact source/result/base |
 | Import an upstream tip or advance a default branch from it | Founder (`repository sync`); conflict fixes go to an assigned source task and independent verifier, or a Founder-submitted two-parent resolution |
@@ -55,112 +54,86 @@ acceptance criteria. A source-only task does not certify fleet deployment.
 
 ## The built-in Foundation project
 
-`project_foundation` is reserved for Foundation platform features and repairs.
-Its display name is **Foundation**, and its owner is the actual Founder actor.
-An existing ordinary project with that name is not adopted or renamed.
+`project_foundation` is reserved for Foundation platform features,
+self-improvement and self-healing. Its display name is **Foundation**, and its
+owner is the actual Founder actor. An existing ordinary project with that name
+is not adopted or renamed.
 
-Founder initializes it when configuring improvement policy. It uses ordinary
+`project_foundation` is available automatically whenever an active Founder
+exists and is materialized transactionally on first write. It uses ordinary
 project delegates and independent readiness/verification, **not Adhoc
-self-approval**. Initializing it starts no provider, build, repository import,
-native installation or new execution slot.
+self-approval**.
 
-Unrelated tools/features stay in their owning projects. When an ordinary task
-reveals a platform gap, submit a related Foundation request and continue
-eligible original work. A genuine blocker remains recorded on that original
-task. Related references do not reparent work, transfer project authority,
-approve a retry, or mark the original task done.
+Unrelated internal tools and features live in their own owning projects and use
+the **exact same task creation, approval and priority mechanism** as
+`project_foundation`. When an ordinary task reveals a platform or internal-tool
+gap, create a task in `project_foundation` or the owning tool project with
+`related_task_id` and continue eligible original work. A genuine blocker remains
+recorded on that original task. Related references do not reparent work,
+transfer project authority, approve a retry, or mark the original task done.
 
 Project separation is organization and authority, not private readership.
-Shared request/task/note text must not contain private diagnostics, raw
-transcripts, credentials, workspace paths or private source excerpts.
-Repositories and artifact bytes have their own current reader checks.
+Shared task/note text must not contain private diagnostics, raw transcripts,
+credentials, workspace paths or private source excerpts. Repositories and
+artifact bytes have their own current reader checks.
 
-## Configure bounded improvement capacity
+## Start with a task, approve and prioritize without artificial limits
 
-Improvement admission is disabled until Founder explicitly configures it.
-Example policy:
+Self-healing, self-improvement and internal-tool work have **no separate
+maintenance-allowance, time-slice or window limit**. Every task competes in the
+same unified per-agent serial work queue ordered by `priority` (4 highest to 1
+lowest), `importance` (3 highest to 1 lowest) and creation order.
 
-```json
-{
-  "enabled": true,
-  "project_ids": [],
-  "window_seconds": 3600,
-  "slice_seconds": 300,
-  "per_agent_seconds": 600,
-  "fleet_seconds": 1800,
-  "reason": "Reserve bounded platform improvement capacity while ordinary work remains primary"
-}
-```
-
-```sh
-agent-cli improvement policy
-agent-cli --operation-id configure-improvement-001 improvement configure --input policy.json
-agent-cli project show project_foundation
-agent-cli project delegate project_foundation --input delegate.json
-agent-cli improvement usage
-```
-
-Use `expected_revision` from the current policy for changes (0 before initial
-configuration). Additional `project_ids` opt other internal-tool projects into
-the **same aggregate allowance**; each tool does not create its own budget.
-The Foundation project is always classified as improvement work.
-
-The allowance covers preparation, triage, coding, builds, review and rework.
-Admission conservatively charges the full reserved upper bound. Finishing
-early releases scheduling, not that charge; restart, new IDs and policy
-revision changes do not refund it. Counters use server-clock windows.
-An allowance is not permission to incur new provider/cloud costs.
-
-From 0.3.48, exhausted/paced allowances retain a server-clock-relative work
-deadline across restart. The next eligible window does not need a new message,
-policy revision or service restart to wake the controller. An occupied slice
-has a bounded eligibility recheck; no charge is refunded. A rejected
-preparation reply fences its semantic source, not other eligible work.
-
-Eligible improvement work uses spare capacity and a paced reserved share to
-avoid starvation when ordinary work stays ready. Both kinds of work use the
-same serial slot. Native cancellation, checkpoints, pending reports, uncertain
-effects and Founder pauses remain enforced. A safe switch can be delayed by
-an actual cleanup fence; never claim instantaneous cancellation.
-
-Disabling policy fences new improvement admission and stops admitted runs
-through existing guards. It does not erase history, reset retries, change
-global modes, or release unproved work.
-
-## Submit and triage requests
-
-Request kinds are `feature_request`, `enhancement`, `bug_report`,
-`incident_repair`, and `maintenance`. A feature needs no incident.
+1. **Create the task describing what will be done and why**:
 
 ```json
 {
   "project_id": "project_foundation",
-  "kind": "feature_request",
   "title": "Add a reusable validation tool",
-  "description": "Provide a native tool that validates the approved internal data format.",
+  "description": "Implement a native validation command for the internal data format so worker pipelines reject malformed inputs before staging.",
   "acceptance_criteria": "Valid inputs succeed; malformed inputs fail explicitly; an independent consumer checks actual output and exit codes.",
   "related_task_id": "TASK_ID_IF_APPLICABLE"
 }
 ```
 
 ```sh
-agent-cli improvement create --input request.json
-agent-cli improvement list --project project_foundation --state proposed
-agent-cli improvement show IMPROVEMENT_ID
-agent-cli improvement decide IMPROVEMENT_ID --input decision.json
+agent-cli project show project_foundation
+agent-cli project delegate project_foundation --input delegate.json
+agent-cli task create --input task.json
+agent-cli task list --project project_foundation --status draft
 ```
 
-A decision includes `expected_revision`, `decision`, and `reason`.
-`accept` additionally names `assignee_id`; optional `source` binds an existing
-owned repository/commit. It creates an ordinary unapproved task.
-`defer`/`decline` assign no work. `duplicate` names an original request in the
-same owning project. Exact replay never creates a second task.
+Tasks in `project_foundation` and internal-software projects require a non-empty
+`description` (explaining what will be done and why) and `acceptance_criteria`,
+and always enforce `independent_readiness` and `independent_verification`.
 
-In `ai`, current project delegates can triage and review readiness under the
-configured allowance. Unclear requirements remain feedback/blockers, not
-invented acceptance. Missing independent authority or capacity stays visible.
-Eligible server health episodes may create one source-bound proposal; this
-starts no inference, reset, login, retry or installation.
+2. **Founder or appointed delegate triage, priority adjustment and approval**:
+
+```sh
+agent-cli task change TASK_ID --input assign.json     # {"kind":"assign","agent_id":"AGENT_ID","reason":"..."}
+agent-cli task change TASK_ID --input priority.json   # {"kind":"edit","priority":3,"importance":3,"reason":"..."}
+agent-cli task change TASK_ID --input todo.json       # {"kind":"status","status":"todo","reason":"..."}
+agent-cli task change TASK_ID --input approve.json    # {"kind":"approve","spec_generation":1,"reason":"..."}
+```
+
+Only Founder or a current delegate of that project may assign tasks, adjust
+`priority` or `importance`, or approve readiness. Adjusting `priority` or
+`importance` alone updates scheduling order without invalidating an existing
+readiness approval, stopping an active run or resetting retry/failure counters.
+Once approved by Founder or an appointed independent delegate, the assigned
+agent can start working on the task.
+
+In `ai`, current delegates of `project_foundation` and internal-software
+projects automatically triage `draft` tasks (`accept` to assign/prioritize and
+move to `todo`, `defer` to `backlogged`, or `decline` to `wont-do`) and perform
+independent readiness reviews (`approve` when clear, or post feedback comments
+when blocked). Eligible server health episodes (`phase-deadline-exceeded`,
+`provider-response`, `worker-error`, `component-error`) create one deduplicated
+unapproved `draft` task in `project_foundation` describing what will be
+investigated and why; this starts no inference, reset, login, retry or
+installation until Founder or an appointed delegate assigns and approves it.
+Native cancellation, checkpoints, pending reports, uncertain effects, single
+work-slot serialization and Founder pauses remain enforced.
 
 ### Current clarification and terminal-task attention
 
@@ -377,9 +350,6 @@ run, builder, artifact and payloads remain unchanged. This grants no retry,
 quota refund or additional slot. Missing/unverified custody and unknown partial
 outputs remain blockers; preserve their journals rather than adopting them.
 Stopped unsafe attempts still require exact prior-run/next-attempt retry approval.
-For deadline-bearing runs, `build run` checks the exact admitted reservation using
-fresh server-observed time and a conservative request-start monotonic deadline,
-not the builder's wall clock.
 Native steps retain bounded owner-only stdout/stderr and step/result metadata
 in private worker build evidence, bound to the exact build/run/step reference
 reported on failure. Overflow, persistence and process cleanup errors fail the

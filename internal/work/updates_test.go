@@ -325,8 +325,11 @@ func (f *pushFixture) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.Method == http.MethodGet && path == "/v1/room-deliveries" {
 		return f.response(domain.Page[domain.RoomDelivery]{Items: []domain.RoomDelivery{}}, nil)
 	}
-	if request.Method == http.MethodGet && path == "/v1/improvement-policy" {
-		return f.response(domain.ImprovementPolicy{ProjectIDs: []string{}}, nil)
+	if request.Method == http.MethodGet && path == "/v1/software-products" {
+		return f.response(domain.Page[domain.SoftwareProduct]{Items: []domain.SoftwareProduct{}}, nil)
+	}
+	if request.Method == http.MethodGet && path == "/v1/repositories" {
+		return f.response(domain.Page[domain.HostedRepository]{Items: []domain.HostedRepository{}}, nil)
 	}
 	f.t.Errorf("unexpected push-fixture action: %s %s", request.Method, path)
 	return f.response(nil, domain.Fail(domain.Invalid, "unexpected fixture selector"))

@@ -73,24 +73,27 @@ Scenario expectations:
   the `foundation` product kind. Exercise signed proposal/server authorization,
   paired native preparation/install/result and unchanged replay; reject malformed
   instance bindings and generic-tool instance targets without native effects.
-- Feature requests without incidents; new and existing internal tools; correct
-  owning project and related original task, never cross-project parenting,
-  Adhoc self-approval or implicit original-task completion.
-- Founder-only reserved project/policy/product/source initialization;
-  current scoped delegate triage/readiness and independent exact verification.
-  Raw/native/proxy malformed, protected or repeated-query inputs fail.
-- Exact per-agent/fleet/window/slice thresholds and server clocks; conservative
-  reservation charges survive response loss, settlement, restart and policy
-  revision; native/provider calls use the same work slot and bounded timeout.
+- Task-first self-healing, self-improvement and new/existing internal tools:
+  always start with creating a task describing what will be done and why plus
+  acceptance criteria, in the owning project (`project_foundation` or the
+  tool's project) with optional `related_task_id`, never cross-project
+  parenting, Adhoc self-approval or implicit original-task completion.
+- Built-in `project_foundation` and Founder-only product/source registration;
+  Founder and current appointed delegates triage draft tasks, adjust task
+  priorities/importance without invalidating readiness or resetting retry
+  counters, approve readiness before work begins, and independently verify
+  completed tasks. Raw/native/proxy malformed, protected or repeated-query
+  inputs fail.
+- Unified priority/importance scheduling without maintenance-allowance, window
+  or slice limits across `project_foundation`, internal-tool projects and
+  ordinary projects under the single work slot and normal timeouts.
 - 0.3.48 regressions use actual current answer IDs before preparation side
   effects, reject missing/foreign/stale references without global replay
   starvation, preserve possibly applied old journals, and expose exact
   same-task clarification answers without rewriting the retained context.
   Terminal/archived implicit assignment attention defers without inference;
   explicit follow-ups remain eligible and task/comment drift cannot falsely
-  settle them. Exhausted/paced/occupied maintenance schedules a bounded
-  server-relative eligibility deadline that survives restart without
-  refunding charges, policy churn or busy polling.
+  settle them.
 - Actual Git v2/v3 bundle clone/fsck/history; commit/tree/blob hashes, closure,
   expanded-object/count/ref quotas, invalid paths/objects/deltas, corruption and
   unsupported formats; SHA256 historical content fingerprints prevent
