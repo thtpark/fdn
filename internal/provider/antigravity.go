@@ -517,9 +517,9 @@ func antigravityAgentDefinition(coding bool) string {
 		execution = "eager"
 		excludeDefaults = ""
 	}
-	extraRule := "Do NOT call send_message, schedule, or any native tool; respond ONLY with the structured JSON object as plain text. "
+	extraRule := "CRITICAL: Do NOT call send_message, schedule, or any native tool; respond ONLY with the single raw JSON object as plain assistant text without Markdown code fences or surrounding prose. "
 	if coding {
-		extraRule = "Do NOT call send_message or schedule; use only the four permitted workspace tools when needed, then return the structured JSON reply. "
+		extraRule = "CRITICAL: Do NOT call send_message, schedule, invoke_subagent, or update_steps; use ONLY view_file, grep_search, run_command, and replace_file_content when needed, then return ONLY the single raw JSON object as your final assistant text without Markdown code fences or surrounding prose. "
 	}
 	return "---\nname: " + antigravityAgent + "\ndescription: Foundation source-bound controller adapter.\n" +
 		"tools: " + tools + "\n" + excludeDefaults + "inheritMcp: false\ninheritCustomizations: false\n" +
@@ -576,7 +576,12 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 		_, closeErr := stdout.finish()
 		return reply, errors.Join(err, closeErr)
 	}
-	var response strings.Builder
+	const maxAntigravityReplyBytes = 256 << 10
+	const maxAntigravityStreamBytes = 2 << 20
+	var allResponse strings.Builder
+	var postToolResponse strings.Builder
+	var fallbackToolMessage string
+	var sawTextToolAttempt bool
 	err = m.exchangeProcess(ctx, process.Spec{Path: inv.Path, Args: args, Dir: workspace, Env: environment,
 		Stdout: stdout, Stderr: stderr, Started: inv.Started}, func(input io.Reader, output io.Writer) error {
 		reader := bufio.NewReaderSize(input, maxACPFrameBytes)
@@ -616,27 +621,62 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 			if frame.Method != "session/update" {
 				return nil
 			}
-			var update struct {
+			var envelope struct {
 				SessionID string `json:"sessionId"`
 				Update    struct {
-					Type    string `json:"sessionUpdate"`
-					Content struct {
-						Type string `json:"type"`
-						Text string `json:"text"`
-					} `json:"content"`
+					Type     string          `json:"sessionUpdate"`
+					Title    string          `json:"title"`
+					Kind     string          `json:"kind"`
+					Status   string          `json:"status"`
+					RawInput json.RawMessage `json:"rawInput"`
+					Content  json.RawMessage `json:"content"`
 				} `json:"update"`
 			}
-			if err := json.Unmarshal(frame.Params, &update); err != nil || update.SessionID != session.SessionID {
+			if err := json.Unmarshal(frame.Params, &envelope); err != nil || envelope.SessionID != session.SessionID {
 				return domain.Fail(domain.Provider, "Antigravity update belongs to a different session")
 			}
-			if !inv.Coding && (update.Update.Type == "tool_call" || update.Update.Type == "tool_call_update") {
-				return domain.Fail(domain.Provider, "Antigravity text-only call attempted a disabled tool")
-			}
-			if update.Update.Type == "agent_message_chunk" && update.Update.Content.Type == "text" {
-				if response.Len()+len(update.Update.Content.Text) > 256<<10 {
+			switch envelope.Update.Type {
+			case "tool_call", "tool_call_update":
+				status := strings.ToLower(strings.TrimSpace(envelope.Update.Status))
+				kind := strings.ToLower(strings.TrimSpace(envelope.Update.Kind))
+				isSendMessage := strings.EqualFold(strings.TrimSpace(envelope.Update.Title), "send_message")
+				if !inv.Coding {
+					sawTextToolAttempt = true
+					if status == "completed" && (!isSendMessage || slices.Contains([]string{"read", "edit", "delete", "move", "search", "execute", "fetch"}, kind)) {
+						return domain.Fail(domain.Provider, "Antigravity text-only call attempted a disabled tool")
+					}
+				}
+				if (isSendMessage || (inv.Coding && (kind == "other" || kind == ""))) &&
+					len(envelope.Update.RawInput) > 0 && len(envelope.Update.RawInput) <= 512<<10 {
+					var rawInput struct {
+						Message string `json:"message"`
+					}
+					if json.Unmarshal(envelope.Update.RawInput, &rawInput) == nil {
+						if msg := strings.TrimSpace(rawInput.Message); msg != "" && len(msg) <= maxAntigravityReplyBytes {
+							fallbackToolMessage = msg
+						}
+					}
+				}
+				postToolResponse.Reset()
+				return nil
+			case "agent_message_chunk":
+				var content struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				if len(envelope.Update.Content) == 0 || json.Unmarshal(envelope.Update.Content, &content) != nil {
+					return domain.Fail(domain.Provider, "Antigravity returned a malformed message chunk")
+				}
+				if content.Type != "text" {
+					return nil
+				}
+				if postToolResponse.Len()+len(content.Text) > maxAntigravityReplyBytes {
 					return domain.Fail(domain.Provider, "Antigravity final structured reply exceeds its bound")
 				}
-				response.WriteString(update.Update.Content.Text)
+				postToolResponse.WriteString(content.Text)
+				if allResponse.Len()+len(content.Text) <= maxAntigravityStreamBytes {
+					allResponse.WriteString(content.Text)
+				}
 			}
 			return nil
 		})
@@ -658,12 +698,182 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 	if err := errors.Join(err, outErr, diagErr, syncBack()); err != nil {
 		return reply, err
 	}
-	data := []byte(strings.TrimSpace(response.String()))
-	if err := config.Decode(data, &reply); err != nil {
+	if !inv.Coding && sawTextToolAttempt && strings.TrimSpace(postToolResponse.String()) == "" && fallbackToolMessage == "" {
+		return reply, domain.Fail(domain.Provider, "Antigravity text-only call attempted a disabled tool")
+	}
+	candidates := []string{postToolResponse.String(), fallbackToolMessage}
+	if inv.Coding || !sawTextToolAttempt {
+		candidates = append(candidates, allResponse.String())
+	}
+	var data []byte
+	var validationErr error
+	for _, candidate := range candidates {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		decoded, canonical, decodeErr := decodeAntigravityReply(candidate)
+		if decodeErr == nil {
+			reply, data = decoded, canonical
+			validationErr = nil
+			break
+		}
+		if validationErr == nil && domain.AsFault(decodeErr).Code != domain.Provider || (validationErr == nil && !strings.Contains(decodeErr.Error(), "Antigravity did not return the required structured reply")) {
+			validationErr = decodeErr
+		}
+	}
+	if len(data) == 0 {
+		if validationErr != nil {
+			return reply, validationErr
+		}
 		return reply, domain.Fail(domain.Provider, "Antigravity did not return the required structured reply")
 	}
-	if err := reply.Validate(); err != nil {
-		return reply, err
-	}
 	return reply, secure.Create(filepath.Join(directory, "reply.json"), data)
+}
+
+func decodeAntigravityReply(raw string) (Reply, []byte, error) {
+	const maxReplyBytes = 256 << 10
+	var zero Reply
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return zero, nil, domain.Fail(domain.Provider, "Antigravity did not return the required structured reply")
+	}
+	tryExact := func(candidate string) (Reply, []byte, bool, error) {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" || len(candidate) > maxReplyBytes || candidate[0] != '{' {
+			return zero, nil, false, nil
+		}
+		var reply Reply
+		if err := config.Decode([]byte(candidate), &reply); err != nil {
+			return zero, nil, false, nil
+		}
+		if err := reply.Validate(); err != nil {
+			return zero, nil, true, err
+		}
+		return reply, []byte(candidate), true, nil
+	}
+	if reply, data, matched, err := tryExact(trimmed); matched {
+		return reply, data, err
+	}
+	if unfenced, ok := unwrapAntigravityCodeFence(trimmed); ok {
+		if reply, data, matched, err := tryExact(unfenced); matched {
+			return reply, data, err
+		}
+	}
+	var validationErr error
+	fencedBlocks := extractAntigravityFencedBlocks(trimmed)
+	for i := len(fencedBlocks) - 1; i >= 0; i-- {
+		if reply, data, matched, err := tryExact(fencedBlocks[i]); matched {
+			if err == nil {
+				return reply, data, nil
+			}
+			if validationErr == nil {
+				validationErr = err
+			}
+		}
+	}
+	objects := extractBalancedJSONObjects(trimmed)
+	for i := len(objects) - 1; i >= 0; i-- {
+		if !strings.Contains(objects[i], `"outcome"`) {
+			continue
+		}
+		if reply, data, matched, err := tryExact(objects[i]); matched {
+			if err == nil {
+				return reply, data, nil
+			}
+			if validationErr == nil {
+				validationErr = err
+			}
+		}
+	}
+	if validationErr != nil {
+		return zero, nil, validationErr
+	}
+	return zero, nil, domain.Fail(domain.Provider, "Antigravity did not return the required structured reply")
+}
+
+func unwrapAntigravityCodeFence(text string) (string, bool) {
+	if !strings.HasPrefix(text, "```") || !strings.HasSuffix(text, "```") {
+		return "", false
+	}
+	newline := strings.IndexByte(text, '\n')
+	if newline < 0 {
+		return "", false
+	}
+	header := strings.ToLower(strings.TrimSpace(text[:newline]))
+	if header != "```" && header != "```json" {
+		return "", false
+	}
+	inner := strings.TrimSpace(text[newline+1 : len(text)-3])
+	if inner == "" {
+		return "", false
+	}
+	return inner, true
+}
+
+func extractAntigravityFencedBlocks(text string) []string {
+	var blocks []string
+	rest := text
+	for {
+		openIdx := strings.Index(rest, "```")
+		if openIdx < 0 {
+			break
+		}
+		afterOpen := rest[openIdx+3:]
+		nl := strings.IndexByte(afterOpen, '\n')
+		if nl < 0 {
+			break
+		}
+		lang := strings.ToLower(strings.TrimSpace(afterOpen[:nl]))
+		body := afterOpen[nl+1:]
+		closeIdx := strings.Index(body, "```")
+		if closeIdx < 0 {
+			break
+		}
+		if lang == "" || lang == "json" {
+			if candidate := strings.TrimSpace(body[:closeIdx]); candidate != "" {
+				blocks = append(blocks, candidate)
+			}
+		}
+		rest = body[closeIdx+3:]
+	}
+	return blocks
+}
+
+func extractBalancedJSONObjects(text string) []string {
+	var objects []string
+	depth := 0
+	start := -1
+	inString := false
+	escaped := false
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if inString {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{':
+			if depth == 0 {
+				start = i
+			}
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+				if depth == 0 && start >= 0 {
+					objects = append(objects, text[start:i+1])
+					start = -1
+				}
+			}
+		}
+	}
+	return objects
 }

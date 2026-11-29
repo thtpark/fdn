@@ -196,13 +196,13 @@ func (m *Manager) MaybeUpdate(ctx context.Context) error {
 		root := filepath.Join(m.Config.StateDir, "providers", name)
 		var installed Installed
 		err := config.Read(filepath.Join(root, "active.json"), &installed)
-		if name == "antigravity" && os.IsNotExist(err) {
+		if os.IsNotExist(err) {
 			continue
 		}
 		if err == nil && time.Since(time.Unix(installed.UpdatedAt, 0)) < 24*time.Hour {
 			continue
 		}
-		if err != nil && !os.IsNotExist(err) {
+		if err != nil {
 			return err
 		}
 		queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -215,7 +215,7 @@ func (m *Manager) MaybeUpdate(ctx context.Context) error {
 		if queryErr != nil {
 			return queryErr
 		}
-		if err == nil && installed.Version == version {
+		if installed.Version == version {
 			installed.UpdatedAt = time.Now().UTC().Unix()
 			if err := config.Write(filepath.Join(root, "active.json"), installed); err != nil {
 				return err
