@@ -191,7 +191,7 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 		if err := saveHealthSetting(ctx, tx, healthIncidentKey+id, episode); err != nil {
 			return err
 		}
-		if err := s.proposeIncidentImprovement(ctx, tx, episode); err != nil {
+		if err := s.proposeIncidentTask(ctx, tx, agent, episode); err != nil {
 			return err
 		}
 	}

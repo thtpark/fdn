@@ -342,7 +342,6 @@ func testImprovementInternalBuildReleaseAndVendorBoundary(t *testing.T, kind str
 		name string
 		edit func(*domain.Run, *domain.Agent)
 	}{
-		{"expired-admission", func(r *domain.Run, _ *domain.Agent) { r.DeadlineAt = f.now.Unix() }},
 		{"foreign-current-task", func(r *domain.Run, _ *domain.Agent) { r.TaskID = "foreign" }},
 		{"foreign-current-builder", func(r *domain.Run, _ *domain.Agent) { r.AgentID = f.other.ID }},
 		{"old-current-spec", func(r *domain.Run, _ *domain.Agent) { r.SpecGeneration-- }},

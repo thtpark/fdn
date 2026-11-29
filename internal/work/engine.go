@@ -93,8 +93,6 @@ type Status struct {
 }
 
 type Launch struct {
-	Improvement        *domain.Improvement                `json:"improvement,omitempty"`
-	Maintenance        *domain.MaintenanceReservation     `json:"maintenance,omitempty"`
 	CandidateAgents    []domain.Agent                     `json:"candidate_agents,omitempty"`
 	Phase              string                             `json:"phase"`
 	AgentID            string                             `json:"agent_id"`
@@ -474,47 +472,8 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 	if err != nil {
 		return status, err
 	}
-	policy, err := api.Call[domain.ImprovementPolicy](ctx, e.Client, http.MethodGet, "/v1/improvement-policy", nil)
-	if err != nil {
-		return status, err
-	}
-	if policy.Enabled {
-		usage, err := api.Call[domain.MaintenanceUsage](ctx, e.Client, http.MethodGet, "/v1/maintenance-usage", nil)
-		if err != nil {
-			return status, err
-		}
-		if slices.ContainsFunc(tasks, func(task domain.Task) bool {
-			return improvementProject(policy, task.ProjectID) && task.ArchivedAt == 0 && !task.Status.Terminal()
-		}) {
-			e.scheduleMaintenance(ctx, usage, false)
-		}
-		if reserveDue(usage, usage.ServerObservedAt) {
-			acted, err := e.improvementStep(ctx, c, manual, policy, tasks)
-			if acted || err != nil {
-				status.State = "improvement"
-				return status, err
-			}
-		}
-	}
-	slices.SortStableFunc(tasks, func(a, b domain.Task) int {
-		if a.Priority != b.Priority {
-			return b.Priority - a.Priority
-		}
-		if a.Importance != b.Importance {
-			return b.Importance - a.Importance
-		}
-		if a.CreatedAt < b.CreatedAt {
-			return -1
-		}
-		if a.CreatedAt > b.CreatedAt {
-			return 1
-		}
-		return 0
-	})
+	sortTasksByPriority(tasks)
 	for _, task := range tasks {
-		if improvementProject(policy, task.ProjectID) {
-			continue
-		}
 		var conversation string
 		managed, err := e.State.Get(ctx, "conversation-task:"+task.ID, &conversation)
 		if err != nil {
@@ -584,9 +543,6 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		return status, err
 	}
 	for _, task := range reviews {
-		if improvementProject(policy, task.ProjectID) {
-			continue
-		}
 		if err := e.verify(ctx, c, me, task, manual); err != nil {
 			if permissionFailure(err) {
 				err = e.permissionBlocked(ctx, c, Launch{Task: &task}, "task-authority", err)
@@ -600,6 +556,13 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 			return status, err
 		}
 		status.State, status.TaskID = "verification", task.ID
+		return status, nil
+	}
+	if acted, taskID, err := e.delegateStep(ctx, c, manual, me); err != nil {
+		status.TaskID = taskID
+		return status, err
+	} else if acted {
+		status.State, status.TaskID = "task", taskID
 		return status, nil
 	}
 	if acted, err := e.attention(ctx, c, manual); err != nil {
@@ -618,12 +581,6 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		return status, err
 	} else if acted {
 		status.State = "message"
-		return status, nil
-	}
-	if acted, err := e.improvementStep(ctx, c, manual, policy, tasks); err != nil {
-		return status, err
-	} else if acted {
-		status.State = "improvement"
 		return status, nil
 	}
 	if acted, err := e.research(ctx, c, tasks, manual); err != nil {
@@ -859,15 +816,6 @@ func (e *Engine) text(ctx context.Context, c config.Worker, launch Launch, manua
 	if err := e.refreshModelContext(ctx, &launch); err != nil {
 		return local.Journal{}, err
 	}
-	if err := e.reserveImprovement(ctx, &launch); err != nil {
-		return local.Journal{}, err
-	}
-	defer func() { settleAfterImprovement(e, launch, &err) }()
-	if launch.Maintenance != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(launch.Maintenance.Seconds)*time.Second)
-		defer cancel()
-	}
 	j, err := e.newJournal(launch, health, model)
 	if err != nil {
 		return j, err
@@ -880,16 +828,6 @@ func (e *Engine) text(ctx context.Context, c config.Worker, launch Launch, manua
 }
 
 func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journal, launch Launch, path string, manual bool) error {
-	if launch.Maintenance != nil {
-		status, err := api.Call[domain.MaintenanceStatus](ctx, e.Client, http.MethodGet,
-			api.Path("maintenance-reservations", launch.Maintenance.ID), nil)
-		if err != nil {
-			return err
-		}
-		if status.Reservation.State != "reserved" || status.Reservation.ExpiresAt <= status.ServerObservedAt {
-			return domain.Fail(domain.Prerequisite, "retained improvement slice expired or settled; inference was not replayed")
-		}
-	}
 	prompt, err := invocationPrompt(j.Context)
 	if err != nil {
 		return err
@@ -957,8 +895,8 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	return e.applyText(saveCtx, j, launch, reply)
 }
 
-func textInvocationTimeouts(c config.Worker, launch Launch) (initial, stall, ceiling time.Duration) {
-	initial = improvementTimeout(launch, time.Duration(min(c.InvocationTimeoutSeconds, 300))*time.Second)
+func textInvocationTimeouts(c config.Worker, _ Launch) (initial, stall, ceiling time.Duration) {
+	initial = time.Duration(min(c.InvocationTimeoutSeconds, 300)) * time.Second
 	stall = initial
 	if c.InvocationStallSeconds > 0 {
 		stall = min(initial, time.Duration(c.InvocationStallSeconds)*time.Second)
@@ -968,13 +906,13 @@ func textInvocationTimeouts(c config.Worker, launch Launch) (initial, stall, cei
 	ceiling = initial
 	if c.InvocationTimeoutSeconds >= 300 {
 		ceilingSeconds := min(max(c.InvocationTimeoutSeconds, 900), 1800)
-		ceiling = max(initial, improvementTimeout(launch, time.Duration(ceilingSeconds)*time.Second))
+		ceiling = max(initial, time.Duration(ceilingSeconds)*time.Second)
 	}
 	return initial, stall, ceiling
 }
 
-func codingInvocationTimeouts(c config.Worker, binding local.Binding, launch Launch) (initial, stall, ceiling time.Duration) {
-	initial = improvementTimeout(launch, time.Duration(min(binding.TimeoutSeconds, c.InvocationTimeoutSeconds))*time.Second)
+func codingInvocationTimeouts(c config.Worker, binding local.Binding, _ Launch) (initial, stall, ceiling time.Duration) {
+	initial = time.Duration(min(binding.TimeoutSeconds, c.InvocationTimeoutSeconds)) * time.Second
 	stall = initial
 	if c.InvocationStallSeconds > 0 {
 		stall = min(initial, time.Duration(c.InvocationStallSeconds)*time.Second)
@@ -982,7 +920,7 @@ func codingInvocationTimeouts(c config.Worker, binding local.Binding, launch Lau
 	ceiling = initial
 	if c.InvocationTimeoutSeconds >= 300 && binding.TimeoutSeconds > c.InvocationTimeoutSeconds {
 		ceilingSeconds := min(binding.TimeoutSeconds, max(c.InvocationTimeoutSeconds, 900))
-		ceiling = max(initial, improvementTimeout(launch, time.Duration(ceilingSeconds)*time.Second))
+		ceiling = max(initial, time.Duration(ceilingSeconds)*time.Second)
 	}
 	return initial, stall, ceiling
 }

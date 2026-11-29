@@ -62,6 +62,7 @@ type TaskRequest struct {
 	Provider           string      `json:"provider,omitempty"`
 	Model              string      `json:"model,omitempty"`
 	ParentID           string      `json:"parent_id,omitempty"`
+	RelatedTaskID      string      `json:"related_task_id,omitempty"`
 	Repetitive         bool        `json:"repetitive"`
 	Priority           int         `json:"priority"`
 	Importance         int         `json:"importance"`
@@ -170,7 +171,6 @@ type SessionChange struct {
 
 type ClaimRequest struct {
 	Command
-	MaintenanceID    string `json:"maintenance_id,omitempty"`
 	Kind             string `json:"kind,omitempty"`
 	SourceRunID      string `json:"source_run_id,omitempty"`
 	SpecGeneration   int64  `json:"spec_generation"`

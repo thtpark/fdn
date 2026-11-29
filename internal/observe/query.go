@@ -28,7 +28,7 @@ type Query struct {
 	PublicationKind string `json:"publication_kind,omitempty"`
 }
 
-var kinds = strings.Fields("version help status identity work agents agent environment modelOptions announcementAudience projects project tasks task taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation upgrade configuration guides guide doctor events improvementPolicy improvements improvement repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance maintenanceUsage")
+var kinds = strings.Fields("version help status identity work agents agent environment modelOptions announcementAudience projects project tasks task taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (q Query) Validate() error {
 	if !slices.Contains(kinds, q.Kind) || q.Limit < 0 || q.Limit > 200 || len(q.Cursor) > 512 || q.Offset < 0 || q.Offset > domain.MaxFileSize {
@@ -53,7 +53,7 @@ func (q Query) Subscribable() bool {
 
 func (q Query) SampleInterval() time.Duration {
 	switch q.Kind {
-	case "maintenanceUsage", "softwareInventory", "softwareControl", "softwareDeployment", "softwareMaintenance":
+	case "softwareInventory", "softwareControl", "softwareDeployment", "softwareMaintenance":
 		return 5 * time.Second
 	case "work", "knowledge", "knowledgeItem", "knowledgeHistory", "workspaces", "inventory", "preferences", "configuration", "screens", "upgrade", "diagnostics", "messageDiagnostics":
 		return 5 * time.Second
@@ -66,10 +66,6 @@ func (q Query) SampleInterval() time.Duration {
 
 func (q Query) Matches(u domain.Update, actor string) bool {
 	switch q.Kind {
-	case "improvementPolicy", "maintenanceUsage":
-		return u.Topic == "improvement-policy"
-	case "improvements", "improvement":
-		return u.Topic == "improvement" && (q.ID == "" || q.ID == u.SourceID) && (q.Project == "" || q.Project == u.ProjectID)
 	case "repositories", "repository":
 		return u.Topic == "repository" && (q.ID == "" || q.ID == u.SourceID)
 	case "products", "product":
@@ -150,8 +146,6 @@ func Filters(queries []Query, actor string) (domain.UpdateFilter, domain.UpdateF
 	allPublic := false
 	for _, q := range queries {
 		switch q.Kind {
-		case "improvements", "improvement", "improvementPolicy":
-			public.Topics = append(public.Topics, "improvement", "improvement-policy")
 		case "repositories", "repository", "products", "product", "build", "releases", "release":
 			private.Topics = append(private.Topics, "repository", "software", "build", "release")
 		case "files", "file":

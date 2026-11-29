@@ -14,50 +14,87 @@ func TestImprovementNativeAuthorityShapesAndExactReplay(t *testing.T) {
 	ctx := context.Background()
 	founder := messageFixtureClient(t, f.server, f.founder.ID)
 	worker := messageFixtureClient(t, f.server, f.target.ID)
-	policy := domain.ImprovementPolicyRequest{Command: domain.Command{OperationID: "native-improvement-policy"},
-		Enabled: true, WindowSeconds: 3600, SliceSeconds: 10, PerAgentSeconds: 60, FleetSeconds: 120, Reason: "Configure bounded improvement"}
-	if _, err := Call[domain.ImprovementPolicy](ctx, worker, "POST", "/v1/improvement-policy", policy); err == nil || domain.AsFault(err).Code != domain.Denied {
-		t.Fatal("ordinary identity configured global maintenance policy", err)
+	delegate := messageFixtureClient(t, f.server, f.delegate.ID)
+
+	// Retired improvement/maintenance allowance endpoints are unavailable.
+	for _, retired := range []string{"/v1/improvement-policy", "/v1/improvements", "/v1/maintenance-usage", "/v1/maintenance-reservations"} {
+		if err := founder.Request(ctx, http.MethodGet, retired, nil, nil); err == nil {
+			t.Fatal("retired improvement/maintenance endpoint remained active", retired)
+		}
 	}
-	configured, err := Call[domain.ImprovementPolicy](ctx, founder, "POST", "/v1/improvement-policy", policy)
-	if err != nil || configured.Revision != 1 {
-		t.Fatal("typed native policy did not preserve explicit bounds", configured, err)
-	}
+
 	project, err := Call[domain.Project](ctx, founder, "GET", Path("projects", domain.FoundationProjectID), nil)
+	if err != nil || project.Name != "Foundation" || project.OwnerID != f.founder.ID {
+		t.Fatal("built-in Foundation project was not readable", project, err)
+	}
+	project, err = Call[domain.Project](ctx, founder, "POST", Path("projects", domain.FoundationProjectID, "delegates"), domain.GrantRequest{
+		Command: domain.Command{OperationID: "delegate-foundation", ExpectedRevision: project.Revision}, AgentID: delegate.Credential.AgentID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := domain.ImprovementRequest{Command: domain.Command{OperationID: "native-feature-request"}, ProjectID: project.ID,
-		Kind: "feature_request", Title: "Create a new internal tool", Description: "Implement an explicitly requested reusable tool.",
-		AcceptanceCriteria: "Actual consumer behavior and failure shapes are checked independently."}
-	feature, err := Call[domain.Improvement](ctx, worker, "POST", "/v1/improvements", request)
-	if err != nil || feature.IncidentID != "" || feature.TaskID != "" {
-		t.Fatal("feature request required an incident or approved itself", feature, err)
+
+	// Self-healing and self-improvement start directly with creating a task describing what will be done and why.
+	if _, err := Call[domain.Task](ctx, worker, "POST", "/v1/tasks", domain.TaskRequest{
+		Command: domain.Command{OperationID: "missing-description"}, ProjectID: project.ID, Title: "Incomplete self-improvement", AcceptanceCriteria: "Checks pass",
+	}); err == nil || domain.AsFault(err).Code != domain.Invalid {
+		t.Fatal("Foundation task without description was accepted", err)
 	}
-	replayed, err := Call[domain.Improvement](ctx, worker, "POST", "/v1/improvements", request)
-	if err != nil || replayed.ID != feature.ID {
-		t.Fatal("native exact replay created new intake", err)
+
+	req := domain.TaskRequest{
+		Command:            domain.Command{OperationID: "native-self-improvement-task"},
+		ProjectID:          project.ID,
+		Title:              "Create a new internal validation tool",
+		Description:        "Implement a deterministic native validator so internal pipelines verify payloads before staging.",
+		AcceptanceCriteria: "Actual consumer behavior and failure shapes are checked independently.",
 	}
-	decision := domain.ImprovementDecision{Command: domain.Command{OperationID: "native-feature-accept", ExpectedRevision: feature.Revision},
-		Decision: "accept", AssigneeID: f.target.ID, Reason: "Exact actionable draft for normal independent review"}
-	if _, err := Call[domain.ImprovementResult](ctx, worker, "POST", Path("improvements", feature.ID, "decision"), decision); err == nil {
-		t.Fatal("ordinary requester granted task authority")
+	task, err := Call[domain.Task](ctx, worker, "POST", "/v1/tasks", req)
+	if err != nil || task.Status != domain.Draft || task.Readiness != nil || !task.Policy.IndependentReadiness || !task.Policy.IndependentVerification {
+		t.Fatal("native task intake granted self-approval or skipped draft state", task, err)
 	}
-	result, err := Call[domain.ImprovementResult](ctx, founder, "POST", Path("improvements", feature.ID, "decision"), decision)
-	if err != nil || result.Task == nil || result.Task.Readiness != nil || !result.Task.Policy.IndependentReadiness || !result.Task.Policy.IndependentVerification {
-		t.Fatal("native task conversion returned the wrong authority/output shape", result, err)
+	replayed, err := Call[domain.Task](ctx, worker, "POST", "/v1/tasks", req)
+	if err != nil || replayed.ID != task.ID {
+		t.Fatal("native exact replay created duplicate task", err)
 	}
-	for _, path := range []string{"/v1/improvement-policy?force=true", "/v1/improvements?owner=other", "/v1/maintenance-usage?actor=other"} {
-		if err := worker.Request(ctx, http.MethodGet, path, nil, nil); err == nil {
-			t.Fatal("native query admitted caller authority fields", path)
-		}
+
+	// Worker cannot assign or adjust priority; delegate can assign, prioritize, and approve.
+	prio := 4
+	if _, err := Call[domain.Task](ctx, worker, "POST", Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command: domain.Command{OperationID: "worker-prio", ExpectedRevision: task.Revision}, Kind: "edit", Priority: &prio, Reason: "Self-prioritize",
+	}); err == nil || domain.AsFault(err).Code != domain.Denied {
+		t.Fatal("ordinary requester adjusted task priority", err)
 	}
-	for _, field := range []string{"owner_id", "origin", "requester_id", "task_id", "incident_id", "state", "revision"} {
-		input := map[string]any{"operation_id": domain.NewID("op"), "project_id": project.ID, "kind": "feature_request",
+	task, err = Call[domain.Task](ctx, delegate, "POST", Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command: domain.Command{OperationID: "delegate-assign", ExpectedRevision: task.Revision}, Kind: "assign", AgentID: f.target.ID, Reason: "Assign to worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err = Call[domain.Task](ctx, delegate, "POST", Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command: domain.Command{OperationID: "delegate-todo", ExpectedRevision: task.Revision}, Kind: "status", Status: domain.Todo, Reason: "Ready for preparation",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err = Call[domain.Task](ctx, delegate, "POST", Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command: domain.Command{OperationID: "delegate-approve", ExpectedRevision: task.Revision}, Kind: "approve", SpecGeneration: task.SpecGeneration, Reason: "Approved clear scope",
+	})
+	if err != nil || task.Readiness == nil {
+		t.Fatal("appointed delegate could not approve readiness", task, err)
+	}
+	task, err = Call[domain.Task](ctx, founder, "POST", Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command: domain.Command{OperationID: "founder-priority", ExpectedRevision: task.Revision}, Kind: "edit", Priority: &prio, Reason: "Raise priority without revoking readiness",
+	})
+	if err != nil || task.Priority != 4 || task.Readiness == nil {
+		t.Fatal("Founder priority adjustment failed or cleared readiness", task, err)
+	}
+
+	for _, field := range []string{"incident_id", "created_by", "readiness", "spec_generation", "status", "revision"} {
+		input := map[string]any{"operation_id": domain.NewID("op"), "project_id": project.ID,
 			"title": "Invalid protected input", "description": "No forged provenance", "acceptance_criteria": "Must reject", field: "forged"}
-		envelope, status := f.request(t, f.target, http.MethodPost, "/v1/improvements", input)
+		envelope, status := f.request(t, f.target, http.MethodPost, "/v1/tasks", input)
 		if status != http.StatusBadRequest || envelope.OK {
-			t.Fatal("raw protected improvement input was accepted", field, status, envelope)
+			t.Fatal("raw protected task input was accepted", field, status, envelope)
 		}
 	}
 }

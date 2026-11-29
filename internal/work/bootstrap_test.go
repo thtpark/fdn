@@ -163,83 +163,17 @@ func TestAlreadyApplyingPreparationIsNotAutomaticallyAdoptedAsUnapplied(t *testi
 	}
 }
 
-func TestMaintenanceWakeupUsesServerWindowWithoutChangingCharges(t *testing.T) {
+func TestWorkDueAtSurvivesRestartWithoutNewTaskOrMessage(t *testing.T) {
 	f := newPermissionFixture(t)
-	base := domain.MaintenanceUsage{WindowStart: 3600, ServerObservedAt: 3600,
-		Policy: domain.ImprovementPolicy{Enabled: true, WindowSeconds: 3600, SliceSeconds: 300, PerAgentSeconds: 600, FleetSeconds: 1800}}
-	for _, test := range []struct {
-		name     string
-		agent    int
-		fleet    int
-		observed int64
-		occupied bool
-		delay    time.Duration
-	}{
-		{"actor-full", 600, 600, 3600, false, time.Hour},
-		{"fleet-full", 0, 1800, 7199, false, time.Second},
-		{"paced-share", 300, 300, 5399, false, time.Second},
-		{"occupied-upper-bound", 0, 0, 3600, true, 300 * time.Second},
-		{"occupied-window-bound", 0, 0, 7190, true, 10 * time.Second},
-		{"eligible-now", 0, 0, 3600, false, 0},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			usage := base
-			usage.AgentSeconds, usage.FleetSeconds, usage.ServerObservedAt = test.agent, test.fleet, test.observed
-			before, _ := json.Marshal(usage)
-			schedule := &workDeadline{}
-			ctx := context.WithValue(context.Background(), workDeadlineContext{}, schedule)
-			f.engine.scheduleMaintenance(ctx, usage, test.occupied)
-			want := time.Time{}
-			if test.delay != 0 {
-				want = f.engine.Now().Add(test.delay)
-			}
-			if !schedule.at.Equal(want) {
-				t.Fatal("wrong eligible wakeup with a skewed worker clock", schedule.at, want)
-			}
-			after, _ := json.Marshal(usage)
-			if string(before) != string(after) {
-				t.Fatal("scheduling refunded or modified a durable reservation")
-			}
-		})
-	}
-	schedule := &workDeadline{}
-	ctx := context.WithValue(context.Background(), workDeadlineContext{}, schedule)
-	base.AgentSeconds = 600
-	f.engine.scheduleMaintenance(ctx, base, false)
-	if err := f.engine.finishUpdateWork(ctx, updateCheckpoint{}, Status{}, domain.Fail(domain.Prerequisite, "exhausted"), schedule.at); err != nil {
+	ctx := context.Background()
+	due := f.engine.Now().Add(time.Hour)
+	if err := f.engine.finishUpdateWork(ctx, updateCheckpoint{}, Status{}, domain.Fail(domain.Prerequisite, "retry-backoff"), due); err != nil {
 		t.Fatal(err)
 	}
 	f.reopen(t)
 	checkpoint, err := f.engine.updateCheckpoint(ctx, func(*updateCheckpoint) {})
-	if err != nil || checkpoint.WorkDueAt != schedule.at.UnixNano() {
+	if err != nil || checkpoint.WorkDueAt != due.UnixNano() {
 		t.Fatal("restart lost the timed wakeup while no new task/message exists", checkpoint, err)
-	}
-}
-
-func TestMaintenanceRefusalSchedulesItsOriginalFutureEligibility(t *testing.T) {
-	f := newPermissionFixture(t)
-	usage := domain.MaintenanceUsage{WindowStart: 3600, ServerObservedAt: 7199, AgentSeconds: 600, FleetSeconds: 600,
-		Policy: domain.ImprovementPolicy{Enabled: true, WindowSeconds: 3600, SliceSeconds: 300, PerAgentSeconds: 600, FleetSeconds: 1800}}
-	reservations := 0
-	f.engine.Client.HTTP.Transport = bootstrapTransport(func(request *http.Request) (*http.Response, error) {
-		switch request.URL.Path {
-		case "/v1/improvement-policy":
-			return f.response(usage.Policy, nil)
-		case "/v1/maintenance-usage":
-			return f.response(usage, nil)
-		case "/v1/maintenance-reservations":
-			reservations++
-			return f.response(nil, domain.Fail(domain.Prerequisite, "durable allowance exhausted"))
-		default:
-			return f.RoundTrip(request)
-		}
-	})
-	schedule := &workDeadline{}
-	ctx := context.WithValue(context.Background(), workDeadlineContext{}, schedule)
-	launch := Launch{Phase: "preflight", Project: &domain.Project{ID: domain.FoundationProjectID}, Task: &f.task}
-	if err := f.engine.reserveImprovement(ctx, &launch); err == nil || domain.AsFault(err).Code != domain.Prerequisite ||
-		!schedule.at.Equal(f.engine.Now().Add(time.Second)) || reservations != 1 || launch.Maintenance != nil {
-		t.Fatal("refusal was hidden, repeatedly reserved or left without a future deadline", err, schedule.at, reservations)
 	}
 }
 
@@ -265,8 +199,6 @@ func TestTerminalImplicitAttentionDefersAndPreservesExplicitFollowup(t *testing.
 					return f.response(implicit, nil)
 				case api.Path("entries", explicit.ID):
 					return f.response(explicit, nil)
-				case "/v1/improvement-policy":
-					return f.response(domain.ImprovementPolicy{}, nil)
 				case api.Path("attention", implicit.ID), api.Path("attention", explicit.ID):
 					var receipt domain.AttentionRequest
 					if err := json.NewDecoder(request.Body).Decode(&receipt); err != nil {
@@ -318,36 +250,47 @@ func TestTerminalAttentionSourceDriftCannotProduceAFalseReceipt(t *testing.T) {
 	}
 }
 
-func TestImprovementSkipsRejectedPreparationWithoutRenewingInference(t *testing.T) {
+func TestDelegateSkipsRejectedTriageWithoutRenewingInference(t *testing.T) {
 	f := newPermissionFixture(t)
-	f.task.ProjectID, f.project.ID = domain.FoundationProjectID, domain.FoundationProjectID
+	f.task.ProjectID, f.task.Status = domain.FoundationProjectID, domain.Draft
+	f.task.Description, f.task.AcceptanceCriteria = "Describe what will be done and why", "Verify checks"
+	f.project.ID, f.project.Delegates = domain.FoundationProjectID, []string{"agent_target"}
 	f.engine.Client.HTTP.Transport = bootstrapTransport(func(request *http.Request) (*http.Response, error) {
 		switch request.URL.Path {
 		case "/v1/me":
 			return f.response(domain.Agent{ID: "agent_target", Active: true, Mode: "ai"}, nil)
 		case "/v1/projects":
-			return f.response([]domain.Project{}, nil)
+			return f.response([]domain.Project{f.project}, nil)
+		case api.Path("projects", domain.FoundationProjectID):
+			return f.response(f.project, nil)
+		case "/v1/tasks":
+			if request.URL.Query().Get("status") == "draft" {
+				return f.response(domain.Page[domain.Task]{Items: []domain.Task{f.task}}, nil)
+			}
+			return f.response(domain.Page[domain.Task]{Items: []domain.Task{}}, nil)
+		case "/v1/agents":
+			return f.response([]domain.Agent{{ID: "agent_worker", Active: true, Mode: "ai"}}, nil)
 		case api.Path("tasks", f.task.ID, "entries"):
 			return f.response(domain.Page[domain.Entry]{Items: []domain.Entry{}}, nil)
 		}
 		return f.RoundTrip(request)
 	})
 	ctx := context.Background()
-	launch, err := f.engine.launch(ctx, "scope", &f.task)
+	launch, err := f.engine.launch(ctx, "task-triage", &f.task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal := local.Journal{ID: "invocation_rejected_improvement", Kind: "scope", State: "reply-rejected"}
+	journal := local.Journal{ID: "invocation_rejected_triage", Kind: "task-triage", State: "reply-rejected"}
 	hash := textActionHash(launch)
 	journal.TextActionHash = hash
 	block := TextResponseBlock{Version: textResponseFormat, ActionHash: hash, JournalID: journal.ID,
-		Phase: "scope", TaskID: f.task.ID, State: "blocked", CreatedAt: f.now}
+		Phase: "task-triage", TaskID: f.task.ID, State: "blocked", CreatedAt: f.now}
 	if err := f.state.SaveTextResponse(ctx, journal, hash, block); err != nil {
 		t.Fatal(err)
 	}
-	acted, err := f.engine.improvementStep(ctx, f.c, false, domain.ImprovementPolicy{Enabled: true}, []domain.Task{f.task})
+	acted, _, err := f.engine.delegateStep(ctx, f.c, false, domain.Agent{ID: "agent_target", Active: true, Mode: "ai"})
 	if err != nil || acted {
-		t.Fatal("a fenced improvement prevented the controller from considering ordinary work", acted, err)
+		t.Fatal("a fenced task triage prevented the controller from continuing", acted, err)
 	}
 	pending, err := f.state.Journals(ctx, true)
 	if err != nil || len(pending) != 0 {

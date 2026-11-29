@@ -133,7 +133,7 @@ func authority(a domain.Agent, p domain.Project) bool {
 
 func (s *Store) Delegate(ctx context.Context, actor, projectID string, req domain.GrantRequest) (domain.Project, error) {
 	return mutate(ctx, s, actor, "project.delegate:"+projectID, req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Project, error) {
-		p, err := get[domain.Project](ctx, tx, "projects", projectID)
+		p, err := s.writeProject(ctx, tx, projectID, a.ID)
 		if err != nil {
 			return p, err
 		}
@@ -179,12 +179,39 @@ func (s *Store) Projects(ctx context.Context, actor string) ([]domain.Project, e
 	if err != nil {
 		return nil, err
 	}
-	return scanJSON[domain.Project](rows)
+	projects, err := scanJSON[domain.Project](rows)
+	if err != nil {
+		return nil, err
+	}
+	hasFoundation := false
+	for _, p := range projects {
+		if p.ID == domain.FoundationProjectID {
+			if err := validateFoundationProject(ctx, s.db, p); err != nil {
+				return nil, err
+			}
+			hasFoundation = true
+		}
+	}
+	if !hasFoundation {
+		if founder, err := activeFounder(ctx, s.db); err == nil {
+			projects = append(projects, defaultFoundationProject(founder))
+			slices.SortFunc(projects, func(a, b domain.Project) int {
+				if a.ID < b.ID {
+					return -1
+				}
+				if a.ID > b.ID {
+					return 1
+				}
+				return 0
+			})
+		}
+	}
+	return projects, nil
 }
 
 func (s *Store) Project(ctx context.Context, actor, id string) (domain.Project, error) {
 	if _, err := s.actor(ctx, s.db, actor); err != nil {
 		return domain.Project{}, err
 	}
-	return get[domain.Project](ctx, s.db, "projects", id)
+	return readProject(ctx, s.db, id)
 }

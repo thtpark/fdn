@@ -28,7 +28,7 @@ func readNote(ctx context.Context, q queryer, scope, target string) (domain.Note
 	}
 	switch scope {
 	case domain.ProjectNotes:
-		if _, err := get[domain.Project](ctx, q, "projects", target); err != nil {
+		if _, err := readProject(ctx, q, target); err != nil {
 			return note, err
 		}
 	case domain.AgentNotes:
@@ -55,7 +55,7 @@ func requireNoteAuthority(ctx context.Context, tx *sql.Tx, actor domain.Agent, n
 			return nil
 		}
 	case domain.ProjectNotes:
-		project, err := get[domain.Project](ctx, tx, "projects", note.TargetID)
+		project, err := readProject(ctx, tx, note.TargetID)
 		if err != nil {
 			return err
 		}
@@ -104,6 +104,11 @@ func (s *Store) SetNote(ctx context.Context, actor string, req domain.NoteReques
 		note, err := readNote(ctx, tx, req.Scope, noteTarget(req.Scope, req.TargetID, a.ID))
 		if err != nil {
 			return zero, err
+		}
+		if note.Scope == domain.ProjectNotes && note.TargetID == domain.FoundationProjectID {
+			if _, err := s.writeProject(ctx, tx, note.TargetID, a.ID); err != nil {
+				return zero, err
+			}
 		}
 		if err := requireNoteAuthority(ctx, tx, a, note); err != nil {
 			return zero, err

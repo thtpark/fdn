@@ -451,6 +451,8 @@ message Go_CertificateIdentity {
 }
 
 message Go_ClaimRequest {
+  reserved 11;
+  reserved "maintenance_id";
   String operation_id = 1;
   Signed expected_revision = 2;
   String kind = 3;
@@ -461,7 +463,6 @@ message Go_ClaimRequest {
   String provider = 8;
   String model = 9;
   String source_run_id = 10;
-  String maintenance_id = 11;
 }
 
 message Go_Clarity {
@@ -767,78 +768,6 @@ message Go_IdentityChallenge {
   String device_id = 6;
 }
 
-message Go_Improvement {
-  String id = 1;
-  String project_id = 2;
-  String product_id = 3;
-  String kind = 4;
-  String title = 5;
-  String description = 6;
-  String acceptance_criteria = 7;
-  String related_task_id = 8;
-  String incident_id = 9;
-  String requester_id = 10;
-  String origin = 11;
-  String state = 12;
-  String task_id = 13;
-  String duplicate_of = 14;
-  String decision_reason = 15;
-  Signed revision = 16;
-  Signed created_at = 17;
-  Signed updated_at = 18;
-}
-
-message Go_ImprovementDecision {
-  String operation_id = 1;
-  Signed expected_revision = 2;
-  String decision = 3;
-  String reason = 4;
-  String assignee_id = 5;
-  String duplicate_of = 6;
-  Go_TaskSource source = 7;
-}
-
-message Go_ImprovementPolicy {
-  Signed revision = 1;
-  Bool enabled = 2;
-  List_String project_ids = 3;
-  Signed window_seconds = 4;
-  Signed slice_seconds = 5;
-  Signed per_agent_seconds = 6;
-  Signed fleet_seconds = 7;
-  String updated_by = 8;
-  Signed updated_at = 9;
-}
-
-message Go_ImprovementPolicyRequest {
-  String operation_id = 1;
-  Signed expected_revision = 2;
-  Bool enabled = 3;
-  List_String project_ids = 4;
-  Signed window_seconds = 5;
-  Signed slice_seconds = 6;
-  Signed per_agent_seconds = 7;
-  Signed fleet_seconds = 8;
-  String reason = 9;
-}
-
-message Go_ImprovementRequest {
-  String operation_id = 1;
-  Signed expected_revision = 2;
-  String project_id = 3;
-  String product_id = 4;
-  String kind = 5;
-  String title = 6;
-  String description = 7;
-  String acceptance_criteria = 8;
-  String related_task_id = 9;
-}
-
-message Go_ImprovementResult {
-  Go_Improvement request = 1;
-  Go_Task task = 2;
-}
-
 message Go_ListQuery {
   String project_id = 1;
   String assignee_id = 2;
@@ -887,49 +816,6 @@ message Go_LocalStatus {
   Bool ready = 4;
   Signed owner_generation = 5;
   String problem = 6;
-}
-
-message Go_MaintenanceRequest {
-  String operation_id = 1;
-  Signed expected_revision = 2;
-  String project_id = 3;
-  String source_id = 4;
-  String kind = 5;
-  Signed seconds = 6;
-}
-
-message Go_MaintenanceReservation {
-  String id = 1;
-  String agent_id = 2;
-  String project_id = 3;
-  String source_id = 4;
-  String kind = 5;
-  Signed policy_revision = 6;
-  Signed seconds = 7;
-  Signed created_at = 8;
-  Signed expires_at = 9;
-  String state = 10;
-  String run_id = 11;
-}
-
-message Go_MaintenanceSettlement {
-  String operation_id = 1;
-  Signed expected_revision = 2;
-}
-
-message Go_MaintenanceStatus {
-  Go_MaintenanceReservation reservation = 1;
-  Signed server_observed_at = 2;
-}
-
-message Go_MaintenanceUsage {
-  Go_ImprovementPolicy policy = 1;
-  Signed window_start = 2;
-  Signed agent_seconds = 3;
-  Signed fleet_seconds = 4;
-  String agent_id = 5;
-  Signed reservations = 6;
-  Signed server_observed_at = 7;
 }
 
 message Go_ManagedAccount {
@@ -1507,6 +1393,10 @@ message Go_RoomReplyPreview {
 }
 
 message Go_Run {
+  reserved 21;
+  reserved 22;
+  reserved "deadline_at";
+  reserved "maintenance_id";
   String id = 1;
   String kind = 2;
   String task_id = 3;
@@ -1527,8 +1417,6 @@ message Go_Run {
   Signed started_at = 18;
   Signed finished_at = 19;
   String source_run_id = 20;
-  String maintenance_id = 21;
-  Signed deadline_at = 22;
 }
 
 message Go_Screen {
@@ -2041,6 +1929,8 @@ message Go_Task {
   Go_TaskSource source = 40;
   Go_TaskSource result_source = 41;
   String build_id = 42;
+  String related_task_id = 43;
+  String incident_id = 44;
 }
 
 message Go_TaskChange {
@@ -2089,6 +1979,7 @@ message Go_TaskRequest {
   String provider = 12;
   String model = 13;
   Go_TaskSource source = 14;
+  String related_task_id = 15;
 }
 
 message Go_TaskSource {
@@ -2750,36 +2641,6 @@ message List_Go_IdentityChallenge {
   bool present = 2;
 }
 
-message List_Go_Improvement {
-  repeated Go_Improvement items = 1;
-  bool present = 2;
-}
-
-message List_Go_ImprovementDecision {
-  repeated Go_ImprovementDecision items = 1;
-  bool present = 2;
-}
-
-message List_Go_ImprovementPolicy {
-  repeated Go_ImprovementPolicy items = 1;
-  bool present = 2;
-}
-
-message List_Go_ImprovementPolicyRequest {
-  repeated Go_ImprovementPolicyRequest items = 1;
-  bool present = 2;
-}
-
-message List_Go_ImprovementRequest {
-  repeated Go_ImprovementRequest items = 1;
-  bool present = 2;
-}
-
-message List_Go_ImprovementResult {
-  repeated Go_ImprovementResult items = 1;
-  bool present = 2;
-}
-
 message List_Go_ListQuery {
   repeated Go_ListQuery items = 1;
   bool present = 2;
@@ -2802,31 +2663,6 @@ message List_Go_LocalModelSpec {
 
 message List_Go_LocalStatus {
   repeated Go_LocalStatus items = 1;
-  bool present = 2;
-}
-
-message List_Go_MaintenanceRequest {
-  repeated Go_MaintenanceRequest items = 1;
-  bool present = 2;
-}
-
-message List_Go_MaintenanceReservation {
-  repeated Go_MaintenanceReservation items = 1;
-  bool present = 2;
-}
-
-message List_Go_MaintenanceSettlement {
-  repeated Go_MaintenanceSettlement items = 1;
-  bool present = 2;
-}
-
-message List_Go_MaintenanceStatus {
-  repeated Go_MaintenanceStatus items = 1;
-  bool present = 2;
-}
-
-message List_Go_MaintenanceUsage {
-  repeated Go_MaintenanceUsage items = 1;
   bool present = 2;
 }
 
@@ -3915,36 +3751,6 @@ message List_Page_Go_IdentityChallenge {
   bool present = 2;
 }
 
-message List_Page_Go_Improvement {
-  repeated Page_Go_Improvement items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_ImprovementDecision {
-  repeated Page_Go_ImprovementDecision items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_ImprovementPolicy {
-  repeated Page_Go_ImprovementPolicy items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_ImprovementPolicyRequest {
-  repeated Page_Go_ImprovementPolicyRequest items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_ImprovementRequest {
-  repeated Page_Go_ImprovementRequest items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_ImprovementResult {
-  repeated Page_Go_ImprovementResult items = 1;
-  bool present = 2;
-}
-
 message List_Page_Go_ListQuery {
   repeated Page_Go_ListQuery items = 1;
   bool present = 2;
@@ -3967,31 +3773,6 @@ message List_Page_Go_LocalModelSpec {
 
 message List_Page_Go_LocalStatus {
   repeated Page_Go_LocalStatus items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_MaintenanceRequest {
-  repeated Page_Go_MaintenanceRequest items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_MaintenanceReservation {
-  repeated Page_Go_MaintenanceReservation items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_MaintenanceSettlement {
-  repeated Page_Go_MaintenanceSettlement items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_MaintenanceStatus {
-  repeated Page_Go_MaintenanceStatus items = 1;
-  bool present = 2;
-}
-
-message List_Page_Go_MaintenanceUsage {
-  repeated Page_Go_MaintenanceUsage items = 1;
   bool present = 2;
 }
 
@@ -5540,66 +5321,6 @@ message Map_Go_IdentityChallenge_Entry {
   Go_IdentityChallenge value = 2;
 }
 
-message Map_Go_Improvement {
-  repeated Map_Go_Improvement_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_ImprovementDecision {
-  repeated Map_Go_ImprovementDecision_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_ImprovementDecision_Entry {
-  optional string key = 1;
-  Go_ImprovementDecision value = 2;
-}
-
-message Map_Go_ImprovementPolicy {
-  repeated Map_Go_ImprovementPolicy_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_ImprovementPolicyRequest {
-  repeated Map_Go_ImprovementPolicyRequest_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_ImprovementPolicyRequest_Entry {
-  optional string key = 1;
-  Go_ImprovementPolicyRequest value = 2;
-}
-
-message Map_Go_ImprovementPolicy_Entry {
-  optional string key = 1;
-  Go_ImprovementPolicy value = 2;
-}
-
-message Map_Go_ImprovementRequest {
-  repeated Map_Go_ImprovementRequest_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_ImprovementRequest_Entry {
-  optional string key = 1;
-  Go_ImprovementRequest value = 2;
-}
-
-message Map_Go_ImprovementResult {
-  repeated Map_Go_ImprovementResult_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_ImprovementResult_Entry {
-  optional string key = 1;
-  Go_ImprovementResult value = 2;
-}
-
-message Map_Go_Improvement_Entry {
-  optional string key = 1;
-  Go_Improvement value = 2;
-}
-
 message Map_Go_ListQuery {
   repeated Map_Go_ListQuery_Entry items = 1;
   bool present = 2;
@@ -5648,56 +5369,6 @@ message Map_Go_LocalStatus {
 message Map_Go_LocalStatus_Entry {
   optional string key = 1;
   Go_LocalStatus value = 2;
-}
-
-message Map_Go_MaintenanceRequest {
-  repeated Map_Go_MaintenanceRequest_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_MaintenanceRequest_Entry {
-  optional string key = 1;
-  Go_MaintenanceRequest value = 2;
-}
-
-message Map_Go_MaintenanceReservation {
-  repeated Map_Go_MaintenanceReservation_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_MaintenanceReservation_Entry {
-  optional string key = 1;
-  Go_MaintenanceReservation value = 2;
-}
-
-message Map_Go_MaintenanceSettlement {
-  repeated Map_Go_MaintenanceSettlement_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_MaintenanceSettlement_Entry {
-  optional string key = 1;
-  Go_MaintenanceSettlement value = 2;
-}
-
-message Map_Go_MaintenanceStatus {
-  repeated Map_Go_MaintenanceStatus_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_MaintenanceStatus_Entry {
-  optional string key = 1;
-  Go_MaintenanceStatus value = 2;
-}
-
-message Map_Go_MaintenanceUsage {
-  repeated Map_Go_MaintenanceUsage_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Go_MaintenanceUsage_Entry {
-  optional string key = 1;
-  Go_MaintenanceUsage value = 2;
 }
 
 message Map_Go_ManagedAccount {
@@ -7870,66 +7541,6 @@ message Map_Page_Go_IdentityChallenge_Entry {
   Page_Go_IdentityChallenge value = 2;
 }
 
-message Map_Page_Go_Improvement {
-  repeated Map_Page_Go_Improvement_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_ImprovementDecision {
-  repeated Map_Page_Go_ImprovementDecision_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_ImprovementDecision_Entry {
-  optional string key = 1;
-  Page_Go_ImprovementDecision value = 2;
-}
-
-message Map_Page_Go_ImprovementPolicy {
-  repeated Map_Page_Go_ImprovementPolicy_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_ImprovementPolicyRequest {
-  repeated Map_Page_Go_ImprovementPolicyRequest_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_ImprovementPolicyRequest_Entry {
-  optional string key = 1;
-  Page_Go_ImprovementPolicyRequest value = 2;
-}
-
-message Map_Page_Go_ImprovementPolicy_Entry {
-  optional string key = 1;
-  Page_Go_ImprovementPolicy value = 2;
-}
-
-message Map_Page_Go_ImprovementRequest {
-  repeated Map_Page_Go_ImprovementRequest_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_ImprovementRequest_Entry {
-  optional string key = 1;
-  Page_Go_ImprovementRequest value = 2;
-}
-
-message Map_Page_Go_ImprovementResult {
-  repeated Map_Page_Go_ImprovementResult_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_ImprovementResult_Entry {
-  optional string key = 1;
-  Page_Go_ImprovementResult value = 2;
-}
-
-message Map_Page_Go_Improvement_Entry {
-  optional string key = 1;
-  Page_Go_Improvement value = 2;
-}
-
 message Map_Page_Go_ListQuery {
   repeated Map_Page_Go_ListQuery_Entry items = 1;
   bool present = 2;
@@ -7978,56 +7589,6 @@ message Map_Page_Go_LocalStatus {
 message Map_Page_Go_LocalStatus_Entry {
   optional string key = 1;
   Page_Go_LocalStatus value = 2;
-}
-
-message Map_Page_Go_MaintenanceRequest {
-  repeated Map_Page_Go_MaintenanceRequest_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_MaintenanceRequest_Entry {
-  optional string key = 1;
-  Page_Go_MaintenanceRequest value = 2;
-}
-
-message Map_Page_Go_MaintenanceReservation {
-  repeated Map_Page_Go_MaintenanceReservation_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_MaintenanceReservation_Entry {
-  optional string key = 1;
-  Page_Go_MaintenanceReservation value = 2;
-}
-
-message Map_Page_Go_MaintenanceSettlement {
-  repeated Map_Page_Go_MaintenanceSettlement_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_MaintenanceSettlement_Entry {
-  optional string key = 1;
-  Page_Go_MaintenanceSettlement value = 2;
-}
-
-message Map_Page_Go_MaintenanceStatus {
-  repeated Map_Page_Go_MaintenanceStatus_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_MaintenanceStatus_Entry {
-  optional string key = 1;
-  Page_Go_MaintenanceStatus value = 2;
-}
-
-message Map_Page_Go_MaintenanceUsage {
-  repeated Map_Page_Go_MaintenanceUsage_Entry items = 1;
-  bool present = 2;
-}
-
-message Map_Page_Go_MaintenanceUsage_Entry {
-  optional string key = 1;
-  Page_Go_MaintenanceUsage value = 2;
 }
 
 message Map_Page_Go_ManagedAccount {
@@ -9805,36 +9366,6 @@ message Page_Go_IdentityChallenge {
   String next_cursor = 2;
 }
 
-message Page_Go_Improvement {
-  List_Go_Improvement items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_ImprovementDecision {
-  List_Go_ImprovementDecision items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_ImprovementPolicy {
-  List_Go_ImprovementPolicy items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_ImprovementPolicyRequest {
-  List_Go_ImprovementPolicyRequest items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_ImprovementRequest {
-  List_Go_ImprovementRequest items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_ImprovementResult {
-  List_Go_ImprovementResult items = 1;
-  String next_cursor = 2;
-}
-
 message Page_Go_ListQuery {
   List_Go_ListQuery items = 1;
   String next_cursor = 2;
@@ -9857,31 +9388,6 @@ message Page_Go_LocalModelSpec {
 
 message Page_Go_LocalStatus {
   List_Go_LocalStatus items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_MaintenanceRequest {
-  List_Go_MaintenanceRequest items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_MaintenanceReservation {
-  List_Go_MaintenanceReservation items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_MaintenanceSettlement {
-  List_Go_MaintenanceSettlement items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_MaintenanceStatus {
-  List_Go_MaintenanceStatus items = 1;
-  String next_cursor = 2;
-}
-
-message Page_Go_MaintenanceUsage {
-  List_Go_MaintenanceUsage items = 1;
   String next_cursor = 2;
 }
 

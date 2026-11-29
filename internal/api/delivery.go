@@ -54,56 +54,6 @@ func deliveryBody[Q any, R any](s *Server, pattern string, call func(*operationR
 }
 
 func (s *Server) deliveryRoutes() {
-	read(s, "GET /v1/improvement-policy", func(r *operationRequest, a domain.Agent) (domain.ImprovementPolicy, error) {
-		if err := publicationRead(r); err != nil {
-			return domain.ImprovementPolicy{}, err
-		}
-		return s.Store.ImprovementPolicy(r.Context(), a.ID)
-	})
-	deliveryBody(s, "POST /v1/improvement-policy", func(r *operationRequest, a domain.Agent, q domain.ImprovementPolicyRequest) (domain.ImprovementPolicy, error) {
-		return s.Store.ConfigureImprovements(r.Context(), a.ID, q)
-	})
-	read(s, "GET /v1/improvements", func(r *operationRequest, a domain.Agent) (domain.Page[domain.Improvement], error) {
-		if err := publicationRead(r, "project", "state", "cursor", "limit"); err != nil {
-			return domain.Page[domain.Improvement]{}, err
-		}
-		limit, err := queryLimit(r)
-		if err != nil {
-			return domain.Page[domain.Improvement]{}, err
-		}
-		q := r.URL.Query()
-		return s.Store.Improvements(r.Context(), a.ID, q.Get("project"), q.Get("state"), q.Get("cursor"), limit)
-	})
-	read(s, "GET /v1/improvements/{id}", func(r *operationRequest, a domain.Agent) (domain.Improvement, error) {
-		if err := publicationRead(r); err != nil {
-			return domain.Improvement{}, err
-		}
-		return s.Store.Improvement(r.Context(), a.ID, r.PathValue("id"))
-	})
-	deliveryBody(s, "POST /v1/improvements", func(r *operationRequest, a domain.Agent, q domain.ImprovementRequest) (domain.Improvement, error) {
-		return s.Store.CreateImprovement(r.Context(), a.ID, q)
-	})
-	deliveryBody(s, "POST /v1/improvements/{id}/decision", func(r *operationRequest, a domain.Agent, q domain.ImprovementDecision) (domain.ImprovementResult, error) {
-		return s.Store.DecideImprovement(r.Context(), a.ID, r.PathValue("id"), q)
-	})
-	read(s, "GET /v1/maintenance-usage", func(r *operationRequest, a domain.Agent) (domain.MaintenanceUsage, error) {
-		if err := publicationRead(r); err != nil {
-			return domain.MaintenanceUsage{}, err
-		}
-		return s.Store.MaintenanceUsage(r.Context(), a.ID)
-	})
-	read(s, "GET /v1/maintenance-reservations/{id}", func(r *operationRequest, a domain.Agent) (domain.MaintenanceStatus, error) {
-		if err := publicationRead(r); err != nil {
-			return domain.MaintenanceStatus{}, err
-		}
-		return s.Store.MaintenanceReservation(r.Context(), a.ID, r.PathValue("id"))
-	})
-	deliveryBody(s, "POST /v1/maintenance-reservations", func(r *operationRequest, a domain.Agent, q domain.MaintenanceRequest) (domain.MaintenanceReservation, error) {
-		return s.Store.ReserveMaintenance(r.Context(), a.ID, q)
-	})
-	deliveryBody(s, "POST /v1/maintenance-reservations/{id}/settle", func(r *operationRequest, a domain.Agent, q domain.MaintenanceSettlement) (domain.MaintenanceReservation, error) {
-		return s.Store.SettleMaintenance(r.Context(), a.ID, r.PathValue("id"), q)
-	})
 	deliveryBody(s, "POST /v1/repositories", func(r *operationRequest, a domain.Agent, q domain.RepositoryRequest) (domain.HostedRepository, error) {
 		return s.Store.CreateRepository(r.Context(), a.ID, q)
 	})

@@ -86,8 +86,6 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"kind", "scope", "target", "cursor", "limit", "include_archived"}
 	case "GET /v1/publications/{id}/versions":
 		names = []string{"cursor", "limit"}
-	case "GET /v1/improvements":
-		names = []string{"project", "state", "cursor", "limit"}
 	case "GET /v1/repositories", "GET /v1/software-products":
 		names = []string{"project", "cursor", "limit"}
 	case "GET /v1/repositories/{id}/file":

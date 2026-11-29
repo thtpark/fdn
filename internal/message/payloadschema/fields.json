@@ -5992,6 +5992,10 @@
       "id": 8,
       "name": "importance"
     },
+    "IncidentID": {
+      "id": 44,
+      "name": "incident_id"
+    },
     "LastRunID": {
       "id": 31,
       "name": "last_run_id"
@@ -6035,6 +6039,10 @@
     "RecoveryRunID": {
       "id": 38,
       "name": "recovery_run_id"
+    },
+    "RelatedTaskID": {
+      "id": 43,
+      "name": "related_task_id"
     },
     "Repetitive": {
       "id": 14,
@@ -6259,6 +6267,10 @@
     "Provider": {
       "id": 12,
       "name": "provider"
+    },
+    "RelatedTaskID": {
+      "id": 15,
+      "name": "related_task_id"
     },
     "Repetitive": {
       "id": 8,

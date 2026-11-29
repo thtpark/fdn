@@ -235,8 +235,8 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		return e.queueConversationAction(ctx, j, launch, reply)
 	}
 	switch launch.Phase {
-	case "improvement-triage", "improvement-readiness":
-		return e.applyImprovementText(ctx, j, launch, reply)
+	case "task-triage", "task-readiness":
+		return e.applyDelegateText(ctx, j, launch, reply)
 	case "onboarding":
 		if reply.Outcome != "reviewed" || len(reply.Questions) != 0 {
 			return domain.Fail(domain.Provider, "onboarding requires a complete bounded capability review")

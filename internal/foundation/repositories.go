@@ -18,7 +18,7 @@ func requireProjectContributor(ctx context.Context, q queryer, actor, projectID 
 	if err != nil {
 		return err
 	}
-	project, err := get[domain.Project](ctx, q, "projects", projectID)
+	project, err := readProject(ctx, q, projectID)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (s *Store) CreateRepository(ctx context.Context, actor string, req domain.R
 		if !a.Founder {
 			return zero, domain.Fail(domain.Denied, "only Founder may create a hosted repository and its source/visibility policy")
 		}
-		project, err := get[domain.Project](ctx, tx, "projects", req.ProjectID)
+		project, err := s.writeProject(ctx, tx, req.ProjectID, a.ID)
 		if err != nil {
 			return zero, err
 		}

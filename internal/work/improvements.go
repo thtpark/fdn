@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"time"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
@@ -17,89 +17,85 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 )
 
-func improvementProject(policy domain.ImprovementPolicy, id string) bool {
-	return id == domain.FoundationProjectID || slices.Contains(policy.ProjectIDs, id)
-}
-
-func reserveDue(usage domain.MaintenanceUsage, now int64) bool {
-	policy := usage.Policy
-	return policy.Enabled && usage.AgentSeconds+policy.SliceSeconds <= policy.PerAgentSeconds &&
-		usage.FleetSeconds+policy.SliceSeconds <= policy.FleetSeconds &&
-		now-usage.WindowStart >= int64(usage.AgentSeconds)*int64(policy.WindowSeconds)/int64(policy.PerAgentSeconds)
-}
-
-func (e *Engine) scheduleMaintenance(ctx context.Context, usage domain.MaintenanceUsage, occupied bool) {
-	policy := usage.Policy
-	if !policy.Enabled || policy.WindowSeconds <= 0 || policy.PerAgentSeconds <= 0 {
-		return
-	}
-	next := usage.WindowStart + int64(policy.WindowSeconds)
-	if usage.AgentSeconds+policy.SliceSeconds <= policy.PerAgentSeconds &&
-		usage.FleetSeconds+policy.SliceSeconds <= policy.FleetSeconds {
-		next = usage.WindowStart + int64(usage.AgentSeconds)*int64(policy.WindowSeconds)/int64(policy.PerAgentSeconds)
-		if next <= usage.ServerObservedAt {
-			if !occupied {
-				return
-			}
-			next = min(usage.ServerObservedAt+int64(policy.SliceSeconds), usage.WindowStart+int64(policy.WindowSeconds))
+func sortTasksByPriority(tasks []domain.Task) {
+	slices.SortStableFunc(tasks, func(a, b domain.Task) int {
+		if a.Priority != b.Priority {
+			return b.Priority - a.Priority
 		}
-	}
-	deferWorkUntil(ctx, e.Now().Add(time.Duration(max(1, next-usage.ServerObservedAt))*time.Second))
+		if a.Importance != b.Importance {
+			return b.Importance - a.Importance
+		}
+		if a.CreatedAt < b.CreatedAt {
+			return -1
+		}
+		if a.CreatedAt > b.CreatedAt {
+			return 1
+		}
+		return 0
+	})
 }
 
-func (e *Engine) improvementStep(ctx context.Context, c config.Worker, manual bool, policy domain.ImprovementPolicy, tasks []domain.Task) (bool, error) {
-	if !policy.Enabled {
-		return false, nil
+func internalDeliveryProject(ctx context.Context, client *api.Client, projectID string) (bool, error) {
+	if projectID == domain.FoundationProjectID {
+		return true, nil
 	}
-	me, err := api.Call[domain.Agent](ctx, e.Client, http.MethodGet, "/v1/me", nil)
+	products, err := api.Call[domain.Page[domain.SoftwareProduct]](ctx, client, http.MethodGet,
+		"/v1/software-products?project="+url.QueryEscape(projectID)+"&limit=1", nil)
 	if err != nil {
 		return false, err
 	}
-	for _, task := range tasks {
-		if !improvementProject(policy, task.ProjectID) || task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil ||
-			(task.Status != domain.Todo && task.Status != domain.Paused) {
-			continue
-		}
-		acted, err := e.prepare(ctx, c, task, manual)
-		if err != nil {
-			var fenced textResponseFenced
-			if errors.As(err, &fenced) {
-				continue
-			}
-			if slices.Contains([]domain.Code{domain.Prerequisite, domain.Conflict, domain.Denied}, domain.AsFault(err).Code) && !acted {
-				continue
-			}
-			return acted, err
-		}
-		if acted {
-			return true, nil
-		}
+	if len(products.Items) != 0 {
+		return true, nil
 	}
+	repos, err := api.Call[domain.Page[domain.HostedRepository]](ctx, client, http.MethodGet,
+		"/v1/repositories?project="+url.QueryEscape(projectID)+"&limit=1", nil)
+	if err != nil {
+		return false, err
+	}
+	return len(repos.Items) != 0, nil
+}
+
+func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool, me domain.Agent) (bool, string, error) {
 	projects, err := api.Call[[]domain.Project](ctx, e.Client, http.MethodGet, "/v1/projects", nil)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	for _, project := range projects {
-		if project.Archived || !improvementProject(policy, project.ID) || (!me.Founder && !slices.Contains(project.Delegates, me.ID)) {
+		if project.Archived || project.ID == domain.AdhocProjectID || (!me.Founder && !slices.Contains(project.Delegates, me.ID)) {
 			continue
 		}
-		path := "/v1/improvements?project=" + url.QueryEscape(project.ID) + "&state=proposed&limit=50"
-		page, err := api.Call[domain.Page[domain.Improvement]](ctx, e.Client, http.MethodGet, path, nil)
+		internal, err := internalDeliveryProject(ctx, e.Client, project.ID)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
-		for _, request := range page.Items {
-			launch, err := e.launch(ctx, "improvement-triage", nil)
-			if err != nil {
-				return false, err
+		if !internal {
+			continue
+		}
+		drafts, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet,
+			"/v1/tasks?project="+url.QueryEscape(project.ID)+"&status=draft&limit=200", nil)
+		if err != nil {
+			return false, "", err
+		}
+		sortTasksByPriority(drafts.Items)
+		for _, task := range drafts.Items {
+			if task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil ||
+				strings.TrimSpace(task.Description) == "" || strings.TrimSpace(task.AcceptanceCriteria) == "" {
+				continue
 			}
-			launch.Improvement, launch.Project = &request, &project
+			launch, err := e.launch(ctx, "task-triage", &task)
+			if err != nil {
+				return false, "", err
+			}
 			agents, err := api.Call[[]domain.Agent](ctx, e.Client, http.MethodGet, "/v1/agents", nil)
 			if err != nil {
-				return false, err
+				return false, "", err
 			}
+			soleApprover := task.Policy.IndependentReadiness && me.Founder && len(project.Delegates) == 0
 			for _, agent := range agents {
-				if agent.Active && !agent.Banned && len(launch.CandidateAgents) < 32 {
+				if !agent.Active || agent.Banned || (soleApprover && agent.ID == me.ID) {
+					continue
+				}
+				if len(launch.CandidateAgents) < 32 {
 					launch.CandidateAgents = append(launch.CandidateAgents, agent)
 				}
 			}
@@ -108,156 +104,150 @@ func (e *Engine) improvementStep(ctx context.Context, c config.Worker, manual bo
 			if errors.As(err, &fenced) {
 				continue
 			}
-			return true, err
+			return true, task.ID, err
 		}
 		candidates, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet,
 			"/v1/tasks?project="+url.QueryEscape(project.ID)+"&status=todo&limit=200", nil)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
+		sortTasksByPriority(candidates.Items)
 		for _, task := range candidates.Items {
-			if task.AssigneeID == me.ID || task.AssigneeID == "" || task.Readiness != nil ||
-				task.ActiveRun != nil || task.Waiting != nil || !domain.EligibleApprover(me, project, task, false) {
+			if task.AssigneeID == me.ID || task.AssigneeID == "" || task.ArchivedAt != 0 || task.Repetitive ||
+				task.Readiness != nil || task.ActiveRun != nil || task.Waiting != nil ||
+				strings.TrimSpace(task.Description) == "" || strings.TrimSpace(task.AcceptanceCriteria) == "" ||
+				!domain.EligibleApprover(me, project, task, false) {
 				continue
 			}
 			key := fmt.Sprintf("%d:%d:%d", task.SpecGeneration, task.DiscussionGeneration, project.Epoch)
 			var previous string
-			_, err := e.State.Get(ctx, "improvement-readiness:"+task.ID, &previous)
+			_, err := e.State.Get(ctx, "task-readiness:"+task.ID, &previous)
 			if err != nil {
-				return false, err
+				return false, "", err
 			}
 			if previous == key {
 				continue
 			}
-			launch, err := e.launch(ctx, "improvement-readiness", &task)
+			launch, err := e.launch(ctx, "task-readiness", &task)
 			if err != nil {
-				return false, err
+				return false, "", err
 			}
 			_, err = e.text(ctx, c, launch, manual)
 			var fenced textResponseFenced
 			if errors.As(err, &fenced) {
 				continue
 			}
-			return true, err
+			return true, task.ID, err
 		}
 	}
-	reviews, err := e.verificationCandidates(ctx, me)
-	if err != nil {
-		return false, err
+	return false, "", nil
+}
+
+func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, launch Launch, reply provider.Reply) error {
+	if launch.Task == nil || launch.Project == nil || reply.Decision != "" || reply.Action != nil {
+		return domain.Fail(domain.Provider, "delegate task review omitted its bound task/project context")
 	}
-	for _, task := range reviews {
-		if improvementProject(policy, task.ProjectID) {
-			err := e.verify(ctx, c, me, task, manual)
-			if err != nil && slices.Contains([]domain.Code{domain.Prerequisite, domain.Conflict, domain.NotFound, domain.Denied}, domain.AsFault(err).Code) {
-				continue
+	if launch.Phase == "task-triage" {
+		if reply.Triage == nil || len(reply.Questions) != 0 || reply.Description != nil || reply.AcceptanceCriteria != nil {
+			return domain.Fail(domain.Provider, "task triage requires its exact bounded triage choice, not execution or specification rewriting")
+		}
+		choice := reply.Triage
+		task := *launch.Task
+		var err error
+		if (choice.Priority != 0 && choice.Priority != task.Priority) || (choice.Importance != 0 && choice.Importance != task.Importance) {
+			priority := choice.Priority
+			importance := choice.Importance
+			task, err = e.changePrepared(ctx, task, journal.ID+".triage-priority", "edit", reply.Summary, func(r *domain.TaskChange) {
+				if priority != 0 && priority != task.Priority {
+					r.Priority = &priority
+				}
+				if importance != 0 && importance != task.Importance {
+					r.Importance = &importance
+				}
+			})
+			if err != nil {
+				return err
 			}
-			return true, err
 		}
-	}
-	return false, nil
-}
-
-func (e *Engine) reserveImprovement(ctx context.Context, launch *Launch) error {
-	project := ""
-	if launch.Project != nil {
-		project = launch.Project.ID
-	}
-	if project == "" {
-		return nil
-	}
-	policy, err := api.Call[domain.ImprovementPolicy](ctx, e.Client, http.MethodGet, "/v1/improvement-policy", nil)
-	if err != nil {
-		return err
-	}
-	if !improvementProject(policy, project) {
-		return nil
-	}
-	kind, source := "preparation", ""
-	if launch.Improvement != nil {
-		kind, source = "triage", launch.Improvement.ID
-	} else if launch.Task != nil {
-		source = launch.Task.ID
-		switch launch.Phase {
-		case domain.ExecutionRun, domain.VerificationRun, domain.RecoveryRun:
-			kind = launch.Phase
-		case "improvement-readiness":
-			kind = "readiness"
-		}
-	}
-	if source == "" {
-		return domain.Fail(domain.Internal, "improvement invocation omitted its scoped source")
-	}
-	request := domain.MaintenanceRequest{Command: domain.Command{OperationID: domain.NewID("op")},
-		ProjectID: project, SourceID: source, Kind: kind, Seconds: policy.SliceSeconds}
-	reservation, err := api.Call[domain.MaintenanceReservation](ctx, e.Client, http.MethodPost, "/v1/maintenance-reservations", request)
-	if err != nil {
-		if domain.AsFault(err).Code == domain.Prerequisite {
-			usage, observationErr := api.Call[domain.MaintenanceUsage](ctx, e.Client, http.MethodGet, "/v1/maintenance-usage", nil)
-			if observationErr != nil {
-				deferWorkUntil(ctx, e.Now().Add(time.Duration(max(1, e.Config.PollSeconds))*time.Second))
-				return errors.Join(err, observationErr)
+		switch choice.Decision {
+		case "accept":
+			if choice.Source != nil {
+				task, err = e.changePrepared(ctx, task, journal.ID+".triage-source", "source", reply.Summary, func(r *domain.TaskChange) {
+					r.Source = choice.Source
+				})
+				if err != nil {
+					return err
+				}
 			}
-			e.scheduleMaintenance(ctx, usage, true)
-		}
-		return err
-	}
-	launch.Maintenance = &reservation
-	return nil
-}
-
-func (e *Engine) settleImprovement(ctx context.Context, launch Launch) error {
-	if launch.Maintenance == nil {
-		return nil
-	}
-	request := domain.MaintenanceSettlement{Command: domain.Command{OperationID: launch.Maintenance.ID + ".settle"}}
-	_, err := api.Call[domain.MaintenanceReservation](ctx, e.Client, http.MethodPost,
-		api.Path("maintenance-reservations", launch.Maintenance.ID, "settle"), request)
-	return err
-}
-
-func (e *Engine) applyImprovementText(ctx context.Context, journal *local.Journal, launch Launch, reply provider.Reply) error {
-	if launch.Phase == "improvement-triage" {
-		if launch.Improvement == nil || reply.Improvement == nil || reply.Decision != "" || reply.Action != nil || len(reply.Questions) != 0 {
-			return domain.Fail(domain.Provider, "triage requires its exact bounded improvement choice, not execution or task verification")
-		}
-		choice := reply.Improvement
-		request := domain.ImprovementDecision{Command: domain.Command{OperationID: journal.ID + ".triage", ExpectedRevision: launch.Improvement.Revision},
-			Decision: choice.Decision, Reason: reply.Summary, AssigneeID: choice.AssigneeID, DuplicateOf: choice.DuplicateOf, Source: choice.Source}
-		if _, err := api.Call[domain.ImprovementResult](ctx, e.Client, http.MethodPost,
-			api.Path("improvements", launch.Improvement.ID, "decision"), request); err != nil {
-			return err
+			if task.AssigneeID != choice.AssigneeID {
+				task, err = e.changePrepared(ctx, task, journal.ID+".triage-assign", "assign", reply.Summary, func(r *domain.TaskChange) {
+					r.AgentID = choice.AssigneeID
+				})
+				if err != nil {
+					return err
+				}
+			}
+			if _, err = e.changePrepared(ctx, task, journal.ID+".triage-status", "status", reply.Summary, func(r *domain.TaskChange) {
+				r.Status = domain.Todo
+			}); err != nil {
+				return err
+			}
+		case "defer":
+			if _, err := commit[domain.Entry](ctx, e, http.MethodPost, api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+				Command: domain.Command{OperationID: journal.ID + ".triage-comment"}, Kind: "comment", Body: reply.Summary,
+			}); err != nil {
+				return err
+			}
+			task, err = api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", task.ID), nil)
+			if err != nil {
+				return err
+			}
+			if _, err = e.changePrepared(ctx, task, journal.ID+".triage-status", "status", reply.Summary, func(r *domain.TaskChange) {
+				r.Status = domain.Backlogged
+			}); err != nil {
+				return err
+			}
+		case "decline":
+			if _, err := commit[domain.Entry](ctx, e, http.MethodPost, api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+				Command: domain.Command{OperationID: journal.ID + ".triage-comment"}, Kind: "comment", Body: reply.Summary,
+			}); err != nil {
+				return err
+			}
+			task, err = api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", task.ID), nil)
+			if err != nil {
+				return err
+			}
+			if _, err = e.changePrepared(ctx, task, journal.ID+".triage-status", "status", reply.Summary, func(r *domain.TaskChange) {
+				r.Status = domain.WontDo
+			}); err != nil {
+				return err
+			}
+		default:
+			return domain.Fail(domain.Provider, "task triage decision must be accept, defer or decline")
 		}
 	} else {
-		if launch.Task == nil || launch.Project == nil || reply.Improvement != nil || reply.Decision != "" || reply.Action != nil {
+		if reply.Triage != nil || reply.Description != nil || reply.AcceptanceCriteria != nil {
 			return domain.Fail(domain.Provider, "readiness is an exact independent task specification review")
 		}
 		if reply.Outcome == "clear" {
-			request := domain.TaskChange{Command: domain.Command{OperationID: journal.ID + ".readiness", ExpectedRevision: launch.Task.Revision},
-				Kind: "approve", Reason: reply.Summary, SpecGeneration: launch.Task.SpecGeneration}
-			if _, err := api.Call[domain.Task](ctx, e.Client, http.MethodPost, api.Path("tasks", launch.Task.ID, "change"), request); err != nil {
+			if _, err := e.changePrepared(ctx, *launch.Task, journal.ID+".readiness", "approve", reply.Summary, func(r *domain.TaskChange) {
+				r.SpecGeneration = launch.Task.SpecGeneration
+			}); err != nil {
 				return err
 			}
 		} else {
-			request := domain.EntryRequest{Command: domain.Command{OperationID: journal.ID + ".readiness-feedback"},
-				Kind: "comment", Body: reply.Summary}
-			if _, err := api.Call[domain.Entry](ctx, e.Client, http.MethodPost, api.Path("tasks", launch.Task.ID, "entries"), request); err != nil {
+			if _, err := commit[domain.Entry](ctx, e, http.MethodPost, api.Path("tasks", launch.Task.ID, "entries"), domain.EntryRequest{
+				Command: domain.Command{OperationID: journal.ID + ".readiness-feedback"}, Kind: "comment", Body: reply.Summary,
+			}); err != nil {
 				return err
 			}
 		}
 		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, launch.Task.DiscussionGeneration, launch.Project.Epoch)
-		if err := e.State.Put(ctx, "improvement-readiness:"+launch.Task.ID, key); err != nil {
+		if err := e.State.Put(ctx, "task-readiness:"+launch.Task.ID, key); err != nil {
 			return err
 		}
 	}
-	journal.State = "done"
-	return e.State.SaveJournal(ctx, *journal)
-}
-
-func improvementTimeout(launch Launch, maximum time.Duration) time.Duration {
-	if launch.Maintenance == nil {
-		return maximum
-	}
-	return min(maximum, time.Duration(launch.Maintenance.Seconds)*time.Second)
+	return e.done(ctx, journal)
 }
 
 func improvementContent(task domain.Task) string {
@@ -269,10 +259,4 @@ func improvementContent(task domain.Task) string {
 		BuildID string             `json:"build_id"`
 	}{task.Source, task.BuildID})
 	return string(raw)
-}
-
-func settleAfterImprovement(e *Engine, launch Launch, err *error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	*err = errors.Join(*err, e.settleImprovement(ctx, launch))
 }

@@ -4,8 +4,9 @@
 
 0.3.45 appends server SQL12 for continuous improvement and internal software
 delivery; shipped SQL1-SQL11 remain immutable. The reserved Foundation project
-is created only by deliberate Founder policy configuration, never from a name
-match or Adhoc self-readiness. Existing identities, projects, private messages,
+is built in for the active Founder, never adopted from a name match or Adhoc
+self-readiness, and self-healing, self-improvement and internal tools use
+ordinary tasks without maintenance-allowance slices. Existing identities, projects, private messages,
 notes, modes, workspaces, journals/outbox, file bytes and receipts are preserved.
 An SQL11 binary cannot read SQL12; do not roll back the binary over the new DB.
 

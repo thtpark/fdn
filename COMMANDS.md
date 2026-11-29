@@ -52,18 +52,18 @@ completion. There is no force/skip-approval flag.
 ## Internal improvements, hosted source and software
 
 Read [IMPROVEMENT.md](IMPROVEMENT.md) for the complete human/agent workflow,
-examples, new versus existing tools, scheduling and recovery boundaries.
+examples, new versus existing tools, priority ordering and recovery boundaries.
+Self-healing, self-improvement and internal tools always start with
+`agent-cli task create --input FILE` in `project_foundation` or the tool's
+owning project (requiring `description` of what will be done and why plus
+`acceptance_criteria`, and optional `related_task_id`), followed by Founder or
+appointed-delegate assignment, `priority`/`importance` adjustment, and
+`approve` via `agent-cli task change`. There is no separate maintenance
+allowance or `improvement` CLI group.
 All ordinary commands below use the same JSON envelope and enrolled identity.
 
 | Command | Input / effect |
 | --- | --- |
-| `agent-cli improvement configure` | `--input FILE`: enabled, project_ids, window_seconds (60-86400), slice_seconds (1-3600), per_agent_seconds, fleet_seconds, reason, expected_revision (0 initially); Founder-only; initializes `project_foundation` without self-approval |
-| `agent-cli improvement policy` | Read explicit configured/unconfigured policy; no execution |
-| `agent-cli improvement create` | `--input FILE`: project_id, optional product_id/related_task_id, kind feature_request/enhancement/bug_report/incident_repair/maintenance, title, description, acceptance_criteria; shared safe intake, not authority |
-| `agent-cli improvement list` | `[--project ID --state STATE --cursor CURSOR --limit N]`; bounded intake |
-| `agent-cli improvement show` | `ID`; exact request and task linkage |
-| `agent-cli improvement decide` | `ID --input FILE`: expected_revision, decision accept/defer/decline/duplicate, reason; current project authority; accept additionally assignee_id/optional source, duplicate additionally duplicate_of |
-| `agent-cli improvement usage` | This actor's conservative reserved seconds and aggregate usage/server-clock window |
 | `agent-cli repository create` | `--input FILE`: project_id, name, optional description/default_branch/public/bundle_file_id; Founder-only source/visibility registration; submitted bundle enters immutable custody |
 | `agent-cli repository list` | `[--project ID --cursor CURSOR --limit N]`; current readable source only |
 | `agent-cli repository show` | `ID`; authorized transactional refs and bundle IDs |

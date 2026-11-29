@@ -93,34 +93,7 @@ func (a *app) runSoftwareBuild(ctx context.Context, r *resources, args []string)
 	}
 	if current.TaskID != task.ID || current.AgentID != r.client.Credential.AgentID || current.State != "running" ||
 		current.SpecGeneration != task.SpecGeneration || current.Kind != domain.ExecutionRun {
-		return nil, domain.Fail(domain.Denied, "build execution is not current or its maintenance admission expired")
-	}
-	if current.MaintenanceID != "" || current.DeadlineAt != 0 {
-		if current.MaintenanceID == "" || current.DeadlineAt <= 0 {
-			return nil, domain.Fail(domain.Denied, "build execution has incomplete maintenance admission")
-		}
-		started := time.Now()
-		status, err := api.Call[domain.MaintenanceStatus](ctx, r.client, "GET",
-			api.Path("maintenance-reservations", current.MaintenanceID), nil)
-		if err != nil {
-			return nil, err
-		}
-		reservation := status.Reservation
-		if reservation.ID != current.MaintenanceID || reservation.RunID != current.ID ||
-			reservation.AgentID != current.AgentID || reservation.ProjectID != task.ProjectID ||
-			reservation.SourceID != task.ID || reservation.Kind != current.Kind || reservation.State != "admitted" ||
-			reservation.ExpiresAt != current.DeadlineAt || status.ServerObservedAt <= 0 ||
-			reservation.ExpiresAt <= status.ServerObservedAt {
-			return nil, domain.Fail(domain.Denied, "build maintenance admission changed or expired")
-		}
-		// Anchor the server's remaining allowance before the request, including its latency.
-		deadline := started.Add(time.Duration(reservation.ExpiresAt-status.ServerObservedAt) * time.Second)
-		if !time.Now().Before(deadline) {
-			return nil, domain.Fail(domain.Denied, "build maintenance observation expired in transit")
-		}
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, deadline)
-		defer cancel()
+		return nil, domain.Fail(domain.Denied, "build execution is not current")
 	}
 	actor, err := api.Call[domain.Agent](ctx, r.client, "GET", api.Path("agents", current.AgentID), nil)
 	if err != nil {

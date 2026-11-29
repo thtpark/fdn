@@ -31,20 +31,9 @@ func (a *app) deliveryCommand(ctx context.Context, r *resources, group string, a
 		return a.softwarePlanCommand(ctx, r, leaf, tail)
 	}
 	switch group + " " + leaf {
-	case "improvement policy":
-		if err := requireArgs(args, 1); err != nil {
-			return nil, err
-		}
-		return api.Call[domain.ImprovementPolicy](ctx, r.client, "GET", "/v1/improvement-policy", nil)
-	case "improvement usage":
-		if err := requireArgs(args, 1); err != nil {
-			return nil, err
-		}
-		return api.Call[domain.MaintenanceUsage](ctx, r.client, "GET", "/v1/maintenance-usage", nil)
-	case "improvement list", "repository list", "software list", "release list":
+	case "repository list", "software list", "release list":
 		fs := flag.NewFlagSet(group+" list", flag.ContinueOnError)
 		project := fs.String("project", "", "owning project")
-		state := fs.String("state", "", "improvement state")
 		product := fs.String("product", "", "release product")
 		limit := fs.Int("limit", 50, "page size (1-200)")
 		cursor := fs.String("cursor", "", "actor/filter-bound cursor")
@@ -53,32 +42,27 @@ func (a *app) deliveryCommand(ctx context.Context, r *resources, group string, a
 		}
 		query := url.Values{"cursor": {*cursor}, "limit": {strconv.Itoa(*limit)}}
 		if group == "release" {
-			if *project != "" || *state != "" || *product == "" {
-				return nil, domain.Fail(domain.Invalid, "release list requires --product and accepts no project/state")
+			if *project != "" || *product == "" {
+				return nil, domain.Fail(domain.Invalid, "release list requires --product and accepts no project")
 			}
 			query.Set("product", *product)
 			return api.Call[domain.Page[domain.SoftwareRelease]](ctx, r.client, "GET", "/v1/software-releases?"+query.Encode(), nil)
 		}
-		if *product != "" || (group != "improvement" && *state != "") {
+		if *product != "" {
 			return nil, domain.Fail(domain.Invalid, "unsupported delivery list filter")
 		}
 		query.Set("project", *project)
 		switch group {
-		case "improvement":
-			query.Set("state", *state)
-			return api.Call[domain.Page[domain.Improvement]](ctx, r.client, "GET", "/v1/improvements?"+query.Encode(), nil)
 		case "repository":
 			return api.Call[domain.Page[domain.HostedRepository]](ctx, r.client, "GET", "/v1/repositories?"+query.Encode(), nil)
 		default:
 			return api.Call[domain.Page[domain.SoftwareProduct]](ctx, r.client, "GET", "/v1/software-products?"+query.Encode(), nil)
 		}
-	case "improvement show", "repository show", "software show", "build show", "release show", "software control", "software deployment", "software maintenance":
+	case "repository show", "software show", "build show", "release show", "software control", "software deployment", "software maintenance":
 		if err := requireArgs(args, 2); err != nil {
 			return nil, err
 		}
 		switch group + " " + leaf {
-		case "improvement show":
-			return api.Call[domain.Improvement](ctx, r.client, "GET", api.Path("improvements", tail[0]), nil)
 		case "repository show":
 			return api.Call[domain.HostedRepository](ctx, r.client, "GET", api.Path("repositories", tail[0]), nil)
 		case "software show":
@@ -111,20 +95,6 @@ func (a *app) deliveryCommand(ctx context.Context, r *resources, group string, a
 	var command *domain.Command
 	var path string
 	switch group + " " + leaf {
-	case "improvement configure":
-		req := new(domain.ImprovementPolicyRequest)
-		input, command, path = req, &req.Command, "/v1/improvement-policy"
-	case "improvement create":
-		req := new(domain.ImprovementRequest)
-		input, command, path = req, &req.Command, "/v1/improvements"
-	case "improvement decide":
-		id, rest, err := idArgs(tail)
-		if err != nil {
-			return nil, err
-		}
-		tail = rest
-		req := new(domain.ImprovementDecision)
-		input, command, path = req, &req.Command, api.Path("improvements", id, "decision")
 	case "repository create":
 		req := new(domain.RepositoryRequest)
 		input, command, path = req, &req.Command, "/v1/repositories"

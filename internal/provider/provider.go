@@ -60,7 +60,7 @@ type PreferenceChoice struct {
 }
 
 type Reply struct {
-	Improvement        *ImprovementChoice  `json:"improvement,omitempty"`
+	Triage             *TaskTriageChoice   `json:"triage,omitempty"`
 	Outcome            string              `json:"outcome"`
 	Decision           string              `json:"decision,omitempty"`
 	Summary            string              `json:"summary"`
@@ -85,9 +85,21 @@ func (r Reply) RequestsResponse() bool {
 }
 
 func (r Reply) Validate() error {
-	if r.Improvement != nil {
-		if r.Outcome != "reviewed" || !slices.Contains([]string{"accept", "defer", "decline", "duplicate"}, r.Improvement.Decision) {
-			return domain.Fail(domain.Provider, "improvement triage requires reviewed and an exact accept/defer/decline/duplicate choice")
+	if r.Triage != nil {
+		if r.Outcome != "reviewed" || !slices.Contains([]string{"accept", "defer", "decline"}, r.Triage.Decision) {
+			return domain.Fail(domain.Provider, "task triage requires reviewed and an exact accept/defer/decline choice")
+		}
+		if r.Triage.Decision == "accept" && strings.TrimSpace(r.Triage.AssigneeID) == "" {
+			return domain.Fail(domain.Provider, "accepted task triage requires an assignee")
+		}
+		if (r.Triage.Decision == "defer" || r.Triage.Decision == "decline") && (r.Triage.AssigneeID != "" || r.Triage.Source != nil) {
+			return domain.Fail(domain.Provider, "deferred or declined task triage cannot assign work or bind source")
+		}
+		if r.Triage.Priority != 0 && (r.Triage.Priority < 1 || r.Triage.Priority > 4) {
+			return domain.Fail(domain.Provider, "triage priority must be 1-4")
+		}
+		if r.Triage.Importance != 0 && (r.Triage.Importance < 1 || r.Triage.Importance > 3) {
+			return domain.Fail(domain.Provider, "triage importance must be 1-3")
 		}
 	}
 	if r.Preferences != nil {

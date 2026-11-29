@@ -75,6 +75,23 @@ func main() {
 	switch launch.Phase {
 	case "onboarding":
 		reply.Outcome = "reviewed"
+	case "task-triage":
+		reply.Outcome = "reviewed"
+		assignee := ""
+		for _, candidate := range launch.CandidateAgents {
+			if candidate.ID != launch.AgentID {
+				assignee = candidate.ID
+				break
+			}
+		}
+		if assignee == "" && len(launch.CandidateAgents) != 0 {
+			assignee = launch.CandidateAgents[0].ID
+		}
+		if assignee != "" {
+			reply.Triage = &provider.TaskTriageChoice{Decision: "accept", AssigneeID: assignee}
+		} else {
+			reply.Triage = &provider.TaskTriageChoice{Decision: "defer"}
+		}
 	case "message", "attention":
 		reply.Outcome = "responded"
 		reply.Summary = "fixture scoped reply"
