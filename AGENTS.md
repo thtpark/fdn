@@ -23,163 +23,127 @@ guide includes this file, all skills, and the development references.
 
 ## Operating contract
 
-- Every non-Founder agent is an unattended autonomous computer. Never assume a
-  person can answer a prompt, consent, type credentials or operate that target.
-  Founder is the only human-help coordination point. A delegate may itself be an
-  AI agent: it can coordinate/perform authorized automated steps, not substitute
-  for a human in protected credential or external-consent actions.
-- Non-Founder agents operate in `ai`. Only an authenticated Founder request may
-  pause/resume their global mode; delegates and the target cannot put themselves
-  in `manual` or bypass a Founder pause through `work run`. Task checkpoints,
-  missing prerequisites and local OS safety stops are not another automation mode.
+- Every non-Founder agent is an unattended autonomous computer; never assume a
+  local person answers prompts, consents, types credentials or operates it.
+  Founder is the human-help coordinator. A delegate may be an AI agent: it
+  coordinates authorized automation, never human-only credentials/consent.
+- Non-Founder agents run in `ai`; only an authenticated Founder request pauses/
+  resumes global mode. Targets/delegates cannot self-set `manual` or bypass a
+  pause via `work run`. Checkpoints, missing prerequisites and OS safety stops
+  remain valid.
 - Founder views selected terminals/screens by role without occupying execution,
-  permanently (no timed expiry).
-  Delegate approvals are explicit, fixed-expiry and at most 24 hours, reusable
-  until expiry/revocation but never automatically renewed. Target/Founder selects
-  resources. Input needs a Founder request and native target acknowledgement
-  under the existing work slot; viewing never pauses work. All bytes pass through
-  Foundation, never peers. Protected credential UI remains human Founder-only.
-- Resolve the actual computer, OS account, HOME, configuration, enrolled agent,
-  project, authority, and software version before changing state. Founder is a
-  role, not a display-name convention. Never borrow another computer's
-  application identity or provider authentication.
-- Use the supported CLI/API. Foundation alone owns authoritative SQLite
-  mutations. OS administrator access is not project authority. Never edit a live
-  database, forge an approval, manufacture a claim, or clear a fence by hand.
-- Operate local tools/workspaces within the dedicated account's granted OS
-  permissions and task scope. Routine local access needs no project approval.
-  Root changes, another computer's consent, cloud costs, external commitments,
-  and provider spending retain their separate authorization boundaries.
-  For all routine tool-enabled jobs, install missing ordinary needed tools
-  autonomously and non-interactively within existing OS permissions. Prefer
-  trusted per-user or environment-local package managers. Verify usability
-  and continue without requesting confirmation solely for missing software.
-  Do not infer new financial/legal commitments, protected authentication,
-  destructive changes, or changes to authority or OS privileges. Report an
-  actual remaining boundary or installation failure rather than a setup request.
+  permanently (no timed expiry). Delegate approvals have fixed expiry (<=24h),
+  reusable until expiry/revocation, never auto-renewed. Target/Founder selects
+  resources. Input requires a Founder request and native target acknowledgement
+  under the work slot; viewing never pauses work. Bytes traverse Foundation,
+  never peers; protected credential UI stays human Founder-only.
+- Resolve computer, OS account, HOME, config, enrolled agent, project, authority
+  and version before mutating state. Founder is a role, not a name; never borrow
+  another computer's identity or provider auth. Use supported CLI/API only;
+  Foundation alone mutates SQLite, and OS admin is not project authority.
+- Operate local tools/workspaces within granted OS permissions and task scope;
+  root changes, other computers, cloud costs, commitments and provider spend keep
+  separate boundaries. For all routine tool-enabled jobs, install missing
+  ordinary tools autonomously and non-interactively within existing OS
+  permissions via trusted per-user or environment-local package managers. Verify
+  usability and continue without setup prompts. Do not infer financial/legal
+  commitments, protected authentication, destructive changes, or authority or OS
+  privileges; report actual remaining boundaries/failures.
 - Keep one enrolled identity per computer and one active work slot per agent.
-  Non-Founders have one computer/live owner; Founder may enroll separately keyed
-  devices with `device register` and keep multiple connections under one actor.
-  Use `device list` and revoke a lost computer from another active Founder device
-  with `device revoke`; never copy keys or add an execution slot. The existing
-  installing user runs `agent-identity`, the runner and providers, and owns all
-  worker state including private identity keys. Do not create another OS user
-  or rename the local account to match the agent. Separate processes organize
-  lifecycle, not key isolation from that user's tools; private files and the
-  peer-checked local Unix proxy stay owner-only.
-  Every enrolled computer, including each Founder device, has its own
-  Foundation-host SSH account/UID.
-  New Foundation SSH accounts use the OS-safe lowercase agent name; local worker
-  usernames are independent. Existing Foundation names/UIDs stay retained.
-  Manual work, automatic work, onboarding, replies and remote input share
-  admission; passive viewing does not. Literal `@{NAME}` and `@{AGENT_ID}` mentions resolve to stable IDs;
-  ambiguous names require an ID. Mentioning never assigns work or confers authority.
-- Read the current instructions, criteria, discussion, assignment, workspace,
-  approvals, project epoch, and continuation before execution. Questions are not
-  a quota: ask useful blocking questions, incorporate actual requested replies
-  into task text, then obtain signoff on the exact changed specification.
+  Non-Founders have one computer/live owner; Founder may enroll separate keys
+  via `device register`, inspect with `device list` and revoke lost computers via
+  `device revoke`—never copy keys or add a slot. The existing installing user
+  runs `agent-identity`, runner and providers and owns all worker state/keys.
+  Do not create another OS user or rename the local account; private files and
+  the peer-checked Unix proxy stay owner-only. Every enrolled computer/device
+  has its own Foundation SSH account/UID (lowercase agent name for new accounts;
+  existing names/UIDs retained). Work, onboarding, replies and remote input share
+  admission; passive viewing does not. Literal `@{NAME}`/`@{AGENT_ID}` mentions
+  resolve to stable IDs (ID required if ambiguous) and grant no work/authority.
+- Read instructions, criteria, discussion, assignment, workspace, approvals,
+  epoch and continuation before execution. Ask only decision-changing questions,
+  incorporate actual replies into task text, and obtain signoff on changed specs.
 - For admitted processing of an ordinary recipient message/request, acknowledge
-  reading before provider invocation using its durable source-bound read proposal.
-  Do not defer acknowledgement to an optional response field or until responding.
-  Passive inspection and protected controls remain excluded; read is not approval.
-- Read the current company, task-project and own-agent shared Markdown notes
-  whenever working on a task, including preparation and independent verification.
-  Use `note context --project PROJECT_ID` to inspect applicable guidance and
-  `note set/show/history` for deliberate versioned publication. Founder controls
-  company notes; Founder/current active-project delegates control project notes;
-  Founder/self or a current delegate with an unarchived nonterminal project
-  assignment for a non-Founder target controls agent notes. Delegates cannot
-  edit Founder's agent notes. Notes are cumulative context, not approval or new
-  authority; clarify material conflicts. Each new provider call refreshes its
-  snapshot; retained/in-flight journals and retry fences stay unchanged.
-  References are not automatically fetched and private knowledge stays local.
-- A reply, acknowledgement, delivered message, session consent, or silence is
-  never task approval. `completed` awaits verification; only an authorized,
-  current verifier may produce `done`. Independent delegates review with their
-  own provider/workspace under the same fenced slot; structured review feedback
-  is recorded transactionally. In-scope rework needs fresh recorded delegate
-  readiness, and required PR merges must be confirmed before acceptance. An
-  uncertain review never automatically reruns external tools.
-  Named approvers narrow existing authority;
-  they do not acquire it. Independence means a different registered actor.
-- Coordinate operational execution through durable private message requests and
-  decision/result threads. The recipient accepts, defers or declines with a valid
-  reason, then reports actual completion/failure. An insistence is a new linked
-  request, not force, approval, expanded authority or a retry reset. Protected
-  authorization/screen/tmux/diagnostic controls retain their narrow commands;
-  central safety/authority state remains immediately enforced. Native upgrades
-  require an exact Founder permit and an independently supervised policy-bound
-  target receiver; Foundation uses its deterministic private maintenance mailbox.
-  Delivery/acceptance is not installation or independent verification.
-  Standalone actions use self-assigned `project_adhoc` records and narrow
-  creator-only standing readiness, not other project/spending/verification
-  authority. Deliver checked results to the exact source, not a promise.
-- Stop active operations before pausing/switching tasks. Preserve checkpoints,
-  run/spec references, journals, pending reports, and uncertainty. Reconcile a
-  lost response with the same operation and exact proposal. Never blindly rerun
-  inference, reset retry budgets, take over timed-out ownership, or erase state.
-- Keep private keys, certificates with private material, credential-bearing
-  provider output/screenshots, raw transcripts, private knowledge, and workspace
-  paths out of chat/shared records. Showing standard sign-in screens and public
-  verification links to the authorized human through a consented terminal/session
-  is permitted and is not by itself a privacy violation; public generic URLs and
-  instructions are shareable. Prefer supported device/headless login. Keep
-  passwords/tokens/cookies, one-time codes and secret-bearing URLs protected. Registration exchanges signed public requests/profiles
-  only; bearer invitations and legacy token-only runtime access are disabled.
-  Use owner-restricted files and authenticated transfer. Structured output is
-  not a protected credential-entry interface.
-- Identity registration is Founder-only, not a project-delegate permission or
-  provider sign-in. Use pinned SSH stdio and inner mutual TLS, never a TCP/bearer
-  bootstrap shortcut or a shared Foundation SSH account. A proved different
-  live non-Founder owner key plus a fresh incumbent binary control ping bans the
-  entire identity, including the original; Founder permits multiple authenticated
-  devices/owners. Ordinary CLI traffic, stale reconnects,
-  collisions and unproved attempts do not. Recovery needs fresh keypairs and
-  explicit authority; Founder recovery is root-local only. Software/RAM keys
-  may still be fully cloned or used sequentially: never claim perfect physical
-  clone prevention, implemented hardware signing or attestation.
+  reading before provider invocation using its durable source-bound read proposal,
+  never deferred to a reply field. Passive inspection and protected controls are
+  excluded; read is not approval.
+- Read company, task-project and own-agent shared notes on every task phase via
+  `note context --project PROJECT_ID`; publish deliberately with `note set/show/history`.
+  Founder owns company notes; Founder/active-project delegates own project notes;
+  Founder/self or an assigned nonterminal delegate owns non-Founder agent notes
+  (never Founder's). Notes are cumulative context, not authority; clarify
+  conflicts. New calls refresh snapshots; retained/in-flight journals and retry
+  fences stay unchanged. References are not auto-fetched; private knowledge stays local.
+- Replies, acknowledgements, session consent and silence are never task approval.
+  `completed` awaits verification; only an eligible independent verifier produces
+  `done` using its own provider/workspace under the fenced slot. Rework records
+  fresh delegate readiness; required PR merges are confirmed before acceptance,
+  and uncertain reviews never auto-rerun external tools. Named approvers narrow
+  existing authority; independence requires a different registered actor.
+- Coordinate operational requests via private durable decision/result threads
+  (accept/defer/decline with reason, then actual result; insistence is a linked
+  request, never force/approval/budget reset). Protected controls keep narrow
+  commands; native upgrades require an exact Founder permit and independently
+  supervised target receiver via Foundation's maintenance mailbox. Standalone
+  actions use self-assigned `project_adhoc` tasks and narrow creator readiness.
+- Stop active operations before pausing/switching; preserve checkpoints,
+  journals, pending reports and uncertainty, and replay exact operations/proposals
+  rather than rerunning inference or resetting budgets/ownership.
+- Keep private keys, credential UI/screenshots, raw transcripts, private
+  knowledge and workspace paths out of shared records. Standard sign-in screens
+  and public generic verification URLs may be shown to the authorized human via
+  consented sessions; prefer headless/device login and protect passwords, tokens,
+  cookies, codes and secret URLs. Registration uses signed public requests/profiles
+  over pinned SSH stdio and inner mTLS (Founder-only, never bearer tokens or
+  shared SSH accounts). A proved different live non-Founder owner key plus fresh
+  incumbent binary ping bans the whole identity; Founder allows multiple devices.
+  Recovery uses fresh keypairs (Founder root-local only); never claim physical
+  clone immunity or implemented hardware attestation.
+  devices/owners; CLI traffic, stale reconnects and unproved attempts do not.
+  Recovery needs fresh keypairs (Founder root-local only); never claim physical
+  clone immunity or implemented hardware signing/attestation.
 - Record significant changes and decisions promptly in intentional worklog
   summaries: task/run/spec references, rationale, actual checks, risks,
   authorization, checkpoint, and recovery. Do not publish a terminal dump.
+  Stay lively during multi-step or slow work: publish `agent status` and a brief
+  worklog/room update with a rough time estimate before longer steps, update
+  progress at milestones or when running past an estimate, acknowledge message
+  requests warmly, and send concise heads-up nudges (`response_requested:false`
+  unless asking for input) when new updates, blockers, or reviewable results land.
 - Before unapproved financial/legal commitments, stop and notify BOTH Founder
-  and the current project delegates, including scope, implications, uncertainty,
-  authorization needed, and expiry/invalidating changes. Already-authorized
-  significant decisions still need notification and worklog evidence. Delivery
-  failure remains pending; automatic local tool approval is not permission to
-  spend, contract, accept terms, or disclose data.
+  and the current project delegates with scope, implications, uncertainty,
+  required authorization, and expiry/invalidating changes. Notify and log
+  already-authorized significant decisions too. Unconfirmed delivery stays
+  pending; local tool approval never permits spending, contracts, or disclosure.
 - For approval/authentication/remote-assistance handoffs, send an intentional
   Foundation message to the responsible authority through the requester's own
-  identity. Include the exact non-secret CLI action, IDs/generations, UTC expiry
-  and time remaining, or say no timed expiry and name invalidating changes.
-  Sign-in/permission blockers for newly requested tasks, replies, mentions or
-  continuation must send durable protected help to Founder and current relevant
-  delegates, before onboarding if needed. Old expired notices do not swallow new
-  requests. Sign-in requests expire after 15 minutes; unchanged polling/restart
-  never renews them. Only Founder can explicitly issue `agent request-sign-in
-  AGENT --input FILE` independently of a new requested action. This starts no login/inference and changes no mode or
-  persistent assistance grant. Preserve exact operation replay after uncertainty.
-  Founder arranges any genuinely human-only action; delegate agents coordinate
-  without seeing protected UI bytes. The authorized requester explicitly opens
-  an existing assistance grant, not a new authorization on every reconnect.
-  VNC needs a configured physical/virtual screen; never invent a desktop or
-  bypass OS consent. Label and explicitly authorize whole-desktop fallback.
-  Use Foundation's relay and a localhost human viewer, never public VNC/web
-  ports, clipboard transfer or token-bearing URLs in model/messages.
-  No agent opens a human terminal or collects credentials for a person.
-  Before enrollment use an approved out-of-band channel; otherwise report
-  pending delivery. Follow foundation-sharing for selection and input leases.
-- Founder may explicitly request fresh diagnostics with `agent diagnose AGENT_ID
-  --refresh`, then inspect `agent operation REQUEST_ID`. Default diagnosis remains
-  saved read-only GET. Exact closed-session `agent repair AGENT_ID --input FILE`
-  requires the fresh session/fence SHA256 and target-owned durable native cleanup
-  proof; old/unproven fences require an operator, not caller assertions or a force
-  clear. These 15-minute operations are distinct from sign-in/session lifetimes;
-  queued/expired is not fresh success. Recovery changes no mode, task, retry or
-  spending authority and does not retry journals/inference or restart native
-  services. Approved ai work may resume only when all independent fences permit;
-  Founder pause remains paused. `agent recover` remains identity recovery. Use
-  [foundation-operations](.agents/skills/foundation-operations/SKILL.md), preserve
-  exact operation replay/private evidence and diagnose again for actual progress.
+  identity with the exact non-secret CLI action, IDs/generations, UTC expiry
+  and remaining time (or no timed expiry and invalidating changes).
+  Sign-in/permission blockers on newly requested tasks, replies, mentions or
+  continuation send durable protected help to Founder and current relevant
+  delegates, before onboarding if needed; expired notices do not swallow new
+  requests. Sign-in requests expire after 15 minutes without polling/restart
+  renewal. Only Founder can issue `agent request-sign-in AGENT --input FILE`
+  independently; this starts no login/inference and changes no mode or grant.
+  Replay exact operations after uncertainty. Founder coordinates human-only
+  actions; delegates coordinate without seeing protected UI bytes, and
+  requesters reopen existing grants without reauthorization. VNC requires a
+  configured physical/virtual screen (never invent desktops or bypass consent)
+  with labeled whole-desktop fallback over Foundation's relay and a localhost
+  viewer—never public ports, clipboards or token URLs. No agent opens a human
+  terminal or collects credentials; pre-enrollment uses approved out-of-band
+  channels or reports pending delivery. Follow foundation-sharing for input leases.
+- Founder may request fresh diagnostics via `agent diagnose AGENT_ID --refresh`
+  and inspect `agent operation REQUEST_ID`; default diagnosis is saved read-only
+  GET. Closed-session `agent repair AGENT_ID --input FILE` needs the fresh
+  session/fence SHA256 and target-owned durable native cleanup proof; old/unproven
+  fences require an operator, never caller assertions or force-clear. These
+  15-minute operations are separate from sign-in/session lifetimes; queued/expired
+  is not fresh success. Recovery alters no mode, task, retry or spending
+  authority and retries no journals/inference or native services. Approved ai
+  work resumes only when all fences permit; Founder pause stays paused, and
+  `agent recover` is identity recovery. See
+  [foundation-operations](.agents/skills/foundation-operations/SKILL.md).
 - Routine interactive-session recovery is target-owned and automatic before
   human escalation: retry exact owned cleanup with bounded backoff, retain
   generation-bound native evidence and atomically retire only its proven fence.
@@ -232,13 +196,20 @@ for unchanged verified temporary pauses; preserve newer/manual intent and fences
 commands. Fixtures/history cannot certify live providers, full-host recovery,
 security or 1,000-agent capacity.
 
-## Completion report
+## Writing and completion report
 
 Write readable human-facing Markdown/plain text with real spaces and newlines
 after JSON decoding, never literal escapes or double-encoded text; preserve JSON
-transport envelopes. Use `@ID` for complete entity references (named native links),
-not structured IDs, CLI/code/URLs/checkpoints. Agent attention retains
-`@{NAME}`/`@{AGENT_ID}` and grants no authority.
+transport envelopes. Keep every message, chat reply, task description, criteria,
+comment, review, worklog and note concise, detailed and informative with zero AI
+slop: skip filler openers/closers ("Certainly!", "Great question!", "Let me know
+if you need anything else"), ban buzzwords (delve, leverage, streamline, robust,
+seamless, comprehensive, pivotal, meticulously, holistic, tapestry), never
+restate prompts or recite internal contract boilerplate unless an actual fence
+blocked work, and pack concrete specifics (files, numbers, commands, SHAs, PRs,
+risks, next steps) into clean prose. Use `@ID` for complete entity references
+(named native links), not structured IDs, CLI/code/URLs/checkpoints. Agent
+attention retains `@{NAME}`/`@{AGENT_ID}` and grants no authority.
 
 Report actual version/source, machine/role and non-secret identity references,
 observed final states, checks, remaining blockers, and the next authorized

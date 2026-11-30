@@ -225,4 +225,6 @@ based on 1,000 stored tasks. Do not introduce speculative brokers/plugins/
 distributed storage or incur cloud/model costs merely to appear scalable.
 
 Finish with source/version, actual tests and outcomes, remaining risks, and
-deployment status only if separately authorized and observed.
+deployment status only if separately authorized and observed. Keep all summaries,
+PR/task descriptions, comments, worklogs and messages concise, concrete and free
+of AI slop.

@@ -280,7 +280,7 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 func conversationBody(reply provider.Reply) (string, error) {
 	body := reply.Summary
 	if len(reply.Evidence) != 0 {
-		body += "\n\nContext and checks:\n- " + strings.Join(reply.Evidence, "\n- ")
+		body += "\n\nChecks:\n- " + strings.Join(reply.Evidence, "\n- ")
 	}
 	for _, question := range reply.Questions {
 		body += "\n\n" + question.Body

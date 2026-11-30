@@ -588,7 +588,7 @@ func (e *Engine) requestSignoff(ctx context.Context, task domain.Task, project d
 	}
 	for _, recipient := range recipients {
 		key := fmt.Sprintf("%s:%d:%d:%s", task.ID, task.SpecGeneration, project.Epoch, recipient)
-		body := fmt.Sprintf("Ready for a bounded first attempt: task %s, project %s, specification %d, authority epoch %d. Review task show and approve the exact current specification with task change kind=approve. No timed expiry; specification, assignment, workspace, policy, or authority changes invalidate this request. Delivery is not approval.", task.ID, task.ProjectID, task.SpecGeneration, project.Epoch)
+		body := fmt.Sprintf("Task @%s in @%s (specification %d, epoch %d) passed scope and acceptance review and is ready for approval. Run `agent-cli task show %s` to inspect, then approve with `agent-cli task change %s --input FILE` (`kind=approve`). No timed expiry; changes to spec, assignment, workspace, policy, or project authority invalidate this request.", task.ID, task.ProjectID, task.SpecGeneration, project.Epoch, task.ID, task.ID)
 		if _, err := commit[domain.Message](ctx, e, "POST", "/v1/messages", domain.MessageRequest{Command: domain.Command{OperationID: "signoff_" + domain.Hash(key)}, RecipientID: recipient, Body: body, Origin: "service", Kind: "direct"}); err != nil {
 			return err
 		}

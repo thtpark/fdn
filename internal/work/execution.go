@@ -130,11 +130,13 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		return err
 	}
 	go e.guardMode(runCtx, cancel, manual, binding.Ref)
+	stopProgress := e.startCodingProgress(runCtx, task, run, launch, j.ID)
 	reply, invokeErr := e.Executor.Invoke(runCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: health.Path, Model: model,
 		Prompt: prompt, Workspace: workspace, Coding: true, TaskID: task.ID, RunID: run.ID,
 		Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(runCtx, j.ID, deadline) },
 		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(runCtx, j) }})
+	stopProgress()
 	if invokeErr == nil {
 		if validateErr := reply.Validate(); validateErr != nil {
 			invokeErr = provider.WithFailureStage(provider.StageReplyInvalid, validateErr)
