@@ -23,6 +23,7 @@ type conversationAction struct {
 	Plan              provider.ConversationAction `json:"plan"`
 	Read              bool                        `json:"read"`
 	ResponseRequested *bool                       `json:"response_requested,omitempty"`
+	AckMessageID      string                      `json:"ack_message_id,omitempty"`
 	TaskID            string                      `json:"task_id,omitempty"`
 	Report            *domain.ReportRequest       `json:"report,omitempty"`
 	Result            *provider.Reply             `json:"result,omitempty"`
@@ -62,6 +63,60 @@ func (e *Engine) conversationActionPending(ctx context.Context, launch Launch) (
 	return found, nil
 }
 
+func formatActionAcknowledgement(summary string, estimatedMinutes int) string {
+	body := strings.TrimSpace(summary)
+	if body == "" || estimatedMinutes <= 0 {
+		return body
+	}
+	lower := strings.ToLower(body)
+	for _, token := range []string{"min", "sec", "hour", "hr", "~"} {
+		if strings.Contains(lower, token) {
+			return body
+		}
+	}
+	if trimmed, hadPeriod := strings.CutSuffix(body, "."); hadPeriod {
+		return fmt.Sprintf("%s (~%d min).", strings.TrimSpace(trimmed), estimatedMinutes)
+	}
+	return fmt.Sprintf("%s (~%d min)", body, estimatedMinutes)
+}
+
+func (e *Engine) acknowledgeRoomAction(ctx context.Context, operation string, source domain.RoomMessage, summary string, estimatedMinutes int) (string, error) {
+	body := formatActionAcknowledgement(summary, estimatedMinutes)
+	if body == "" {
+		return "", nil
+	}
+	var retained proposal
+	found, err := e.State.Get(ctx, "proposal:"+operation, &retained)
+	if err != nil {
+		return "", err
+	}
+	targetPath := api.Path("rooms", source.RoomID, "messages")
+	noResponse := false
+	request := domain.RoomMessageRequest{
+		Command:         domain.Command{OperationID: operation},
+		Body:            body,
+		Origin:          "ai",
+		ReplyToID:       source.ID,
+		ResponseRequest: &noResponse,
+	}
+	if found {
+		if retained.Method != "POST" || retained.Path != targetPath {
+			return "", domain.Fail(domain.Conflict, "retained room acknowledgement belongs to another command")
+		}
+		if err := json.Unmarshal(retained.Body, &request); err != nil {
+			return "", err
+		}
+		if request.OperationID != operation || request.ReplyToID != source.ID {
+			return "", domain.Fail(domain.Conflict, "retained room acknowledgement belongs to another source")
+		}
+	}
+	sent, err := commit[domain.RoomMessage](ctx, e, "POST", targetPath, request)
+	if err != nil {
+		return "", err
+	}
+	return sent.ID, nil
+}
+
 func (e *Engine) queueConversationAction(ctx context.Context, journal *local.Journal, launch Launch, reply provider.Reply) error {
 	if reply.Action == nil {
 		return domain.Fail(domain.Internal, "conversation action plan is missing")
@@ -93,6 +148,21 @@ func (e *Engine) queueConversationAction(ctx context.Context, journal *local.Jou
 				return err
 			}
 		}
+	}
+	if journal.State == "reply-prepared" {
+		journal.State = "applying"
+		if err := e.State.SaveJournal(ctx, *journal); err != nil {
+			return err
+		}
+	}
+	if launch.RoomMessage != nil && retained.AckMessageID == "" {
+		ackID, err := e.acknowledgeRoomAction(ctx, id+".ack", *launch.RoomMessage, reply.Summary, retained.Plan.EstimatedMinutes)
+		if err != nil {
+			return err
+		}
+		retained.AckMessageID = ackID
+	}
+	if !found || retained.AckMessageID != "" {
 		if err := e.State.Put(ctx, "conversation-action:"+id, retained); err != nil {
 			return err
 		}
@@ -443,7 +513,7 @@ func (e *Engine) deliverConversationAction(ctx context.Context, action *conversa
 		return domain.Fail(domain.Conflict, "Adhoc execution outcome changed; retained result was not replaced")
 	}
 	result := *action.Result
-	result.Evidence = append(slices.Clone(result.Evidence), "Adhoc task: "+action.TaskID, "Execution run: "+run.ID)
+	result.Evidence = append(slices.Clone(result.Evidence), "Task: @"+action.TaskID, "Run: @"+run.ID)
 	source := action.Source
 	operation := conversationOperation(*action)
 	if source.RoomMessage != nil {

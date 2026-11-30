@@ -529,3 +529,384 @@ func TestDirectRoomAdhocActionReconcilesStoppedRunAndAttachesPrivateTransfer(t *
 		t.Fatalf("expected 1:1 room reply to attach transferred file %s, got %+v", exec.transferredID, finalReply.Attachments)
 	}
 }
+
+type progressRoomExecutor struct {
+	agentClient      *api.Client
+	sendCustomUpdate bool
+	planningSummary  string
+	estimatedMinutes int
+	executionDelay   time.Duration
+}
+
+func (p *progressRoomExecutor) Check(_ context.Context, name string) (provider.Health, error) {
+	return provider.Health{
+		Provider:       name,
+		Version:        "1.0.0",
+		Path:           "/bin/echo",
+		Authentication: "authenticated",
+		Models:         []string{"fixture-model"},
+	}, nil
+}
+
+func (p *progressRoomExecutor) Invoke(ctx context.Context, inv provider.Invocation) (provider.Reply, error) {
+	if inv.Started != nil {
+		if err := inv.Started(5150); err != nil {
+			return provider.Reply{}, err
+		}
+	}
+	_, raw, ok := strings.Cut(inv.Prompt, "\nFDN_CONTEXT_JSON\n")
+	if !ok {
+		return provider.Reply{}, domain.Fail(domain.Internal, "missing context JSON")
+	}
+	var launch work.Launch
+	if err := config.Decode([]byte(raw), &launch); err != nil {
+		return provider.Reply{}, err
+	}
+	falseVal := false
+	switch launch.Phase {
+	case "onboarding":
+		return provider.Reply{Outcome: "reviewed", Summary: "Ready", Evidence: []string{}, Questions: []provider.Question{}, AnswerIDs: []string{}}, nil
+	case "scope", "acceptance", "preflight":
+		return provider.Reply{Outcome: "clear", Summary: "Scope and checks verified.", Evidence: []string{}, Questions: []provider.Question{}, AnswerIDs: []string{}}, nil
+	case "message":
+		return provider.Reply{
+			Outcome:           "responded",
+			Summary:           p.planningSummary,
+			Evidence:          []string{},
+			Questions:         []provider.Question{},
+			AnswerIDs:         []string{},
+			ResponseRequested: &falseVal,
+			Action: &provider.ConversationAction{
+				Title:              "Run full test suite",
+				Description:        "Execute the suite and summarize pass/fail counts.",
+				AcceptanceCriteria: "All targeted packages run and exit status verified.",
+				Instructions:       "Run the test suite and report concise findings.",
+				EstimatedMinutes:   p.estimatedMinutes,
+			},
+		}, nil
+	case domain.ExecutionRun:
+		if p.sendCustomUpdate && launch.RoomMessage != nil {
+			_, err := api.Call[domain.RoomMessage](ctx, p.agentClient, "POST", api.Path("rooms", launch.RoomMessage.RoomID, "messages"), domain.RoomMessageRequest{
+				Command:         domain.Command{OperationID: domain.NewID("op")},
+				Body:            "Halfway through the suite — 14/28 packages green so far.",
+				Origin:          "ai",
+				ReplyToID:       launch.RoomMessage.ID,
+				ResponseRequest: &falseVal,
+			})
+			if err != nil {
+				return provider.Reply{}, err
+			}
+		}
+		if p.executionDelay > 0 {
+			select {
+			case <-ctx.Done():
+				return provider.Reply{}, ctx.Err()
+			case <-time.After(p.executionDelay):
+			}
+		}
+		if launch.ConversationID != "" {
+			return provider.Reply{
+				Outcome:           "completed",
+				Summary:           "All 28 packages passed in 4m 12s with zero flakes.",
+				Evidence:          []string{"28/28 packages passed"},
+				Questions:         []provider.Question{},
+				AnswerIDs:         []string{},
+				ResponseRequested: &falseVal,
+				PublicReport: &provider.PublicReport{
+					Summary:  "Ran full 28-package suite; all passed.",
+					Evidence: []string{"28/28 packages passed"},
+				},
+			}, nil
+		}
+		return provider.Reply{
+			Outcome:   "completed",
+			Summary:   "Completed assigned task checks.",
+			Evidence:  []string{"Verified build output"},
+			Questions: []provider.Question{},
+			AnswerIDs: []string{},
+		}, nil
+	default:
+		return provider.Reply{}, domain.Fail(domain.Internal, "unexpected phase "+launch.Phase)
+	}
+}
+
+func TestRoomActionImmediateReceiptEstimateOverdueProgressAndTaskWorklog(t *testing.T) {
+	ctx := context.Background()
+	rawRoot := t.TempDir()
+	root, err := filepath.EvalSymlinks(rawRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	storeDir := filepath.Join(root, "server")
+	if err := os.MkdirAll(storeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := foundation.OpenWithFiles(ctx, filepath.Join(storeDir, "foundation.sqlite"),
+		foundation.FileStoreOptions{
+			Permissions: filestore.PermissionFunc(func(context.Context, string, []uint32) error { return nil }),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	founder, err := testidentity.Register(ctx, store, "", "Founder", 5300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := testidentity.Register(ctx, store, founder.ID, "RunnerAgent", 5301)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	srv, err := api.NewAuthenticated(store, logger, func(*http.Request) (domain.Agent, error) {
+		return founder, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	clientFor := func(agentID string) *api.Client {
+		pipeCtx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		c := api.NewMessageClient("fixture://foundation", func(context.Context) (net.Conn, error) {
+			left, right := net.Pipe()
+			wg.Go(func() {
+				defer left.Close()
+				_ = srv.ServeTrustedMessages(pipeCtx, left, agentID)
+			})
+			return right, nil
+		})
+		c.Credential.AgentID = agentID
+		t.Cleanup(func() {
+			c.Close()
+			cancel()
+			wg.Wait()
+		})
+		return c
+	}
+	founderClient := clientFor(founder.ID)
+	agentClient := clientFor(agent.ID)
+
+	wDir := filepath.Join(root, "runner")
+	if err := os.MkdirAll(wDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultWorker(filepath.Join(wDir, "state"))
+	cfg.WorkspaceRoot = filepath.Join(wDir, "workspaces")
+	cfg.AllowWorkspaceTools = true
+	cfg.Mode = "ai"
+	cfg.Provider = "copilot"
+	cfg.CAFile = filepath.Join(wDir, "state", "ca.pem")
+	cfg.CredentialFile = filepath.Join(wDir, "state", "cred.json")
+	state, err := local.Open(ctx, cfg.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+
+	exec := &progressRoomExecutor{
+		agentClient:      agentClient,
+		planningSummary:  "On it — running the regression suite.",
+		estimatedMinutes: 4,
+		executionDelay:   90 * time.Millisecond,
+	}
+	eng := work.New(cfg, "", agentClient, state, exec)
+	eng.Log = logger
+	eng.ProgressNotifyAfter = 35 * time.Millisecond
+	eng.ProgressRepeatInterval = 500 * time.Millisecond
+
+	if _, err := eng.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+
+	room, err := api.Call[domain.MessageRoom](ctx, founderClient, "POST", "/v1/rooms", domain.RoomCreateRequest{
+		Command:   domain.Command{OperationID: domain.NewID("op")},
+		Kind:      domain.RoomKindDirect,
+		MemberIDs: []string{agent.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqMsg, err := api.Call[domain.RoomMessage](ctx, founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")},
+		Body:    "Run the full test suite and tell me how it looks.",
+		Origin:  "human",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 1: Planning queues the Adhoc action AND immediately sends the receipt ack with rough estimate!
+	if st, err := eng.Step(ctx, false); err != nil || st.State != "message" {
+		t.Fatalf("expected message planning step, got state=%+v err=%v", st, err)
+	}
+	afterPlan, err := api.Call[domain.Page[domain.RoomMessage]](ctx, founderClient, "GET", api.Path("rooms", room.ID, "messages")+"?limit=10", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ackMsg *domain.RoomMessage
+	for i := range afterPlan.Items {
+		m := &afterPlan.Items[i]
+		if m.SenderID == agent.ID && m.ReplyToID == reqMsg.ID {
+			ackMsg = m
+			break
+		}
+	}
+	if ackMsg == nil || ackMsg.ResponseRequest || ackMsg.Body != "On it — running the regression suite (~4 min)." {
+		t.Fatalf("expected immediate non-prompting room ack with estimate before execution, got %+v", ackMsg)
+	}
+
+	// Step 2: Long execution triggers overdue progress update, then delivers concise final result with @ID links.
+	if st, err := eng.Step(ctx, false); err != nil || st.State != "task" {
+		t.Fatalf("expected Adhoc execution step, got state=%+v err=%v", st, err)
+	}
+	afterExec, err := api.Call[domain.Page[domain.RoomMessage]](ctx, founderClient, "GET", api.Path("rooms", room.ID, "messages")+"?limit=10", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawOverdue := false
+	sawFinal := false
+	for _, m := range afterExec.Items {
+		if m.SenderID != agent.ID {
+			continue
+		}
+		if strings.Contains(m.Body, "taking longer than the ~4m estimate") && strings.Contains(m.Body, "@task_") && strings.Contains(m.Body, "@run_") && !m.ResponseRequest {
+			sawOverdue = true
+		}
+		if strings.Contains(m.Body, "All 28 packages passed") && strings.Contains(m.Body, "Checks:\n- ") && strings.Contains(m.Body, "Task: @task_") && strings.Contains(m.Body, "Run: @run_") {
+			sawFinal = true
+		}
+	}
+	if !sawOverdue || !sawFinal {
+		t.Fatalf("expected both overdue progress update (%v) and final result (%v) in %+v", sawOverdue, sawFinal, afterExec.Items)
+	}
+
+	// Case 2: If the coding agent already sent its own custom room progress update, controller fallback is suppressed.
+	exec.sendCustomUpdate = true
+	exec.planningSummary = "On it — running the second pass (~2 min)."
+	exec.estimatedMinutes = 2
+	reqMsg2, err := api.Call[domain.RoomMessage](ctx, founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")},
+		Body:    "Run a second pass please.",
+		Origin:  "human",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	afterSecond, err := api.Call[domain.Page[domain.RoomMessage]](ctx, founderClient, "GET", api.Path("rooms", room.ID, "messages")+"?limit=20", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawCustom := false
+	for _, m := range afterSecond.Items {
+		if m.ReplyToID != reqMsg2.ID {
+			continue
+		}
+		if m.Body == "On it — running the second pass (~2 min)." && strings.Count(m.Body, "min") != 1 {
+			t.Fatalf("duplicated estimate suffix when summary already included time: %q", m.Body)
+		}
+		if strings.Contains(m.Body, "Halfway through the suite") {
+			sawCustom = true
+		}
+		if strings.Contains(m.Body, "taking longer than the ~2m estimate") {
+			t.Fatalf("controller posted redundant overdue message despite fresh agent room update: %+v", m)
+		}
+	}
+	if !sawCustom {
+		t.Fatalf("expected coding agent's custom room update in %+v", afterSecond.Items)
+	}
+
+	// Case 3: Assigned project task running past ProgressNotifyAfter records a progress worklog without breaking guardTask.
+	exec.sendCustomUpdate = false
+	project, err := api.Call[domain.Project](ctx, founderClient, "POST", "/v1/projects", domain.ProjectRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")},
+		Name:    "Core Engine",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := api.Call[domain.Task](ctx, founderClient, "POST", "/v1/tasks", domain.TaskRequest{
+		Command:            domain.Command{OperationID: domain.NewID("op")},
+		ProjectID:          project.ID,
+		Title:              "Long build check",
+		Description:        "Verify full build.",
+		AcceptanceCriteria: "Build passes.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err = api.Call[domain.Task](ctx, founderClient, "POST", api.Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command: domain.Command{OperationID: domain.NewID("op"), ExpectedRevision: task.Revision},
+		Kind:    "assign",
+		AgentID: agent.ID,
+		Reason:  "Assign to RunnerAgent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err = api.Call[domain.Task](ctx, founderClient, "POST", api.Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command: domain.Command{OperationID: domain.NewID("op"), ExpectedRevision: task.Revision},
+		Kind:    "status",
+		Status:  domain.Todo,
+		Reason:  "Move to todo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskDir := filepath.Join(cfg.WorkspaceRoot, project.ID)
+	if err := os.MkdirAll(taskDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binding, err := state.BindWorkspace(ctx, taskDir, true, 300, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err = api.Call[domain.Task](ctx, agentClient, "POST", api.Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command:      domain.Command{OperationID: domain.NewID("op"), ExpectedRevision: task.Revision},
+		Kind:         "workspace",
+		WorkspaceRef: binding.Ref,
+		Reason:       "Attach owned workspace",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Call[domain.Task](ctx, founderClient, "POST", api.Path("tasks", task.ID, "change"), domain.TaskChange{
+		Command:        domain.Command{OperationID: domain.NewID("op"), ExpectedRevision: task.Revision},
+		Kind:           "approve",
+		SpecGeneration: task.SpecGeneration,
+		Reason:         "Approve spec",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Preflight + Execution steps.
+	for range 2 {
+		if _, err := eng.Step(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := api.Call[domain.Page[domain.Entry]](ctx, founderClient, "GET", api.Path("tasks", task.ID, "entries")+"?limit=50", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawProgressWorklog := false
+	for _, entry := range entries.Items {
+		if entry.Kind == "worklog" && strings.Contains(entry.Body, "Progress update (@run_") {
+			sawProgressWorklog = true
+		}
+	}
+	if !sawProgressWorklog {
+		t.Fatalf("expected automatic progress worklog on long-running project task, got %+v", entries.Items)
+	}
+}
