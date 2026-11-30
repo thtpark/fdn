@@ -733,6 +733,15 @@ func (e *Engine) selectProvider(ctx context.Context, c config.Worker, name, mode
 		return provider.Health{}, model, err
 	}
 	health, err := e.Executor.Check(ctx, name)
+	if err != nil && !permissionFailure(err) {
+		if cand, ok := e.selectProviderFallbackCandidate(ctx, c, name, model, task); ok {
+			origName, origModel := name, model
+			name, model, health, err = cand.Provider, cand.Model, cand.Health, nil
+			e.Log.Warn("primary provider check failed; recovered using verified fallback",
+				"failed_provider", origName, "fallback_provider", name, "reason", cand.Reason)
+			e.notifyAutoRecovery(ctx, Launch{Phase: "preparing", Task: task}, origName, origModel, "", "provider-unavailable", cand)
+		}
+	}
 	observedErr := e.providerHealth(ctx, name, model, health, err)
 	if err != nil {
 		if !permissionFailure(err) {
@@ -806,7 +815,8 @@ func (e *Engine) text(ctx context.Context, c config.Worker, launch Launch, manua
 	if err := e.phaseHealth(ctx, "preparing", &launch, "", 120, false); err != nil {
 		return local.Journal{}, err
 	}
-	if err := e.textResponseBlocked(ctx, c, launch); err != nil {
+	autoRecoveredReason, err := e.checkTextResponseFence(ctx, c, launch)
+	if err != nil {
 		return local.Journal{}, err
 	}
 	health, model, err := e.selected(ctx, c, launch)
@@ -827,6 +837,11 @@ func (e *Engine) text(ctx context.Context, c config.Worker, launch Launch, manua
 		return j, err
 	}
 	err = e.invokeText(ctx, c, &j, launch, health.Path, manual)
+	if err == nil && autoRecoveredReason != "" {
+		saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		e.notifyUnblockedTextRecovery(saveCtx, launch, autoRecoveredReason, j)
+		stop()
+	}
 	return j, err
 }
 
@@ -878,7 +893,12 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	defer stop()
 	if err != nil {
 		if !checkCleanup(err) {
-			return e.settleTextFailure(saveCtx, ctx, c, j, launch, errors.Join(err, context.Cause(invocationCtx)))
+			if invocationCtx.Err() == nil {
+				if recovered, recErr := e.tryRecoverTextInvocation(invocationCtx, saveCtx, c, j, launch, path, prompt, initialTimeout, stallTimeout, maxTimeout, err); recovered {
+					return recErr
+				}
+			}
+			return e.settleTextFailure(saveCtx, ctx, c, j, launch, path, errors.Join(err, context.Cause(invocationCtx)))
 		}
 		j.State, j.Problem = "uncertain", "text invocation interrupted/invalid; explicit retry requires confirming its process stopped"
 		saveErr := e.State.SaveJournal(saveCtx, *j)
