@@ -196,10 +196,15 @@ func Open(ctx context.Context, c config.Worker, session domain.Session) (io.Read
 		return nil, startupError(err, true)
 	}
 	if session.Mode != "vnc" || !domain.ValidOperation(session.ID) || !session.OpenRequested ||
-		(session.State != "consented" && session.State != "active") || session.ExpiresAt <= time.Now().Unix() {
+		(session.State != "consented" && session.State != "active") || session.Expired(time.Now().Unix()) {
 		return nil, startupError(domain.Fail(domain.Denied, "VNC requires an explicitly opened, authorized and unexpired screen session"), true)
 	}
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(session.ExpiresAt, 0))
+	var cancel context.CancelFunc
+	if session.Permanent() {
+		ctx, cancel = context.WithCancel(ctx)
+	} else {
+		ctx, cancel = context.WithDeadline(ctx, time.Unix(session.ExpiresAt, 0))
+	}
 	opened := false
 	defer func() {
 		if !opened {

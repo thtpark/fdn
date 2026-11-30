@@ -878,6 +878,64 @@ func TestBrowserRejectsTextAndOversizedMessages(t *testing.T) {
 	}
 }
 
+func TestBrowserPermanentFounderSharingUsesSessionCookieAndRejectsDelegateZeroExpiry(t *testing.T) {
+	assets := browserTestAssets(t)
+	for _, bad := range []struct {
+		name string
+		code domain.Code
+		edit func(*browserFixture)
+	}{
+		{"non-sharing-zero", domain.Denied, func(f *browserFixture) { f.session.ExpiresAt = 0 }},
+		{"delegate-zero", domain.Prerequisite, func(f *browserFixture) {
+			f.session.Purpose, f.session.GrantID, f.session.ExpiresAt, f.session.ServerObservedAt = "sharing", "assistance_delegate", 0, time.Now().Unix()
+		}},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			f := browserNewFixture(t, bad.edit)
+			err := AttachBrowserVNC(context.Background(), f.client, "session-browser", BrowserOptions{AssetsDir: assets}, io.Discard)
+			if domain.AsFault(err).Code != bad.code || f.dials.Load() != 0 {
+				t.Fatalf("unexpected preflight result: %v", err)
+			}
+		})
+	}
+	f := browserNewFixture(t, func(f *browserFixture) {
+		f.session.Purpose, f.session.ExpiresAt, f.session.ServerObservedAt = "sharing", 0, time.Now().Unix()
+	})
+	r := browserStart(t, f)
+	response, err := r.http.Get(r.bootstrap.String())
+	browserMust(t, err)
+	response.Body.Close()
+	if response.StatusCode != http.StatusSeeOther || !strings.HasPrefix(response.Header.Get("Location"), "/viewer/") {
+		t.Fatal("permanent sharing bootstrap did not redirect")
+	}
+	r.prefix = response.Header.Get("Location")
+	cookies := response.Cookies()
+	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode ||
+		cookies[0].Path != r.prefix || cookies[0].MaxAge != 0 || !cookies[0].Expires.IsZero() {
+		t.Fatalf("permanent Founder sharing cookie set an artificial expiry: %+v", cookies)
+	}
+	r.cookie = cookies[0]
+	socket, wsResp, err := r.dial(t, true, r.base, "relay", "binary")
+	if err != nil {
+		t.Fatalf("permanent Founder sharing WebSocket failed: %v", err)
+	}
+	defer socket.CloseNow()
+	if wsResp != nil && wsResp.Body != nil {
+		wsResp.Body.Close()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	kind, greeting, err := socket.Read(ctx)
+	if err != nil || kind != websocket.MessageBinary || string(greeting) != "RFB 003.008\n" {
+		t.Fatal("permanent Founder sharing did not relay RFB greeting", err)
+	}
+	r.cancel()
+	if err := r.wait(t); !errors.Is(err, context.Canceled) {
+		t.Fatalf("permanent Founder sharing did not exit cleanly on cancel: %v", err)
+	}
+	browserAssertListenerClosed(t, r.bootstrap.Host)
+}
+
 func TestBrowserBoundsHTTPRequestsAndFailedHumanDiagnostics(t *testing.T) {
 	f := browserNewFixture(t, nil)
 	r := browserStart(t, f)

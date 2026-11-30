@@ -113,7 +113,7 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 		}
 		var active int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions
-WHERE target_id=? AND state IN ('consented','active') AND expires_at>?
+WHERE target_id=? AND state IN ('consented','active') AND `+sessionLiveSQL+`
 AND (json_extract(data,'$.purpose')='sharing-input'
 OR (json_extract(data,'$.purpose')='sharing' AND COALESCE(json_extract(data,'$.input_requested_by'),'')<>''))`,
 			a.ID, s.timestamp()).Scan(&active); err != nil {

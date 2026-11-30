@@ -37,7 +37,7 @@ ON CONFLICT(id) DO UPDATE SET data=excluded.data`, record.AgentID, data); err !=
 
 func (s *Store) switchSharingSessions(ctx context.Context, tx *sql.Tx, actor string, record domain.Sharing) error {
 	rows, err := tx.QueryContext(ctx, `SELECT data FROM sessions WHERE target_id=?
-AND state IN ('consented','active') AND expires_at>? AND json_extract(data,'$.purpose')='sharing'`, record.AgentID, s.timestamp())
+AND state IN ('consented','active') AND `+sessionLiveSQL+` AND json_extract(data,'$.purpose')='sharing'`, record.AgentID, s.timestamp())
 	if err != nil {
 		return err
 	}
@@ -166,15 +166,16 @@ func (s *Store) SharingSessions(ctx context.Context, actor, target string) ([]do
 	if !a.Founder && a.ID != target {
 		return nil, domain.Fail(domain.Denied, "only Founder or the target may inspect all input handoffs")
 	}
+	now := s.timestamp()
 	rows, err := s.db.QueryContext(ctx, `SELECT data FROM sessions WHERE target_id=?
-AND state IN ('consented','active') AND expires_at>? AND json_extract(data,'$.purpose')='sharing'
-ORDER BY id LIMIT 200`, target, s.timestamp())
+AND state IN ('consented','active') AND `+sessionLiveSQL+` AND json_extract(data,'$.purpose')='sharing'
+ORDER BY id LIMIT 200`, target, now)
 	if err != nil {
 		return nil, err
 	}
 	sessions, err := scanJSON[domain.Session](rows)
 	for i := range sessions {
-		sessions[i].ServerObservedAt = s.timestamp()
+		sessions[i].ServerObservedAt = now
 	}
 	return sessions, err
 }
@@ -256,7 +257,7 @@ func (s *Store) SelectSharing(ctx context.Context, actor, target string, req dom
 			return record, domain.Fail(domain.Invalid, "sharing selection mode must be tmux or vnc")
 		}
 		var input int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE target_id=? AND expires_at>?
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE target_id=? AND `+sessionLiveSQL+`
 AND state IN ('consented','active') AND json_extract(data,'$.purpose')='sharing'
 AND json_extract(data,'$.input_granted')=1`, target, s.timestamp()).Scan(&input); err != nil {
 			return record, err
@@ -296,7 +297,7 @@ func (s *Store) sharingSessionAuthority(ctx context.Context, q queryer, session 
 		}
 		if grant.Purpose != "sharing" || grant.RequesterID != requester.ID || grant.TargetID != target.ID ||
 			grant.ProjectID != session.ProjectID || (grant.Mode != "both" && grant.Mode != session.Mode) ||
-			session.ExpiresAt > grant.ExpiresAt || (session.DesktopFallback && !grant.DesktopFallback) {
+			session.ExpiresAt <= 0 || session.ExpiresAt > grant.ExpiresAt || (session.DesktopFallback && !grant.DesktopFallback) {
 			return domain.Fail(domain.Denied, "sharing session is outside its exact time-limited Founder approval")
 		}
 		if err := s.grantAuthority(ctx, q, grant); err != nil {
@@ -357,10 +358,14 @@ func (s *Store) protectAuthenticationScreen(ctx context.Context, tx *sql.Tx, a d
 
 func (s *Store) requestSharingSession(ctx context.Context, tx *sql.Tx, a domain.Agent, req domain.SessionRequest, session domain.Session) (domain.Session, error) {
 	if req.Provider != "" || req.HelpMessageID != "" || req.TaskID != "" || req.ExpiresAt != 0 ||
-		req.LifetimeSeconds < 1 || req.LifetimeSeconds > domain.MaxSharingSeconds {
-		return session, domain.Fail(domain.Invalid, "sharing needs a server-timed 1-86400 second lifetime and no provider/help/task or caller expiry")
+		req.LifetimeSeconds < 0 || req.LifetimeSeconds > domain.MaxSharingSeconds || (!a.Founder && req.LifetimeSeconds < 1) {
+		return session, domain.Fail(domain.Invalid, "delegate sharing needs a server-timed 1-86400 second lifetime; Founder sharing is permanent by default and accepts no provider/help/task or caller expiry")
 	}
-	session.ExpiresAt = s.timestamp() + req.LifetimeSeconds
+	if req.LifetimeSeconds > 0 {
+		session.ExpiresAt = s.timestamp() + req.LifetimeSeconds
+	} else {
+		session.ExpiresAt = 0
+	}
 	if !a.Founder {
 		grant, err := get[domain.AssistanceGrant](ctx, tx, "assistance_grants", req.GrantID)
 		if err != nil {
@@ -396,7 +401,7 @@ func (s *Store) changeSharingInput(ctx context.Context, tx *sql.Tx, a domain.Age
 			if err != nil {
 				return err
 			}
-			if slices.Contains([]string{"consented", "active"}, previous.State) && previous.ExpiresAt > s.timestamp() {
+			if slices.Contains([]string{"consented", "active"}, previous.State) && !previous.Expired(s.timestamp()) {
 				return domain.Fail(domain.Prerequisite, "previous input cleanup must finish before another handoff")
 			}
 		}
@@ -435,7 +440,7 @@ WHERE json_extract(data,'$.active_run.agent_id')=?`, session.TargetID).Scan(&bus
 			return domain.Fail(domain.Prerequisite, "active execution must reach a task-safe checkpoint before input is granted")
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE target_id=? AND id<>?
-AND state IN ('consented','active') AND expires_at>? AND json_extract(data,'$.input_granted')=1`,
+AND state IN ('consented','active') AND `+sessionLiveSQL+` AND json_extract(data,'$.input_granted')=1`,
 			session.TargetID, session.ID, s.timestamp()).Scan(&busy); err != nil {
 			return err
 		}

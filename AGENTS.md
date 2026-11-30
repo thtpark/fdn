@@ -32,7 +32,8 @@ guide includes this file, all skills, and the development references.
   pause/resume their global mode; delegates and the target cannot put themselves
   in `manual` or bypass a Founder pause through `work run`. Task checkpoints,
   missing prerequisites and local OS safety stops are not another automation mode.
-- Founder views selected terminals/screens by role without occupying execution.
+- Founder views selected terminals/screens by role without occupying execution,
+  permanently (no timed expiry).
   Delegate approvals are explicit, fixed-expiry and at most 24 hours, reusable
   until expiry/revocation but never automatically renewed. Target/Founder selects
   resources. Input needs a Founder request and native target acknowledgement

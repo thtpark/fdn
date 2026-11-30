@@ -190,7 +190,7 @@ func upgradeQuiescent(ctx context.Context, tx queryer, challenge domain.UpgradeC
 	if occupied != 0 {
 		return domain.Fail(domain.Prerequisite, "active task ownership must stop and reconcile before a native upgrade")
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND expires_at>?", now).Scan(&occupied); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND "+sessionOccupyingSQL, now).Scan(&occupied); err != nil {
 		return err
 	}
 	if occupied != 0 {

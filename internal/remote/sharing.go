@@ -198,7 +198,13 @@ func (m *Manager) runSharing(ctx context.Context, backend SharingBackend) {
 						m.Log.Warn("sharing viewer bound reached", "code", domain.Prerequisite)
 						continue
 					}
-					streamCtx, cancel := context.WithDeadline(ctx, deadline)
+					var streamCtx context.Context
+					var cancel context.CancelFunc
+					if deadline.IsZero() {
+						streamCtx, cancel = context.WithCancel(ctx)
+					} else {
+						streamCtx, cancel = context.WithDeadline(ctx, deadline)
+					}
 					connection := &sharedConnection{cancel: cancel, done: make(chan struct{})}
 					active[session.ID] = connection
 					go func(session domain.Session) {
@@ -279,7 +285,11 @@ func (m *Manager) serveSharing(ctx context.Context, backend SharingBackend, sess
 		if clockErr != nil {
 			return clockErr
 		}
-		nativeSession.ExpiresAt = deadline.Unix()
+		if deadline.IsZero() {
+			nativeSession.ExpiresAt = 0
+		} else {
+			nativeSession.ExpiresAt = deadline.Unix()
+		}
 		endpoint, err = display.Open(ctx, c, nativeSession)
 		for _, screen := range c.Screens {
 			if err != nil {

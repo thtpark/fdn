@@ -103,17 +103,24 @@ func AttachBrowserVNC(ctx context.Context, client *api.Client, sessionID string,
 	if !session.OpenRequested || (session.State != "consented" && session.State != "active") {
 		return domain.Fail(domain.Denied, "VNC session must be consented and explicitly opened")
 	}
-	expires := time.Unix(session.ExpiresAt, 0)
+	var expires time.Time
 	if session.Sharing() {
 		expires, err = session.SharingDeadline(started)
 		if err != nil {
 			return err
 		}
+	} else {
+		expires = time.Unix(session.ExpiresAt, 0)
 	}
-	if !expires.After(time.Now()) {
+	if !session.Permanent() && !expires.After(time.Now()) {
 		return domain.Fail(domain.Denied, "VNC session has expired")
 	}
-	ctx, cancel := context.WithDeadline(ctx, expires)
+	var cancel context.CancelFunc
+	if expires.IsZero() {
+		ctx, cancel = context.WithCancel(ctx)
+	} else {
+		ctx, cancel = context.WithDeadline(ctx, expires)
+	}
 	defer cancel()
 	if deadline, ok := ctx.Deadline(); ok {
 		expires = deadline
@@ -136,8 +143,8 @@ func AttachBrowserVNC(ctx context.Context, client *api.Client, sessionID string,
 		prefix: "/viewer/" + secrets[2] + "/", cookieName: "fdn_vnc_" + secrets[2],
 		bootstrapHash: sha256.Sum256([]byte(secrets[0])), cookieHash: sha256.Sum256([]byte(secrets[1])),
 		cookieValue: secrets[1], expires: expires, assets: assets,
-		sharing: session.Sharing(),
-		done:    make(chan error, 1), activity: make(chan struct{}, 1),
+		sharing: session.Sharing(), permanent: session.Permanent(),
+		done: make(chan error, 1), activity: make(chan struct{}, 1),
 	}
 	server := &http.Server{
 		Handler: a, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: browserHandshakeTimeout,
@@ -202,7 +209,7 @@ type browserAttachment struct {
 	bootstrapped              bool
 	reserved, used, stopping  bool
 	viewerDone                chan struct{}
-	sharing                   bool
+	sharing, permanent        bool
 }
 
 func (a *browserAttachment) touch() {
@@ -363,11 +370,15 @@ func (a *browserAttachment) bootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	a.bootstrapped = true
 	a.bootstrapHash = [32]byte{}
-	http.SetCookie(w, &http.Cookie{
+	cookie := &http.Cookie{
 		Name: a.cookieName, Value: a.cookieValue, Path: a.prefix, HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Expires: a.expires.UTC(),
-		MaxAge: max(1, int(time.Until(a.expires).Seconds())),
-	})
+		SameSite: http.SameSiteStrictMode,
+	}
+	if !a.expires.IsZero() {
+		cookie.Expires = a.expires.UTC()
+		cookie.MaxAge = max(1, int(time.Until(a.expires).Seconds()))
+	}
+	http.SetCookie(w, cookie)
 	a.cookieValue = ""
 	w.Header().Set("Location", a.prefix)
 	w.WriteHeader(http.StatusSeeOther)
@@ -424,8 +435,12 @@ func (a *browserAttachment) relay(w http.ResponseWriter, r *http.Request) {
 	// NetConn disables the library's message limit; restore it AFTER conversion.
 	socket.SetReadLimit(browserFrameLimit)
 	ending := &atomic.Bool{}
-	left := &browserBridgeStream{ReadWriteCloser: relay, ctx: a.ctx, ending: ending, remote: true, limit: browserOutputLimit, touch: a.touch, cancel: cancel}
-	right := &browserBridgeStream{ReadWriteCloser: &browserSocket{Conn: local, socket: socket}, ctx: a.ctx, ending: ending, limit: browserInputLimit, touch: a.touch}
+	outputLimit, inputLimit := int64(browserOutputLimit), int64(browserInputLimit)
+	if a.permanent {
+		outputLimit, inputLimit = 0, 0
+	}
+	left := &browserBridgeStream{ReadWriteCloser: relay, ctx: a.ctx, ending: ending, remote: true, limit: outputLimit, touch: a.touch, cancel: cancel}
+	right := &browserBridgeStream{ReadWriteCloser: &browserSocket{Conn: local, socket: socket}, ctx: a.ctx, ending: ending, limit: inputLimit, touch: a.touch}
 	result := Bridge(a.ctx, left, right)
 	if !a.sharing {
 		a.finish(result)
@@ -458,7 +473,7 @@ type browserBridgeStream struct {
 
 func (s *browserBridgeStream) Read(p []byte) (int, error) {
 	n, err := s.ReadWriteCloser.Read(p)
-	if int64(n) > s.limit-s.read {
+	if s.limit > 0 && int64(n) > s.limit-s.read {
 		return 0, domain.Fail(domain.Unavailable, "browser VNC session data limit exceeded")
 	}
 	s.read += int64(n)

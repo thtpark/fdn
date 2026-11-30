@@ -83,7 +83,12 @@ func (b *Broker) Open(ctx context.Context, actor, id, side string) (net.Conn, er
 }
 
 func (b *Broker) guard(ctx context.Context, actor, id, side, cursor string, initial domain.Session, s *slot) {
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(initial.ExpiresAt, 0))
+	var cancel context.CancelFunc
+	if initial.Permanent() {
+		ctx, cancel = context.WithCancel(ctx)
+	} else {
+		ctx, cancel = context.WithDeadline(ctx, time.Unix(initial.ExpiresAt, 0))
+	}
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { b.retire(id, s) })
 	defer stop()

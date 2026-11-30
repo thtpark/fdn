@@ -348,7 +348,7 @@ AND (? OR json_extract(data,'$.active_run.agent_id')=?)`, target == instance, ta
 	if busy != 0 {
 		return domain.Fail(domain.Prerequisite, "active work or independent verification blocks native installation")
 	}
-	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND expires_at>?
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND `+sessionOccupyingSQL+`
 AND (? OR requester_id=? OR target_id=?)`, s.timestamp(), target == instance, target, target).Scan(&busy); err != nil {
 		return err
 	}

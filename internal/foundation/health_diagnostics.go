@@ -96,7 +96,7 @@ func healthScopedTask(ctx context.Context, q queryer, a domain.Agent, h *domain.
 }
 
 func (s *Store) healthSessionActive(ctx context.Context, q queryer, target string, now int64) (bool, error) {
-	rows, err := q.QueryContext(ctx, `SELECT data FROM sessions WHERE target_id=? AND state IN ('consented','active') AND expires_at>? AND json_extract(data,'$.open_requested')=1 ORDER BY id`, target, now)
+	rows, err := q.QueryContext(ctx, `SELECT data FROM sessions WHERE target_id=? AND state IN ('consented','active') AND `+sessionLiveSQL+` AND json_extract(data,'$.open_requested')=1 ORDER BY id`, target, now)
 	if err != nil {
 		return false, err
 	}
@@ -105,6 +105,9 @@ func (s *Store) healthSessionActive(ctx context.Context, q queryer, target strin
 		return false, err
 	}
 	for _, session := range sessions {
+		if session.Sharing() && session.InputRequestedBy == "" {
+			continue
+		}
 		if err := s.sessionAuthority(ctx, q, session); err == nil {
 			return true, nil
 		} else if domain.AsFault(err).Code == domain.Internal {

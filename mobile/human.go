@@ -143,7 +143,8 @@ func (r *Runtime) openHumanIn(ctx context.Context, q Request, f *foreground) (an
 }
 
 func (r *Runtime) attachHuman(ctx context.Context, q Request, f *foreground, input humanOpen, session domain.Session) (any, error) {
-	deadline := time.Unix(session.ExpiresAt, 0)
+	var live context.Context
+	var cancel context.CancelFunc
 	if session.Sharing() {
 		started := time.Now()
 		current, err := api.Call[domain.Session](ctx, f.client, "GET", api.Path("sessions", session.ID), nil)
@@ -155,9 +156,14 @@ func (r *Runtime) attachHuman(ctx context.Context, q Request, f *foreground, inp
 		if clockErr != nil {
 			return nil, clockErr
 		}
-		deadline = computed
+		if computed.IsZero() {
+			live, cancel = context.WithCancel(f.context)
+		} else {
+			live, cancel = context.WithDeadline(f.context, computed)
+		}
+	} else {
+		live, cancel = context.WithDeadline(f.context, time.Unix(session.ExpiresAt, 0))
 	}
-	live, cancel := context.WithDeadline(f.context, deadline)
 	h := &humanSession{session: session, client: f.client, context: live, cancel: cancel, done: make(chan struct{})}
 	var err error
 	if session.Mode == "tmux" {

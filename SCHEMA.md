@@ -1616,9 +1616,11 @@ Existing SQL1-SQL10 records, identities, mode, task/workspace/knowledge, immutab
 operations and recovery evidence remain unchanged. Sharing metadata contains
 safe terminal IDs/labels/native generations and the target-selected terminal/
 screen, not local sockets, paths, commands or credentials. Only target/self
-publishes; target/Founder selects. Founder reads by current role. Other viewers
-need exact active Founder approval with a server-fixed expiry no later than
-creation plus 86,400 seconds. Reconnect and selection never renew it.
+publishes; target/Founder selects. Founder reads and views permanently by
+current role (`expires_at: 0`, no timed expiry). Other viewers need exact
+active Founder approval with a server-fixed expiry no later than creation plus
+86,400 seconds, and positive session `expires_at` capped by that approval.
+Reconnect and selection never renew it.
 
 Logical `sessions` purpose `sharing` reuse Foundation's native relay and do not
 consume execution admission. Selected-resource changes atomically update live
@@ -1629,8 +1631,8 @@ or see protected surfaces, including active authentication screens. Metadata
 and pixels have separate private feeds; no UI bytes enter observations/history.
 
 Founder requests input on a logical view. A linked internal `sharing-input`
-lease is created transactionally, bounded by the viewer's original expiry.
-It has no independent relay or public creation path. Only target may acknowledge
+lease is created transactionally, inheriting the viewer's permanent or fixed
+expiry. It has no independent relay or public creation path. Only target may acknowledge
 it, with no active execution and no other input owner. The native supervisor
 also owns the existing `work.lock`, reconciled journals/reports and an exact
 generation-bound cleanup fence before forwarding any input. The original viewer
@@ -1744,7 +1746,7 @@ deny new access and close existing streams on recheck.
 
 Session states are requested, consented, active and retired
 (denied/revoked/closed/expired/failed as applicable). Legacy interactive consent is valid for 60-900
-seconds; unified views last 1-86400 seconds, capped by approval. Consent cannot substitute for explicit requester open,
+seconds; Founder unified views are permanent by default (`expires_at: 0`, no timed expiry), while delegate unified views last 1-86400 seconds, capped by approval. Consent cannot substitute for explicit requester open,
 and does not survive a server relay restart. A retained grant supplies target
 authorization unattended and survives that restart; reconnect uses it without
 reapproval. Expiry/revocation closes streams, not the retained permission unless

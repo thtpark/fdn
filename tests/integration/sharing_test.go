@@ -141,7 +141,11 @@ func awaitSharing(t *testing.T, condition func() bool) {
 func openSharing(t *testing.T, h *harness, client *api.Client, mode, grant string) domain.Session {
 	t.Helper()
 	ctx := context.Background()
-	request, err := api.PrepareSharing(ctx, client, h.workerAgent.ID, mode, grant, 120, "Explicit integration viewer through Foundation")
+	seconds := int64(0)
+	if grant != "" {
+		seconds = 120
+	}
+	request, err := api.PrepareSharing(ctx, client, h.workerAgent.ID, mode, grant, seconds, "Explicit integration viewer through Foundation")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +153,9 @@ func openSharing(t *testing.T, h *harness, client *api.Client, mode, grant strin
 	session, err := api.Call[domain.Session](ctx, client, "POST", "/v1/sessions", request)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if (grant == "" && session.ExpiresAt != 0) || (grant != "" && session.ExpiresAt <= 0) {
+		t.Fatal("unexpected sharing session expiry", grant, session)
 	}
 	session, err = api.Call[domain.Session](ctx, client, "POST", api.Path("sessions", session.ID), domain.SessionChange{
 		Command: domain.Command{OperationID: command().OperationID, ExpectedRevision: session.Revision}, Action: "open"})
