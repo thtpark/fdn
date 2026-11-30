@@ -60,6 +60,22 @@ func TestManagedShellCommandsPreserveProfilesAndFollowConfiguration(t *testing.T
 	if info, err := os.Stat(profile); err != nil || info.Mode().Perm() != 0644 {
 		t.Fatal("login profile permissions changed", err)
 	}
+
+	cliBinDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cliBinDir, "agent-cli"), []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := ensureFoundationCLIPath([]string{"HOME=/tmp/x", "PATH=/usr/local/bin:/usr/bin:/bin"}, cliBinDir)
+	wantPrefix := "PATH=" + filepath.Clean(cliBinDir) + string(os.PathListSeparator) + "/usr/local/bin:/usr/bin:/bin"
+	if !strings.Contains(strings.Join(env, "\n"), wantPrefix) {
+		t.Fatalf("expected Foundation CLI bin dir prepended to PATH, got %v", env)
+	}
+	envAgain := ensureFoundationCLIPath(env, cliBinDir)
+	for _, entry := range envAgain {
+		if strings.HasPrefix(entry, "PATH=") && strings.Count(entry, filepath.Clean(cliBinDir)) != 1 {
+			t.Fatalf("expected Foundation CLI bin dir once in PATH, got %s", entry)
+		}
+	}
 }
 
 func TestShellCommandsRejectUnmanagedPathsAndAmbiguousProfiles(t *testing.T) {

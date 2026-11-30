@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
@@ -402,8 +403,9 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 		public = nil
 	}
 	result.Outcome = journal.Report.Outcome
-	if result.Outcome != "completed" {
-		result.Summary = "Action " + result.Outcome + ": " + result.Summary
+	prefix := "Action " + result.Outcome + ": "
+	if result.Outcome != "completed" && !strings.HasPrefix(result.Summary, prefix) {
+		result.Summary = prefix + result.Summary
 	}
 	action.Result, action.Report, action.State = &result, journal.Report, "reporting"
 	action.AwaitingReply = len(result.Questions) != 0
@@ -451,7 +453,20 @@ func (e *Engine) deliverConversationAction(ctx context.Context, action *conversa
 				return err
 			}
 		}
-		if err := e.sendRoomConversationReply(ctx, operation+".reply", *source.RoomMessage, result); err != nil {
+		var extraFiles []string
+		if run.State == "completed" && run.StartedAt > 0 && source.RoomMessage.SenderID != "" &&
+			(source.RoomMessage.RoomKind == domain.RoomKindDirect || (source.Room != nil && source.Room.Kind == domain.RoomKindDirect)) {
+			if page, fileErr := api.Call[domain.Page[domain.SharedFile]](ctx, e.Client, "GET", "/v1/files?limit=200", nil); fileErr == nil {
+				actor := e.Client.Credential.AgentID
+				for _, file := range page.Items {
+					if file.State == "ready" && file.RegistryID == "" && file.OwnerID == actor &&
+						file.TransferTo == source.RoomMessage.SenderID && file.CreatedAt >= run.StartedAt {
+						extraFiles = append(extraFiles, file.ID)
+					}
+				}
+			}
+		}
+		if err := e.sendRoomConversationReply(ctx, operation+".reply", *source.RoomMessage, result, extraFiles...); err != nil {
 			return err
 		}
 		if !action.SourceHandled {
@@ -464,6 +479,7 @@ func (e *Engine) deliverConversationAction(ctx context.Context, action *conversa
 				return err
 			}
 		}
+		action.SourceHandled = true
 	} else if source.Message != nil {
 		if action.Read && !action.SourceHandled {
 			if _, err := commit[domain.Message](ctx, e, "POST", api.Path("messages", source.Message.ID, "read"),
@@ -480,6 +496,7 @@ func (e *Engine) deliverConversationAction(ctx context.Context, action *conversa
 				return err
 			}
 		}
+		action.SourceHandled = true
 	} else if source.Attention != nil {
 		body, err := conversationBody(result)
 		if err != nil {

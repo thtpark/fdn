@@ -69,6 +69,9 @@ func TestIdentityServicesUseOneExistingUserIndependentOfAgentName(t *testing.T) 
 					}
 				}
 			}
+			if !strings.Contains(plan.Worker.Content, "/opt/fdn:") {
+				t.Fatal("worker service PATH omitted the paired Foundation binary directory", plan.Worker.Content)
+			}
 		})
 	}
 }

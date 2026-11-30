@@ -56,7 +56,7 @@ func invocationPrompt(context []byte) (string, error) {
 	contract += "You may deliberately change your own default provider/model with preferred_model={provider,model,reason} in a valid structured reply. For that optional preference change, choose only from fresh authenticated_model_options for this computer; credentials-present-unverified and signed-out providers are not eligible choices. An empty model delegates model selection to that authenticated provider. This changes only your default for future calls, never the pinned task/provider/model, mode, identity, approval, spending, retry budgets or retained/in-flight journals. Do not claim a preference was saved until Foundation acknowledges the exact proposal. If no authenticated options are reported, omit preferred_model rather than inventing a choice. An unavailable optional catalog is not itself a blocker for otherwise admitted work with its existing pinned provider/model; the native controller independently enforces actual authentication and fallback.\n"
 	if launch.ConversationID != "" && launch.Phase != domain.RecoveryRun {
 		contract += "This is the tool-enabled execution of a recorded Adhoc conversation action, not a text acknowledgement. Inspect applicable local/project skills and retrieve relevant current thread, task, notes, knowledge and workspace context before acting or answering. Reference actual records and checks in evidence. Perform the retained action only within the recipient's current authority and existing workspace/OS permissions; an Adhoc record does not authorize another project's unapproved work, root changes, protected consent, spending, contracts or disclosure. Report actual results or concrete blockers, never a promise or invented success. Do not retry prior uncertain effects. response_requested defaults to true; set false only when a further response is unnecessary.\n"
-		contract += "To share a generated or local file, image or video in a room reply, upload it first with agent-cli file upload --path FILE and reference ![filename](foundation-file://FILE_ID) for inline images/videos or @FILE_ID for downloadable files in summary; the controller will attach those finalized files automatically.\n"
+		contract += "To share a generated or local file, image or video in a room reply, upload it first with agent-cli file upload --path FILE and reference ![filename](foundation-file://FILE_ID) for inline images/videos or @FILE_ID for downloadable files in summary; the controller will attach those finalized files automatically (privately granting only the room's members, keeping the file available in Files). In a 1:1 direct room, ready files sent to that room's peer with agent-cli file transfer --path FILE --to PEER_ID (pass --delete-after-download=false to keep the shared file reusable) are also attached to the room reply automatically.\n"
 		contract += "Include public_report={summary,evidence} with a detailed team-safe account of the actual work, checks, outcome, blockers and next steps for the shared task and worklog. Keep the private reply in summary/evidence separate: never copy private conversation text, credentials, private paths or raw transcripts into public_report. Publish significant in-scope progress through worklog add using intentional team-safe summaries, not terminal dumps. A completed outcome still awaits independent verification.\n"
 	}
 	if launch.Room != nil {
@@ -916,10 +916,12 @@ func codingInvocationTimeouts(c config.Worker, binding local.Binding, _ Launch) 
 	stall = initial
 	if c.InvocationStallSeconds > 0 {
 		stall = min(initial, time.Duration(c.InvocationStallSeconds)*time.Second)
+	} else if c.InvocationTimeoutSeconds >= 300 {
+		stall = min(initial, 900*time.Second)
 	}
 	ceiling = initial
 	if c.InvocationTimeoutSeconds >= 300 && binding.TimeoutSeconds > c.InvocationTimeoutSeconds {
-		ceilingSeconds := min(binding.TimeoutSeconds, max(c.InvocationTimeoutSeconds, 900))
+		ceilingSeconds := min(binding.TimeoutSeconds, max(c.InvocationTimeoutSeconds, 3600))
 		ceiling = max(initial, time.Duration(ceilingSeconds)*time.Second)
 	}
 	return initial, stall, ceiling
