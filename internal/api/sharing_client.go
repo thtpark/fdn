@@ -10,8 +10,8 @@ import (
 func PrepareSharing(ctx context.Context, client *Client, target, mode, grantID string, seconds int64, reason string) (domain.SessionRequest, error) {
 	request := domain.SessionRequest{TargetID: target, Mode: mode, Purpose: "sharing", GrantID: grantID,
 		LifetimeSeconds: seconds, Reason: reason}
-	if !slices.Contains([]string{"tmux", "vnc"}, mode) || seconds < 1 || seconds > domain.MaxSharingSeconds {
-		return request, domain.Fail(domain.Invalid, "sharing requires tmux/vnc and a 1-86400 second lifetime")
+	if !slices.Contains([]string{"tmux", "vnc"}, mode) || seconds < 0 || seconds > domain.MaxSharingSeconds || (grantID != "" && seconds < 1) {
+		return request, domain.Fail(domain.Invalid, "sharing requires tmux/vnc; delegate approvals need a 1-86400 second lifetime")
 	}
 	if grantID != "" {
 		grant, err := Call[domain.AssistanceGrant](ctx, client, "GET", Path("assistance", grantID), nil)

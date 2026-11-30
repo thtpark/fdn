@@ -261,10 +261,25 @@ func TestOpenBindsChosenScreenApplicationAndFallbackExactly(t *testing.T) {
 		func() domain.Session { s := validSession("right"); s.OpenRequested = false; return s }(),
 		func() domain.Session { s := validSession("right"); s.State = "requested"; return s }(),
 		func() domain.Session { s := validSession("right"); s.ExpiresAt = time.Now().Unix() - 1; return s }(),
+		func() domain.Session { s := validSession("right"); s.ExpiresAt = 0; return s }(),
+		func() domain.Session {
+			s := validSession("right")
+			s.Purpose, s.GrantID, s.ExpiresAt = "sharing", "assistance_delegate", 0
+			return s
+		}(),
 	} {
 		if endpoint, err := Open(context.Background(), f.config, session); err == nil || endpoint != nil {
 			t.Fatal("unbound or unauthorized screen session accepted", session, err)
 		}
+	}
+	permanent := validSession("right")
+	permanent.Purpose, permanent.ExpiresAt = "sharing", 0
+	permanentEndpoint, err := Open(context.Background(), f.config, permanent)
+	if err != nil {
+		t.Fatal("permanent Founder VNC sharing session rejected", err)
+	}
+	if err := permanentEndpoint.Close(); err != nil {
+		t.Fatal(err)
 	}
 	endpoint, err := Open(context.Background(), f.config, validSession("right"))
 	if err != nil {

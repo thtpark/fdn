@@ -445,8 +445,8 @@ authorized verification reaches `done`.
 
 ### Unified live sharing
 
-Founder views a worker's selected terminal/screen through Foundation without
-pausing execution, claiming a slot or changing mode. Target/Founder selects
+Founder views a worker's selected terminal/screen permanently through Foundation
+without pausing execution, claiming a slot or changing mode. Target/Founder selects
 resources; delegate approval is explicit, reusable until a server-fixed expiry
 of at most 24 hours, and never renewed by reconnect. Input needs a Founder request
 and native task-safe acknowledgement under the existing work slot. All bytes use

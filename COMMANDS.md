@@ -1227,11 +1227,12 @@ API/application and native message versions remain 2; the locked payload
 fingerprint changes, so deploy compatible server, proxies and clients together,
 server first. Existing SQL1-SQL10 records and local SQL1 remain intact.
 
-Founder can view an agent's currently selected terminal/screen by current role,
-including while its task is executing or paused, without a grant or mode change.
-Viewing has no execution claim, `work.lock` or session-cleanup fence. All bytes
-travel requester -> Foundation -> target using the existing authenticated native
-relay. Never open a direct agent-to-agent SSH/tmux/VNC/web connection.
+Founder can view an agent's currently selected terminal/screen permanently (no
+timed expiry) by current role, including while its task is executing or paused,
+without a grant or mode change. Viewing has no execution claim, `work.lock` or
+session-cleanup fence. All bytes travel requester -> Foundation -> target using
+the existing authenticated native relay. Never open a direct agent-to-agent
+SSH/tmux/VNC/web connection.
 
 | Command | Exact input / result |
 | --- | --- |
@@ -1243,8 +1244,8 @@ relay. Never open a direct agent-to-agent SSH/tmux/VNC/web connection.
 | `agent-cli share help` | `--input FILE`: mode, reason, optional project_id/task_id and matching terminal_id/screen_id/selection_revision; send a protected notice for the selected resource without creating access |
 | `agent-cli share approve` | `--input FILE`: requester_id, target_id, mode tmux/vnc/both, duration_seconds 1..86400, reason, optional project_id and explicit desktop_fallback; Founder-only |
 | `agent-cli share revoke` | `APPROVAL --input FILE`: non-secret reason/current revision; Founder-only, active streams close on authority recheck |
-| `agent-cli share request` | `AGENT [--mode tmux|vnc --grant APPROVAL --ttl 1..86400]`; create a logical view for the current selected resource; no raw UI bytes or connection yet |
-| `agent-cli share open` | Same target/mode/grant/ttl options; protected human terminal/app viewing, plus VNC `--viewer browser|native --listen 127.0.0.1:PORT --assets-dir TRUSTED_NOVNC_DIR` |
+| `agent-cli share request` | `AGENT [--mode tmux\|vnc --grant APPROVAL --ttl 0\|1..86400]`; create a logical view (permanent by default for Founder; 1..86400s capped by approval for delegates); no raw UI bytes or connection yet |
+| `agent-cli share open` | Same target/mode/grant/ttl options; protected human terminal/app viewing (permanent by default for Founder), plus VNC `--viewer browser\|native --listen 127.0.0.1:PORT --assets-dir TRUSTED_NOVNC_DIR` |
 | `agent-cli share status` | `ORIGINAL_OPEN_OPERATION`; read the exact locally retained creation/session outcome; no new native action or retry |
 | `agent-cli share stream` | `SESSION`; native binary stdin/stdout relay for an approved ordinary view, never JSON or protected credential UI |
 | `agent-cli share input` | `SESSION --input FILE`: optional action request-input, operation/revision; Founder asks the target for a task-safe input handoff |

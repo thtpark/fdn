@@ -31,7 +31,7 @@ func (r *Runtime) openSharingHuman(ctx context.Context, q Request, f *foreground
 		return nil, err
 	}
 	if !found {
-		proposal.Request, err = api.PrepareSharing(ctx, f.client, input.TargetID, input.Mode, "", domain.MaxSharingSeconds, "Explicit Founder mobile selected-resource view")
+		proposal.Request, err = api.PrepareSharing(ctx, f.client, input.TargetID, input.Mode, "", 0, "Explicit Founder mobile selected-resource view")
 		if err != nil {
 			return nil, err
 		}

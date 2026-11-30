@@ -152,7 +152,7 @@ func TestSharingHumanViewsInAIModeAndReconnectsTheSelectedTerminal(t *testing.T)
 	session := domain.Session{
 		ID: "session_sharing", RequesterID: "agent_founder", TargetID: "agent_target",
 		Mode: "tmux", Purpose: "sharing", TerminalID: "first", SelectionRevision: 1,
-		State: "consented", Revision: 1, ExpiresAt: now + 300, ServerObservedAt: now,
+		State: "consented", Revision: 1, ExpiresAt: 0, ServerObservedAt: now,
 	}
 	var mu sync.Mutex
 	created, opened, closed, streams := 0, 0, 0, 0
@@ -208,7 +208,7 @@ func TestSharingHumanViewsInAIModeAndReconnectsTheSelectedTerminal(t *testing.T)
 				t.Error(err)
 			}
 			if input.GrantID != "" || input.Purpose != "sharing" || input.TerminalID != "first" ||
-				input.SelectionRevision != 1 || input.LifetimeSeconds != domain.MaxSharingSeconds ||
+				input.SelectionRevision != 1 || input.LifetimeSeconds != 0 ||
 				input.OperationID != "sharing_"+domain.Hash("phone-sharing-open") {
 				t.Error("Founder view changed its exact selected-resource proposal", input)
 			}
@@ -278,8 +278,8 @@ func TestSharingHumanViewsInAIModeAndReconnectsTheSelectedTerminal(t *testing.T)
 	}
 	result, err := r.waitHuman(ctx, id)
 	if err != nil || result.State != "closed" || result.ID != proposal.SessionID ||
-		result.TerminalID != "second" || result.ExpiresAt != now+300 {
-		t.Fatal("reconnection changed the logical view or original expiry", result, err)
+		result.TerminalID != "second" || result.ExpiresAt != 0 {
+		t.Fatal("reconnection changed the logical view or permanent expiry", result, err)
 	}
 	mu.Lock()
 	defer mu.Unlock()

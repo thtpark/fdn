@@ -8,6 +8,9 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
+const sessionLiveSQL = `(expires_at>? OR (expires_at=0 AND json_extract(data,'$.purpose') IN ('sharing','sharing-input') AND COALESCE(json_extract(data,'$.grant_id'),'')=''))`
+const sessionOccupyingSQL = sessionLiveSQL + ` AND (COALESCE(json_extract(data,'$.purpose'),'')<>'sharing' OR COALESCE(json_extract(data,'$.input_requested_by'),'')<>'' OR COALESCE(json_extract(data,'$.input_granted'),0)<>0)`
+
 func (s *Store) sessionAuthority(ctx context.Context, q queryer, session domain.Session) error {
 	if session.InputLease() {
 		return s.inputLeaseAuthority(ctx, q, session)
@@ -168,7 +171,7 @@ func (s *Store) ChangeSession(ctx context.Context, actor, id string, req domain.
 			return session, domain.Fail(domain.Conflict, "session is already retired")
 		}
 		if req.Action != "close" && req.Action != "revoke" && req.Action != "fail" {
-			if session.ExpiresAt <= s.timestamp() {
+			if session.Expired(s.timestamp()) {
 				return session, domain.Fail(domain.Prerequisite, "session expired; request fresh consent")
 			}
 			if err := s.sessionAuthority(ctx, tx, session); err != nil {
@@ -238,7 +241,7 @@ func (s *Store) Session(ctx context.Context, actor, id string) (domain.Session, 
 	if actor != session.RequesterID && actor != session.TargetID && !(a.Founder && (session.Sharing() || session.InputLease())) {
 		return domain.Session{}, domain.Fail(domain.Denied, "session is private to requester and target")
 	}
-	if session.ExpiresAt <= s.timestamp() && slices.Contains([]string{"requested", "consented", "active"}, session.State) {
+	if session.Expired(s.timestamp()) && slices.Contains([]string{"requested", "consented", "active"}, session.State) {
 		session.State = "expired"
 	}
 	if session.Sharing() || session.InputLease() {
@@ -268,14 +271,15 @@ func (s *Store) Sessions(ctx context.Context, actor string) ([]domain.Session, e
 	if _, err := s.actor(ctx, s.db, actor); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT data FROM sessions WHERE (target_id = ? OR requester_id = ?) AND state IN ('requested','consented','active') AND expires_at > ? ORDER BY id LIMIT 200", actor, actor, s.timestamp())
+	now := s.timestamp()
+	rows, err := s.db.QueryContext(ctx, "SELECT data FROM sessions WHERE (target_id = ? OR requester_id = ?) AND state IN ('requested','consented','active') AND "+sessionLiveSQL+" ORDER BY id LIMIT 200", actor, actor, now)
 	if err != nil {
 		return nil, err
 	}
 	sessions, err := scanJSON[domain.Session](rows)
 	for i := range sessions {
-		if sessions[i].Sharing() {
-			sessions[i].ServerObservedAt = s.timestamp()
+		if sessions[i].Sharing() || sessions[i].InputLease() {
+			sessions[i].ServerObservedAt = now
 		}
 	}
 	return sessions, err

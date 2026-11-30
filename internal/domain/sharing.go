@@ -70,10 +70,28 @@ func ValidateTerminals(terminals []Terminal) error {
 func (s Session) Sharing() bool    { return s.Purpose == "sharing" }
 func (s Session) InputLease() bool { return s.Purpose == "sharing-input" }
 
+func (s Session) Permanent() bool {
+	return (s.Sharing() || s.InputLease()) && s.GrantID == "" && s.ExpiresAt == 0
+}
+
+func (s Session) Expired(now int64) bool {
+	if s.Permanent() {
+		return false
+	}
+	return s.ExpiresAt <= now
+}
+
 // Server time is projected outside immutable proposals. Request-start anchoring
-// is conservative even when the target's wall clock is skewed.
+// is conservative even when the target's wall clock is skewed. A zero time
+// indicates a permanent Founder sharing session with no timed expiry.
 func (s Session) SharingDeadline(requestStarted time.Time) (time.Time, error) {
-	if !s.Sharing() || s.ServerObservedAt <= 0 || s.ExpiresAt <= s.ServerObservedAt {
+	if !s.Sharing() || s.ServerObservedAt <= 0 {
+		return time.Time{}, Fail(Prerequisite, "sharing requires a fresh unexpired server-time observation")
+	}
+	if s.Permanent() {
+		return time.Time{}, nil
+	}
+	if s.ExpiresAt <= s.ServerObservedAt {
 		return time.Time{}, Fail(Prerequisite, "sharing requires a fresh unexpired server-time observation")
 	}
 	return requestStarted.Add(time.Duration(s.ExpiresAt-s.ServerObservedAt) * time.Second), nil

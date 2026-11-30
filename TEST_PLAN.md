@@ -347,9 +347,10 @@ bytes through Foundation, rejects ungranted input, waits for task completion
 before granting input under the same work lock, then releases input and
 reconnects the original view with unchanged expiry. Selection/revocation tests
 deny delegate endpoint choice and withdraw old Foundation relay streams before
-reconnecting the same logical session. Exact server-time tests cover 0, 1,
-86,400 and 86,401 second bounds, reconnect/replay without renewal, current
-project/identity authority and protected credential surfaces.
+reconnecting the same logical session. Exact server-time tests cover permanent Founder tmux/VNC views (`expires_at: 0`)
+surviving past 24 hours while non-Founder delegates enforce 0, 1, 86,400 and
+86,401 second bounds, reconnect/replay without renewal, current project/identity
+authority and protected credential surfaces.
 
 `TestSharingOwnedTransportCancellationPreservesLogicalView` injects the native
 target-side cancellation ordering through the actual Foundation relay. It must

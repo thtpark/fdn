@@ -12,14 +12,16 @@ Loopback capture backends and requester-local viewers are not peer transports.
 
 ## Authority and selection
 
-- Founder opens selected-resource views by current role, without a grant or
-  changing automation mode. Viewing does not acquire `work.lock`, create a work
-  claim, stop a provider or block another task.
+- Founder opens permanent selected-resource views (`expires_at: 0`, no timed
+  expiry) by current role, without a grant or changing automation mode. Viewing
+  does not acquire `work.lock`, create a work claim, stop a provider or block
+  another task.
 - Only Founder issues a delegate approval. `share approve --input FILE` takes
   exact requester_id/target_id, mode tmux/vnc/both, duration_seconds 1..86400,
   reason, optional project_id and explicit desktop_fallback. The server fixes
-  expiry at creation. Reconnects, selection changes, polling and restart never
-  renew it. Revoke with `share revoke GRANT --input FILE`; new access after
+  expiry at creation. Delegate views remain time-limited (`1..86400` seconds,
+  capped by that approval). Reconnects, selection changes, polling and restart
+  never renew it. Revoke with `share revoke GRANT --input FILE`; new access after
   expiry needs a fresh Founder decision.
 - Delegate approval follows only the target/Founder-selected resources. It
   grants no selection, input, task, project, OS-administrator, retry or spending
@@ -105,10 +107,11 @@ disabled. The target protocol boundary enforces this, not a viewer checkbox.
 
 The control lease holds `work.lock` and a generation-bound cleanup fence.
 Ending input joins owned native resources and proves cleanup before retiring
-that fence. The logical view and its original expiry remain unchanged; streams
-reconnect to the selected resource. An interrupted, uncertain control lease
-retains evidence and may require Founder inspection/exact repair. Never clear
-its fence, adopt an unknown PID/socket or repeat a command to recover a view.
+that fence. The logical view (permanent for Founder, original fixed expiry for
+delegates) remains unchanged; streams reconnect to the selected resource. An
+interrupted, uncertain control lease retains evidence and may require Founder
+inspection/exact repair. Never clear its fence, adopt an unknown PID/socket or
+repeat a command to recover a view.
 
 ## Privacy and qualification
 

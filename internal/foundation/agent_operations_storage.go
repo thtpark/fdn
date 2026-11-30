@@ -76,7 +76,7 @@ func agentOperationSession(ctx context.Context, q queryer, target, id string, no
 	if session.TargetID != target {
 		return domain.Session{}, domain.Fail(domain.Denied, "session does not belong to the exact operation target")
 	}
-	if session.ExpiresAt <= now && slices.Contains([]string{"requested", "consented", "active"}, session.State) {
+	if session.Expired(now) && slices.Contains([]string{"requested", "consented", "active"}, session.State) {
 		session.State = "expired"
 	}
 	if !domain.TerminalSessionState(session.State) {

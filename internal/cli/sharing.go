@@ -161,12 +161,21 @@ func (a *app) sharingCommand(ctx context.Context, r *resources, args []string) (
 		flags := flag.NewFlagSet("share "+args[0], flag.ContinueOnError)
 		mode := flags.String("mode", "tmux", "selected terminal or screen: tmux/vnc")
 		grant := flags.String("grant", "", "fixed-expiry Founder approval; Founder viewing needs none")
-		lifetime := flags.Int64("ttl", domain.MaxSharingSeconds, "session lifetime in seconds, always capped by delegate approval")
+		lifetime := flags.Int64("ttl", 0, "session lifetime in seconds (0 = permanent for Founder; 1-86400 for delegate approvals)")
 		viewer := flags.String("viewer", "browser", "browser/native for VNC")
 		listen := flags.String("listen", "127.0.0.1:0", "local VNC viewer address")
 		assets := flags.String("assets-dir", "/usr/share/novnc", "trusted installed noVNC assets")
 		if err := parse(flags, tail); err != nil {
 			return nil, err
+		}
+		ttlSet := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "ttl" {
+				ttlSet = true
+			}
+		})
+		if *grant != "" && !ttlSet {
+			*lifetime = domain.MaxSharingSeconds
 		}
 		if *viewer != "browser" && *viewer != "native" {
 			return nil, domain.Fail(domain.Invalid, "VNC viewer must be browser or native")
@@ -280,8 +289,11 @@ func (a *app) openSharingViewer(ctx context.Context, r *resources, id, viewer st
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
+	if !deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
 	a.nativeOutput = true
 	for {
 		detached := true
