@@ -363,7 +363,7 @@ func (e *Engine) continueManagedTask(ctx context.Context, c config.Worker, task 
 	if action.AwaitingReply || (action.Result != nil && len(action.Result.Questions) != 0) {
 		return false, domain.Fail(domain.Prerequisite, "the original action is awaiting the requested reply; recovery cannot invent that answer")
 	}
-	action.SourceHandled = action.Source.Message != nil
+	action.SourceHandled = action.Source.Message != nil || action.Source.RoomMessage != nil
 	if err := e.validateActionSource(ctx, action); err != nil {
 		return false, err
 	}
@@ -384,13 +384,17 @@ func (e *Engine) continueManagedTask(ctx context.Context, c config.Worker, task 
 			if readErr != nil {
 				return false, errors.Join(err, readErr)
 			}
+			reference := task.LastRunID
+			if corrective {
+				reference = run.ID
+			}
+			operation := action.ID + ".recovery." + domain.Hash(reference)[:32] + ".reply"
 			if action.Source.Message != nil {
-				reference := task.LastRunID
-				if corrective {
-					reference = run.ID
-				}
-				operation := action.ID + ".recovery." + domain.Hash(reference)[:32] + ".reply"
 				if sendErr := e.sendConversationReply(ctx, operation, *action.Source.Message, reply); sendErr != nil {
+					return false, errors.Join(err, sendErr)
+				}
+			} else if action.Source.RoomMessage != nil {
+				if sendErr := e.sendRoomConversationReply(ctx, operation, *action.Source.RoomMessage, reply); sendErr != nil {
 					return false, errors.Join(err, sendErr)
 				}
 			}

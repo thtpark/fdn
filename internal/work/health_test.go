@@ -313,3 +313,19 @@ func TestWorkerHealthRecordsProviderFailureStageAndStreamingDeadlineExtension(t 
 		t.Fatalf("staged blocker failed ValidateWorkerHealth: %v", err)
 	}
 }
+
+func TestCodingInvocationTimeoutsHonorWorkspaceCeilingForLegacyWorkerTimeout(t *testing.T) {
+	cfg := config.DefaultWorker(t.TempDir())
+	cfg.InvocationTimeoutSeconds = 900
+	binding := local.Binding{Ref: "workspace_fixture", TimeoutSeconds: 3600}
+	initial, stall, ceiling := codingInvocationTimeouts(cfg, binding, Launch{Phase: domain.ExecutionRun})
+	if initial != 900*1e9 || stall != 900*1e9 || ceiling != 3600*1e9 {
+		t.Fatalf("expected 900s initial/stall and 3600s streaming ceiling, got initial=%v stall=%v ceiling=%v", initial, stall, ceiling)
+	}
+
+	tighter := local.Binding{Ref: "workspace_tight", TimeoutSeconds: 600}
+	initial2, stall2, ceiling2 := codingInvocationTimeouts(cfg, tighter, Launch{Phase: domain.ExecutionRun})
+	if initial2 != 600*1e9 || stall2 != 600*1e9 || ceiling2 != 600*1e9 {
+		t.Fatalf("expected tighter workspace timeout 600s to cap all windows, got initial=%v stall=%v ceiling=%v", initial2, stall2, ceiling2)
+	}
+}

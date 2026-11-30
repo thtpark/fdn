@@ -4,12 +4,14 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
@@ -20,7 +22,6 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 	"github.com/thtpark/fdn/internal/testidentity"
 	"github.com/thtpark/fdn/internal/work"
-	"net/http"
 )
 
 type roomFakeExecutor struct {
@@ -252,5 +253,279 @@ func TestWorkerProcessesGroupAndProjectRoomMessagesWithReadBeforeInvoke(t *testi
 	}
 	if len(page.Items) != 5 { // sentAll + 2 replies + @Agent1 + 1 reply
 		t.Fatalf("expected 5 total messages in project room, got %d", len(page.Items))
+	}
+}
+
+type scriptedRoomAdhocExecutor struct {
+	engine          *work.Engine
+	agentClient     *api.Client
+	founderID       string
+	cancelExecution func()
+	executionCount  int
+	transferredID   string
+}
+
+func (s *scriptedRoomAdhocExecutor) Check(_ context.Context, name string) (provider.Health, error) {
+	return provider.Health{
+		Provider:       name,
+		Version:        "1.0.0",
+		Path:           "/bin/echo",
+		Authentication: "authenticated",
+		Models:         []string{"fixture-model"},
+	}, nil
+}
+
+func (s *scriptedRoomAdhocExecutor) Invoke(ctx context.Context, inv provider.Invocation) (provider.Reply, error) {
+	if inv.Started != nil {
+		if err := inv.Started(4242); err != nil {
+			return provider.Reply{}, err
+		}
+	}
+	_, raw, ok := strings.Cut(inv.Prompt, "\nFDN_CONTEXT_JSON\n")
+	if !ok {
+		return provider.Reply{}, domain.Fail(domain.Internal, "missing context JSON")
+	}
+	var launch work.Launch
+	if err := config.Decode([]byte(raw), &launch); err != nil {
+		return provider.Reply{}, err
+	}
+	falseVal := false
+	switch launch.Phase {
+	case "onboarding":
+		return provider.Reply{Outcome: "reviewed", Summary: "Ready", Evidence: []string{}, Questions: []provider.Question{}, AnswerIDs: []string{}}, nil
+	case "message":
+		return provider.Reply{
+			Outcome:           "responded",
+			Summary:           "Planning standalone SSH key action.",
+			Evidence:          []string{},
+			Questions:         []provider.Question{},
+			AnswerIDs:         []string{},
+			ResponseRequested: &falseVal,
+			Action: &provider.ConversationAction{
+				Title:              "Generate dedicated Ed25519 SSH keypair",
+				Description:        "Generate SSH keypair and share the public key.",
+				AcceptanceCriteria: "Verified .pub key is shared privately with Founder.",
+				Instructions:       "Generate keypair and transfer .pub to Founder.",
+			},
+		}, nil
+	case domain.RecoveryRun:
+		receipt, err := s.engine.InspectRecovery(ctx, "op_recovery_inspect_room_01", work.RecoveryInspectionRequest{
+			TaskID:      launch.Task.ID,
+			SourceRunID: launch.Recovery.SourceRun.ID,
+			Paths:       []string{inv.Workspace},
+		})
+		if err != nil {
+			return provider.Reply{}, err
+		}
+		return provider.Reply{
+			Outcome:     "reconciled",
+			Summary:     "Workspace inspected cleanly; safe to continue.",
+			Evidence:    []string{"Verified clean workspace directory."},
+			Questions:   []provider.Question{},
+			AnswerIDs:   []string{},
+			SafeToRetry: true,
+			Recovery:    &provider.RecoveryResult{InspectionID: receipt.InspectionID},
+		}, nil
+	case domain.ExecutionRun:
+		s.executionCount++
+		if s.executionCount == 1 {
+			if s.cancelExecution != nil {
+				s.cancelExecution()
+			}
+			<-ctx.Done()
+			return provider.Reply{}, ctx.Err()
+		}
+		pubBytes := []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureKey macagent-github\n")
+		pubPath := filepath.Join(inv.Workspace, "macagent_github_ed25519.pub")
+		if err := os.WriteFile(pubPath, pubBytes, 0600); err != nil {
+			return provider.Reply{}, err
+		}
+		srcFile, err := os.Open(pubPath)
+		if err != nil {
+			return provider.Reply{}, err
+		}
+		defer srcFile.Close()
+		uploaded, err := s.agentClient.UploadFile(ctx, domain.FileUploadRequest{
+			Command:             domain.Command{OperationID: "op_transfer_pub_01"},
+			Name:                "macagent_github_ed25519.pub",
+			MediaType:           "text/plain",
+			Size:                int64(len(pubBytes)),
+			SHA256:              domain.Hash(string(pubBytes)),
+			TransferTo:          s.founderID,
+			DeleteAfterDownload: false,
+		}, srcFile)
+		if err != nil {
+			return provider.Reply{}, err
+		}
+		s.transferredID = uploaded.ID
+		return provider.Reply{
+			Outcome:           "completed",
+			Summary:           "Generated and verified the SSH public key; shared as @" + uploaded.ID + ".",
+			Evidence:          []string{"Verified public key fingerprint."},
+			Questions:         []provider.Question{},
+			AnswerIDs:         []string{},
+			ResponseRequested: &falseVal,
+			PublicReport: &provider.PublicReport{
+				Summary:  "Generated dedicated Ed25519 SSH keypair and transferred public key.",
+				Evidence: []string{"Verified non-interactively."},
+			},
+		}, nil
+	default:
+		return provider.Reply{}, domain.Fail(domain.Internal, "unexpected phase "+launch.Phase)
+	}
+}
+
+func TestDirectRoomAdhocActionReconcilesStoppedRunAndAttachesPrivateTransfer(t *testing.T) {
+	ctx := context.Background()
+	rawRoot := t.TempDir()
+	root, err := filepath.EvalSymlinks(rawRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	storeDir := filepath.Join(root, "server")
+	if err := os.MkdirAll(storeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := foundation.OpenWithFiles(ctx, filepath.Join(storeDir, "foundation.sqlite"),
+		foundation.FileStoreOptions{
+			Permissions: filestore.PermissionFunc(func(context.Context, string, []uint32) error { return nil }),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	founder, err := testidentity.Register(ctx, store, "", "Founder", 5200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := testidentity.Register(ctx, store, founder.ID, "MacAgent", 5201)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	srv, err := api.NewAuthenticated(store, logger, func(*http.Request) (domain.Agent, error) {
+		return founder, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	clientFor := func(agentID string) *api.Client {
+		pipeCtx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		c := api.NewMessageClient("fixture://foundation", func(context.Context) (net.Conn, error) {
+			left, right := net.Pipe()
+			wg.Go(func() {
+				defer left.Close()
+				_ = srv.ServeTrustedMessages(pipeCtx, left, agentID)
+			})
+			return right, nil
+		})
+		c.Credential.AgentID = agentID
+		t.Cleanup(func() {
+			c.Close()
+			cancel()
+			wg.Wait()
+		})
+		return c
+	}
+	founderClient := clientFor(founder.ID)
+	agentClient := clientFor(agent.ID)
+
+	wDir := filepath.Join(root, "macagent")
+	if err := os.MkdirAll(wDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultWorker(filepath.Join(wDir, "state"))
+	cfg.WorkspaceRoot = filepath.Join(wDir, "workspaces")
+	cfg.AllowWorkspaceTools = true
+	cfg.Mode = "ai"
+	cfg.Provider = "antigravity"
+	cfg.CAFile = filepath.Join(wDir, "state", "ca.pem")
+	cfg.CredentialFile = filepath.Join(wDir, "state", "cred.json")
+	state, err := local.Open(ctx, cfg.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+
+	exec := &scriptedRoomAdhocExecutor{agentClient: agentClient, founderID: founder.ID}
+	eng := work.New(cfg, "", agentClient, state, exec)
+	eng.Log = logger
+	now := time.Now()
+	eng.Now = func() time.Time { return now }
+	exec.engine = eng
+
+	// Onboarding step.
+	if _, err := eng.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Founder opens 1:1 direct room and requests SSH key generation.
+	room, err := api.Call[domain.MessageRoom](ctx, founderClient, "POST", "/v1/rooms", domain.RoomCreateRequest{
+		Command:   domain.Command{OperationID: domain.NewID("op")},
+		Kind:      domain.RoomKindDirect,
+		MemberIDs: []string{agent.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Call[domain.RoomMessage](ctx, founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")},
+		Body:    "Can you generate a ssh key and give it to me?",
+		Origin:  "human",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 1: message planning queues the Adhoc action.
+	if st, err := eng.Step(ctx, false); err != nil || st.State != "message" {
+		t.Fatalf("expected message planning step, got state=%+v err=%v", st, err)
+	}
+
+	// Step 2: Execution attempt 1 is cancelled mid-flight (simulating transient feed interruption),
+	// recording a stopped run and handling the original room delivery.
+	stepCtx, cancelStep := context.WithCancel(ctx)
+	exec.cancelExecution = cancelStep
+	_, _ = eng.Step(stepCtx, false)
+	cancelStep()
+	now = now.Add(35 * time.Second)
+
+	// Drive bounded reconciliation, continuation queueing, and Attempt 2 execution without any new Founder message.
+	for step := range 4 {
+		st, stepErr := eng.Step(ctx, false)
+		if stepErr != nil {
+			t.Fatalf("unexpected error on continuation step %d: state=%+v err=%v", step, st, stepErr)
+		}
+		if exec.transferredID != "" {
+			break
+		}
+	}
+	if exec.transferredID == "" {
+		t.Fatal("expected transferred public key file ID")
+	}
+
+	messages, err := api.Call[domain.Page[domain.RoomMessage]](ctx, founderClient, "GET", api.Path("rooms", room.ID, "messages")+"?limit=20", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finalReply *domain.RoomMessage
+	for i := range messages.Items {
+		if messages.Items[i].SenderID == agent.ID && strings.Contains(messages.Items[i].Body, "Generated and verified") {
+			finalReply = &messages.Items[i]
+			break
+		}
+	}
+	if finalReply == nil {
+		t.Fatalf("missing completed room reply in %+v", messages.Items)
+	}
+	if len(finalReply.Attachments) != 1 || finalReply.Attachments[0].ID != exec.transferredID {
+		t.Fatalf("expected 1:1 room reply to attach transferred file %s, got %+v", exec.transferredID, finalReply.Attachments)
 	}
 }
