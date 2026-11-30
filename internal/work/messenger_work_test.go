@@ -819,6 +819,9 @@ func TestRoomActionImmediateReceiptEstimateOverdueProgressAndTaskWorklog(t *test
 	exec.sendCustomUpdate = true
 	exec.planningSummary = "On it — running the second pass (~2 min)."
 	exec.estimatedMinutes = 2
+	eng.ProgressNotifyAfter = 1200 * time.Millisecond
+	eng.ProgressRepeatInterval = 10 * time.Second
+	exec.executionDelay = 1400 * time.Millisecond
 	reqMsg2, err := api.Call[domain.RoomMessage](ctx, founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
 		Command: domain.Command{OperationID: domain.NewID("op")},
 		Body:    "Run a second pass please.",
@@ -858,6 +861,8 @@ func TestRoomActionImmediateReceiptEstimateOverdueProgressAndTaskWorklog(t *test
 
 	// Case 3: Assigned project task running past ProgressNotifyAfter records a progress worklog without breaking guardTask.
 	exec.sendCustomUpdate = false
+	eng.ProgressNotifyAfter = 35 * time.Millisecond
+	eng.ProgressRepeatInterval = 500 * time.Millisecond
 	project, err := api.Call[domain.Project](ctx, founderClient, "POST", "/v1/projects", domain.ProjectRequest{
 		Command: domain.Command{OperationID: domain.NewID("op")},
 		Name:    "Core Engine",
