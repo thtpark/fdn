@@ -187,4 +187,27 @@ func TestProviderHealthAndReplyValidation(t *testing.T) {
 	if err := (Reply{Outcome: "done", Summary: "unverified"}).Validate(); err == nil {
 		t.Fatal("provider can accept its own result")
 	}
+	validAction := Reply{
+		Outcome: "responded",
+		Summary: "On it — checking the build.",
+		Action: &ConversationAction{
+			Title:              "Check build",
+			Description:        "Run build and inspect failures.",
+			AcceptanceCriteria: "Build exit status and failing package identified.",
+			Instructions:       "Run go test and report.",
+			EstimatedMinutes:   5,
+		},
+	}
+	if err := validAction.Validate(); err != nil {
+		t.Fatal("valid estimated_minutes rejected", err)
+	}
+	for _, invalidMinutes := range []int{-1, 1441} {
+		bad := validAction
+		plan := *validAction.Action
+		plan.EstimatedMinutes = invalidMinutes
+		bad.Action = &plan
+		if err := bad.Validate(); err == nil {
+			t.Fatal("out-of-range estimated_minutes accepted", invalidMinutes)
+		}
+	}
 }

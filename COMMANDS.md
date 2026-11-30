@@ -1413,7 +1413,12 @@ self-assigned Adhoc task, uses matching skills and authorized tools, then
 reports actual checked results to the exact source item. Planning is not
 completion, and private requests/transcripts are not copied into public task
 records. A new standalone `action` includes `title`, `description`,
-`acceptance_criteria` and private `instructions`, with optional `workspace_ref`.
+`acceptance_criteria` and private `instructions`, with optional `estimated_minutes`
+(0-1440) and `workspace_ref`. In rooms, queueing an `action` immediately posts
+the planning `summary` (including the rough `estimated_minutes` window when set)
+as a non-prompting receipt acknowledgement (`response_requested:false`), and
+active executions running past their estimate or default threshold post bounded
+progress updates unless the coding agent already sent a newer room update.
 Tool-enabled conversation execution returns `public_report:{summary,evidence}`
 for the shared task, run and worklog, separately from its private reply.
 Summaries must explain actual work, checks, outcome and blockers, without private

@@ -31,6 +31,7 @@ type ConversationAction struct {
 	Instructions       string `json:"instructions"`
 	WorkspaceRef       string `json:"workspace_ref,omitempty"`
 	TaskID             string `json:"task_id,omitempty"`
+	EstimatedMinutes   int    `json:"estimated_minutes,omitempty"`
 }
 
 type PublicReport struct {
@@ -148,6 +149,9 @@ func (r Reply) Validate() error {
 		}
 		if r.Action.TaskID != "" && !domain.ValidOperation(r.Action.TaskID) {
 			return domain.Fail(domain.Provider, "conversation continuation requires an existing task reference")
+		}
+		if r.Action.EstimatedMinutes < 0 || r.Action.EstimatedMinutes > 1440 {
+			return domain.Fail(domain.Provider, "conversation action estimated_minutes must be between 0 and 1440")
 		}
 	}
 	if r.RequestDecision != "" && (r.Outcome != "responded" || !slices.Contains([]string{"accept", "defer", "decline", "answer"}, r.RequestDecision)) {

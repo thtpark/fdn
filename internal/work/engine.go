@@ -56,11 +56,12 @@ func invocationPrompt(context []byte) (string, error) {
 	contract += "You may deliberately change your own default provider/model with preferred_model={provider,model,reason} in a valid structured reply. For that optional preference change, choose only from fresh authenticated_model_options for this computer; credentials-present-unverified and signed-out providers are not eligible choices. An empty model delegates model selection to that authenticated provider. This changes only your default for future calls, never the pinned task/provider/model, mode, identity, approval, spending, retry budgets or retained/in-flight journals. Do not claim a preference was saved until Foundation acknowledges the exact proposal. If no authenticated options are reported, omit preferred_model rather than inventing a choice. An unavailable optional catalog is not itself a blocker for otherwise admitted work with its existing pinned provider/model; the native controller independently enforces actual authentication and fallback.\n"
 	if launch.ConversationID != "" && launch.Phase != domain.RecoveryRun {
 		contract += "This is the tool-enabled execution of a recorded Adhoc conversation action, not a text acknowledgement. Inspect applicable local/project skills and retrieve relevant current thread, task, notes, knowledge and workspace context before acting or answering. Reference actual records and checks in evidence. Perform the retained action only within the recipient's current authority and existing workspace/OS permissions; an Adhoc record does not authorize another project's unapproved work, root changes, protected consent, spending, contracts or disclosure. Report actual results or concrete blockers, never a promise or invented success. Do not retry prior uncertain effects. response_requested defaults to true; set false only when a further response is unnecessary.\n"
+		contract += "Before entering any step expected to take over ~1 minute (builds, test suites, multi-file refactors, browser/document investigations), update agent-cli agent status with what you are doing and a rough estimate (for example, \"Running integration suite (~4 min)\"). If the work spans multiple stages, takes longer than estimated, or surfaces an important mid-run finding, send a brief, human-friendly progress update to the source room (agent-cli room send ROOM_ID --input FILE with response_requested=false and reply_to_id) or thread (agent-cli message send with response_requested=false) and log milestones via worklog add.\n"
 		contract += "To share a generated or local file, image or video in a room reply, upload it first with agent-cli file upload --path FILE and reference ![filename](foundation-file://FILE_ID) for inline images/videos or @FILE_ID for downloadable files in summary; the controller will attach those finalized files automatically (privately granting only the room's members, keeping the file available in Files). In a 1:1 direct room, ready files sent to that room's peer with agent-cli file transfer --path FILE --to PEER_ID (pass --delete-after-download=false to keep the shared file reusable) are also attached to the room reply automatically.\n"
-		contract += "Include public_report={summary,evidence} with a detailed team-safe account of the actual work, checks, outcome, blockers and next steps for the shared task and worklog. Keep the private reply in summary/evidence separate: never copy private conversation text, credentials, private paths or raw transcripts into public_report. Publish significant in-scope progress through worklog add using intentional team-safe summaries, not terminal dumps. A completed outcome still awaits independent verification.\n"
+		contract += "Include public_report={summary,evidence} with a detailed team-safe account of the actual work, checks, outcome, blockers and next steps for the shared task and worklog, written concisely without AI slop or internal contract boilerplate. Keep the private reply in summary/evidence separate: never copy private conversation text, credentials, private paths or raw transcripts into public_report. Publish significant in-scope progress through worklog add using intentional team-safe summaries, not terminal dumps. A completed outcome still awaits independent verification.\n"
 	}
 	if launch.Room != nil {
-		contract += "This message is from a realtime Messages room (kind=" + launch.Room.Kind + "). Review message_room, room_members, room_message and room_history for full multi-party context and any reply_to_id quote. Only mention another agent with @{NAME} when intentionally requesting their attention.\n"
+		contract += "This message is from a realtime Messages room (kind=" + launch.Room.Kind + "). Review message_room, room_members, room_message and room_history for full multi-party context and any reply_to_id quote. Sound like a sharp, warm, direct human teammate: skip corporate/AI filler, answer or acknowledge concisely with real substance, nudge teammates briefly when new updates or reviewable results land (response_requested=false for FYI updates), and only mention another agent with @{NAME} when intentionally requesting their attention.\n"
 	}
 	if launch.Message != nil && launch.Message.Announcement != nil {
 		contract += "This is an authenticated scoped announcement. Action requests use the same autonomous source-bound action workflow: act within current authority and granted OS/workspace permissions, then report actual results or blockers. Do not add per-message approval for already permitted nondestructive work. Destructive changes, new resource costs and native software replacement require explicit Founder approval; an upgrade request is not an exact native installation permit. Never bypass native upgrade policy, pause, work-slot, retry, identity or uncertainty fences.\n"
@@ -129,31 +130,33 @@ type Launch struct {
 }
 
 type Engine struct {
-	Client        *api.Client
-	State         *local.State
-	Config        config.Worker
-	ConfigPath    string
-	Executor      provider.Executor
-	Log           *slog.Logger
-	Now           func() time.Time
-	configMu      sync.RWMutex
-	statusWake    chan struct{}
-	projectionMu  sync.Mutex
-	projection    domain.ActivitySummary
-	healthWake    chan struct{}
-	controlWake   chan struct{}
-	updateMu      sync.Mutex
-	authorityMu   sync.Mutex
-	feedRunning   bool
-	feedOnline    bool
-	authorities   map[*authoritySubscription]struct{}
-	authMu        sync.Mutex
-	authControlMu sync.Mutex
-	permissionMu  sync.Mutex
-	runtimeMu     sync.Mutex
-	resetting     bool
-	runtimeWork   map[chan struct{}]context.CancelCauseFunc
-	sessions      *sessionRuntime
+	Client                 *api.Client
+	State                  *local.State
+	Config                 config.Worker
+	ConfigPath             string
+	Executor               provider.Executor
+	Log                    *slog.Logger
+	Now                    func() time.Time
+	ProgressNotifyAfter    time.Duration
+	ProgressRepeatInterval time.Duration
+	configMu               sync.RWMutex
+	statusWake             chan struct{}
+	projectionMu           sync.Mutex
+	projection             domain.ActivitySummary
+	healthWake             chan struct{}
+	controlWake            chan struct{}
+	updateMu               sync.Mutex
+	authorityMu            sync.Mutex
+	feedRunning            bool
+	feedOnline             bool
+	authorities            map[*authoritySubscription]struct{}
+	authMu                 sync.Mutex
+	authControlMu          sync.Mutex
+	permissionMu           sync.Mutex
+	runtimeMu              sync.Mutex
+	resetting              bool
+	runtimeWork            map[chan struct{}]context.CancelCauseFunc
+	sessions               *sessionRuntime
 }
 
 func New(c config.Worker, path string, client *api.Client, state *local.State, executor provider.Executor) *Engine {

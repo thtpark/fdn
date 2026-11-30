@@ -122,9 +122,15 @@ func TestGuideDocumentsAutonomousToolsEarlyReadAndReadableText(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, fragment := range []string{"Install missing ordinary tools autonomously and non-interactively", "as read before provider invocation",
-		"Passive inspection and protected controls remain excluded", "Markdown/plain text with real spaces and newlines", "Preserve required JSON transport envelopes"} {
+		"Passive inspection and protected controls remain excluded", "Markdown/plain text with real spaces and newlines", "Preserve required JSON transport envelopes",
+		"rough time estimate before longer steps", "zero AI slop"} {
 		if !strings.Contains(string(data), fragment) {
 			t.Fatal("installed home guidance omitted contract", fragment)
+		}
+	}
+	for _, fragment := range []string{"zero AI slop", "rough time estimate", "response_requested:false"} {
+		if !strings.Contains(text, fragment) {
+			t.Fatal("work context omitted lively/concise communication guidance", fragment)
 		}
 	}
 }
