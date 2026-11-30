@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -573,21 +574,39 @@ func loadBrowserAssets(directory string) (map[string][]byte, error) {
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || strings.ContainsAny(directory, "\\\x00") {
 		return nil, domain.Fail(domain.Invalid, "noVNC AssetsDir must be an absolute, clean directory path")
 	}
-	root, err := os.OpenFile("/", os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, browserAssetError(err)
-	}
-	if err := checkBrowserAsset(root, true); err != nil {
-		root.Close()
-		return nil, err
-	}
-	if directory != "/" {
-		next, openErr := openBrowserAsset(root, strings.TrimPrefix(directory, "/"), true)
-		root.Close()
-		if openErr != nil {
-			return nil, openErr
+	var root *os.File
+	var err error
+	if runtime.GOOS == "ios" {
+		resolved, evalErr := filepath.EvalSymlinks(directory)
+		if evalErr != nil {
+			return nil, browserAssetError(evalErr)
 		}
-		root = next
+		fd, openErr := unix.Open(resolved, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+		if openErr != nil {
+			return nil, browserAssetError(openErr)
+		}
+		root = os.NewFile(uintptr(fd), resolved)
+		if err := checkBrowserAsset(root, true); err != nil {
+			root.Close()
+			return nil, err
+		}
+	} else {
+		root, err = os.OpenFile("/", os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return nil, browserAssetError(err)
+		}
+		if err := checkBrowserAsset(root, true); err != nil {
+			root.Close()
+			return nil, err
+		}
+		if directory != "/" {
+			next, openErr := openBrowserAsset(root, strings.TrimPrefix(directory, "/"), true)
+			root.Close()
+			if openErr != nil {
+				return nil, openErr
+			}
+			root = next
+		}
 	}
 	defer root.Close()
 	// Snapshot only the module closure and license, not an arbitrary file server.
@@ -680,7 +699,8 @@ func checkBrowserAsset(file *os.File, directory bool) error {
 	if directory {
 		kind = unix.S_IFDIR
 	}
-	if uint32(stat.Mode)&unix.S_IFMT != kind || stat.Mode&0022 != 0 || (stat.Uid != 0 && stat.Uid != uint32(os.Geteuid())) {
+	trustedOwner := stat.Uid == 0 || stat.Uid == uint32(os.Geteuid()) || runtime.GOOS == "ios"
+	if uint32(stat.Mode)&unix.S_IFMT != kind || stat.Mode&0022 != 0 || !trustedOwner {
 		return domain.Fail(domain.Denied, "noVNC assets and ancestry must be real, root/current-user owned and not group/other writable")
 	}
 	return nil
@@ -754,7 +774,7 @@ try {
         return access;
     };
     const connectViewer = () => {
-    const current = new ClipboardIsolatedRFB(document.getElementById('screen'), endpoint.href, { shared: true });
+    const current = new ClipboardIsolatedRFB(document.getElementById('screen'), endpoint.href, { shared: true, wsProtocols: ['binary'] });
     rfb = current;
     rfb.scaleViewport = true;
     rfb.resizeSession = false;

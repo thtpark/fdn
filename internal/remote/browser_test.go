@@ -563,6 +563,9 @@ func TestBrowserBootstrapAuthorizationHeadersAndPaths(t *testing.T) {
 		if name == "" && (!bytes.Contains(body, []byte("MPL-2.0")) || !bytes.Contains(body, []byte("Clipboard sharing is disabled"))) {
 			t.Fatal("viewer omitted its clipboard or noVNC license boundary")
 		}
+		if name == "viewer.js" && !bytes.Contains(body, []byte("wsProtocols: ['binary']")) {
+			t.Fatal("viewer script omitted required binary WebSocket subprotocol for noVNC")
+		}
 	}
 	for _, suffix := range []string{"assets/core/private.js", "assets/../LICENSE.txt", "assets/core/%72fb.js", "relay?anything=1", "viewer.js?anything=1"} {
 		response, _ := r.request(t, "GET", r.base+r.prefix+suffix, r.cookieRequest)
