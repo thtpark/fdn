@@ -11,7 +11,7 @@ import (
 
 func (a *app) screenCommand(ctx context.Context, r *resources, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, domain.Fail(domain.Invalid, "screen requires list or launch")
+		return nil, domain.Fail(domain.Invalid, "screen requires list, launch or open-url")
 	}
 	switch args[0] {
 	case "list":
@@ -19,6 +19,17 @@ func (a *app) screenCommand(ctx context.Context, r *resources, args []string) (a
 			return nil, err
 		}
 		return display.Inventory(ctx, r.config)
+	case "open-url":
+		rawURL, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, domain.Fail(domain.Invalid, "screen open-url requires URL [--screen SCREEN_ID]")
+		}
+		flags := flag.NewFlagSet("screen open-url", flag.ContinueOnError)
+		screenID := flags.String("screen", "", "optional configured screen ID (defaults to primary/first ready screen)")
+		if err := parse(flags, tail); err != nil {
+			return nil, err
+		}
+		return display.OpenBrowserURL(ctx, r.config, *screenID, rawURL)
 	case "launch":
 		id, tail, err := idArgs(args[1:])
 		if err != nil {

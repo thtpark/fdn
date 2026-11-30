@@ -153,6 +153,9 @@ AND json_extract(data,'$.screen_id')=?`, target, s.timestamp(), record.ScreenID)
 			}
 		}
 		record.Terminals = selected
+		record.TerminalBackend = ""
+		record.TerminalStatus = ""
+		record.ScreenStatus = ""
 	}
 	record.ServerObservedAt = s.timestamp()
 	return record, nil
@@ -182,7 +185,7 @@ ORDER BY id LIMIT 200`, target, now)
 
 func (s *Store) PublishSharing(ctx context.Context, actor string, req domain.SharingPublishRequest) (domain.Sharing, error) {
 	return mutate(ctx, s, actor, "sharing.publish", req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Sharing, error) {
-		if err := domain.ValidateTerminals(req.Terminals); err != nil {
+		if err := domain.ValidateSharingPublish(req); err != nil {
 			return domain.Sharing{}, err
 		}
 		record, err := sharingRecord(ctx, tx, a.ID)
@@ -191,6 +194,9 @@ func (s *Store) PublishSharing(ctx context.Context, actor string, req domain.Sha
 		}
 		before := record
 		record.Terminals = slices.Clone(req.Terminals)
+		record.TerminalBackend = req.TerminalBackend
+		record.TerminalStatus = req.TerminalStatus
+		record.ScreenStatus = req.ScreenStatus
 		if record.FollowExecution && slices.ContainsFunc(record.Terminals, func(t domain.Terminal) bool { return t.ID == "execution" }) {
 			record.TerminalID = "execution"
 		}
@@ -210,13 +216,21 @@ func (s *Store) PublishSharing(ctx context.Context, actor string, req domain.Sha
 		} else if len(record.Terminals) == 0 {
 			record.TerminalID = ""
 		}
+		if record.ScreenID != "" && !slices.ContainsFunc(a.Screens, func(sc domain.Screen) bool { return sc.ID == record.ScreenID }) {
+			record.ScreenID = ""
+		}
 		if record.ScreenID == "" && len(a.Screens) > 0 {
 			record.ScreenID = a.Screens[0].ID
 		}
 		if record.TerminalID != before.TerminalID || record.ScreenID != before.ScreenID || oldSelected != newSelected {
 			record.SelectionRevision++
 		}
-		if slices.Equal(before.Terminals, record.Terminals) && record.TerminalID == before.TerminalID && record.ScreenID == before.ScreenID {
+		if slices.Equal(before.Terminals, record.Terminals) &&
+			record.TerminalID == before.TerminalID &&
+			record.ScreenID == before.ScreenID &&
+			record.TerminalBackend == before.TerminalBackend &&
+			record.TerminalStatus == before.TerminalStatus &&
+			record.ScreenStatus == before.ScreenStatus {
 			return record, nil
 		}
 		return s.saveSharing(ctx, tx, a, record, "sharing.publish", "publish owned terminal capabilities; no work or mode authority changed")

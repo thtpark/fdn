@@ -102,6 +102,10 @@ type Manager struct {
 	externalUpdates atomic.Bool
 	cleanupMu       sync.Mutex
 	cleanup         *pendingCleanup
+	screenDiagMu    sync.Mutex
+	screenDiagKey   string
+	screenDiagAt    time.Time
+	screenDiagText  string
 }
 
 type Fence struct {

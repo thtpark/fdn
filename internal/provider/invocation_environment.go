@@ -63,12 +63,46 @@ func ensureFoundationCLIPath(environment []string, extraDirs ...string) []string
 	return append(slices.Clone(environment), "PATH="+combined)
 }
 
+func configuredScreenEnvironment(c config.Worker, existing []string) []string {
+	hasKey := func(prefix string) bool {
+		return slices.ContainsFunc(existing, func(item string) bool { return strings.HasPrefix(item, prefix) })
+	}
+	var chosen *config.Screen
+	for i := range c.Screens {
+		s := &c.Screens[i]
+		if !s.VNCVerified || !config.LocalDisplay(s.Display) {
+			continue
+		}
+		if s.XAuthority != "" && config.CheckXAuthority(s.XAuthority) != nil {
+			continue
+		}
+		if chosen == nil || (s.Primary && !chosen.Primary) {
+			chosen = s
+		}
+	}
+	if chosen == nil {
+		return existing
+	}
+	out := slices.Clone(existing)
+	if !hasKey("DISPLAY=") {
+		out = append(out, "DISPLAY="+chosen.Display)
+	}
+	if !hasKey("XAUTHORITY=") && chosen.XAuthority != "" {
+		out = append(out, "XAUTHORITY="+chosen.XAuthority)
+	}
+	if !hasKey("FDN_SCREEN_ID=") && chosen.ID != "" {
+		out = append(out, "FDN_SCREEN_ID="+chosen.ID)
+	}
+	return out
+}
+
 func invocationEnvironment(c config.Worker, invocation Invocation) []string {
 	environment := process.Environment()
 	if !invocation.Coding {
 		return environment
 	}
 	environment = ensureFoundationCLIPath(environment)
+	environment = configuredScreenEnvironment(c, environment)
 	if c.SourcePath() != "" {
 		environment = append(environment, config.WorkerConfigEnvironment+"="+c.SourcePath())
 	}

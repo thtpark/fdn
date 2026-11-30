@@ -4890,6 +4890,10 @@
       "id": 4,
       "name": "screen_id"
     },
+    "ScreenStatus": {
+      "id": 13,
+      "name": "screen_status"
+    },
     "SelectionRevision": {
       "id": 7,
       "name": "selection_revision"
@@ -4898,9 +4902,17 @@
       "id": 9,
       "name": "server_observed_at"
     },
+    "TerminalBackend": {
+      "id": 11,
+      "name": "terminal_backend"
+    },
     "TerminalID": {
       "id": 3,
       "name": "terminal_id"
+    },
+    "TerminalStatus": {
+      "id": 12,
+      "name": "terminal_status"
     },
     "Terminals": {
       "id": 2,
@@ -4919,6 +4931,18 @@
     "OperationID": {
       "id": 1,
       "name": "operation_id"
+    },
+    "ScreenStatus": {
+      "id": 6,
+      "name": "screen_status"
+    },
+    "TerminalBackend": {
+      "id": 4,
+      "name": "terminal_backend"
+    },
+    "TerminalStatus": {
+      "id": 5,
+      "name": "terminal_status"
     },
     "Terminals": {
       "id": 3,

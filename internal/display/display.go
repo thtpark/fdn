@@ -222,6 +222,9 @@ func Open(ctx context.Context, c config.Worker, session domain.Session) (io.Read
 	if err != nil {
 		return nil, startupError(err, true)
 	}
+	if string(banner) == "RFB 003.889\n" {
+		banner = []byte("RFB 003.008\n")
+	}
 	var appProcess *applicationProcess
 	if app != nil {
 		appProcess, err = launch(ctx, c, item, *app, session.ID)

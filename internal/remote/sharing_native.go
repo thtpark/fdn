@@ -38,16 +38,33 @@ type managedSharingTerminal struct {
 	session    domain.Session
 	generation string
 	endpoint   io.ReadWriteCloser
+	pty        *ptySharedTerminal
 }
 
 type nativeSharingBackend struct {
-	mu      sync.Mutex
-	parent  context.Context
-	managed map[string]*managedSharingTerminal
+	mu       sync.Mutex
+	parent   context.Context
+	managed  map[string]*managedSharingTerminal
+	forcePTY bool
 }
 
 func newNativeSharingBackend(ctx context.Context) *nativeSharingBackend {
 	return &nativeSharingBackend{parent: ctx, managed: map[string]*managedSharingTerminal{}}
+}
+
+func (backend *nativeSharingBackend) usePTY() bool {
+	if backend.forcePTY {
+		return true
+	}
+	_, err := exec.LookPath("tmux")
+	return err != nil
+}
+
+func (backend *nativeSharingBackend) ModeName() string {
+	if backend.usePTY() {
+		return "pty"
+	}
+	return "tmux"
 }
 
 func RequestSharingTerminal(ctx context.Context, state *local.State, operation, name, workspace string, protected bool) (domain.Terminal, error) {
@@ -127,9 +144,6 @@ func sharingSpecs(ctx context.Context, state *local.State) ([]sharingTerminalSpe
 }
 
 func (backend *nativeSharingBackend) Inventory(ctx context.Context, _ config.Worker, state *local.State) ([]domain.Terminal, error) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		return nil, errors.Join(domain.Fail(domain.Prerequisite, "tmux is required for terminal sharing"), err)
-	}
 	specs, err := sharingSpecs(ctx, state)
 	if err != nil {
 		return nil, err
@@ -165,6 +179,23 @@ func (backend *nativeSharingBackend) Open(ctx context.Context, c config.Worker, 
 		return nil, domain.Fail(domain.Conflict, "native terminal generation changed before attachment")
 	}
 	key := terminal.ID + ":" + terminal.Generation
+	if backend.usePTY() {
+		resource := backend.managed[key]
+		if resource != nil && resource.pty != nil && !resource.pty.alive() && terminal.Kind != "execution" {
+			_ = resource.close(ctx)
+			delete(backend.managed, key)
+			resource = nil
+		}
+		if resource == nil {
+			ptyTerm, startErr := startPTYSharedTerminal(ctx, c, state, terminal, specs[index].WorkspaceRef, key)
+			if startErr != nil {
+				return nil, startErr
+			}
+			resource = &managedSharingTerminal{terminal: terminal, config: c, pty: ptyTerm}
+			backend.managed[key] = resource
+		}
+		return resource.pty.attach()
+	}
 	resource := backend.managed[key]
 	if resource == nil {
 		owned := c
@@ -364,6 +395,10 @@ func (backend *nativeSharingBackend) EndInput(ctx context.Context, c config.Work
 			return err
 		}
 		delete(backend.managed, key)
+	} else if handled, ptyErr := recoverRetainedPTYOwner(ctx, state, key); handled {
+		if ptyErr != nil {
+			return ptyErr
+		}
 	} else {
 		c.StateDir = filepath.Join(c.StateDir, "sharing")
 		var nativeGeneration string
@@ -408,6 +443,9 @@ func (backend *nativeSharingBackend) EndInput(ctx context.Context, c config.Work
 }
 
 func (resource *managedSharingTerminal) close(ctx context.Context) error {
+	if resource.pty != nil {
+		return resource.pty.close(ctx)
+	}
 	if resource.endpoint != nil {
 		return resource.endpoint.Close()
 	}
