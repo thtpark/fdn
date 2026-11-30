@@ -132,15 +132,15 @@ func healthBlockerAction(blocker string) (string, bool) {
 	case "authentication-unknown", "provider-unavailable", "provider-model-unavailable", "provider-permission":
 		return "Inspect provider readiness and the approved configuration; do not infer authentication or launch a model.", true
 	case "provider-protocol-error":
-		return "Inspect the provider CLI version and local invocation protocol diagnostics; upgrade Foundation or the provider CLI before retrying.", true
+		return "Update the managed provider CLI (agent-cli provider update) or Foundation binary so protocol versions match, or switch preferred provider with agent-cli agent preferences.", true
 	case "provider-reply-invalid":
-		return "Inspect retained invocation reply diagnostics; the provider did not return a valid structured response for this phase.", true
+		return "Switch to a stronger model with agent-cli agent preferences, or inspect work status text_response_blocks and authorize one fresh review with agent-cli work recover --journal INVOCATION --acknowledge-stopped.", true
 	case "provider-stalled":
-		return "Inspect provider connectivity and retained invocation logs; the provider produced no output before its stall timeout.", true
+		return "Switch to a faster/responsive model with agent-cli agent preferences or inspect provider connectivity; the provider produced no output before its stall timeout.", true
 	case "provider-timeout-streaming":
-		return "The provider was still streaming when its invocation ceiling elapsed; raise invocation_timeout_seconds or configure planning_model for faster text routing.", true
+		return "The provider hit its invocation time ceiling while streaming; raise invocation_timeout_seconds, set planning_model, or switch models with agent-cli agent preferences.", true
 	case "provider-process-failed":
-		return "Inspect provider CLI health and the private invocation stderr log; review possible side effects before any retry.", true
+		return "Check agent-cli agent preferences (rejected model) and local agent-cli provider status / provider_paths overrides; updating preferences or fixing the local provider binary unblocks unapplied planning calls automatically, whereas coding runs require side-effect review before retry.", true
 	case "identity-unavailable", "transport-unavailable":
 		return "Inspect the identity proxy and transport through an authorized operator; do not rotate keys automatically.", true
 	case "approval-required", "work-prerequisite":

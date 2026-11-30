@@ -130,6 +130,27 @@ func healthAction(launch Launch) (kind, id, taskID string) {
 	}
 }
 
+func concreteStepBlocker(blocker string) bool {
+	if provider.ValidFailureStage(blocker) {
+		return true
+	}
+	return slices.Contains([]string{
+		"provider-unavailable",
+		"provider-permission",
+		"provider-model-unavailable",
+		"authentication-required",
+		"authentication-unknown",
+		"workspace-permission",
+		"session-fence",
+		"invocation-uncertain",
+		"unreconciled-claim",
+		"retry-wait",
+		"maintenance",
+		"identity-unavailable",
+		"transport-unavailable",
+	}, blocker)
+}
+
 func (e *Engine) phaseHealth(ctx context.Context, phase string, launch *Launch, journalID string, timeout int, progress bool) error {
 	err := e.changeHealth(ctx, func(state *workerHealthState) {
 		h := &state.Health
@@ -138,13 +159,13 @@ func (e *Engine) phaseHealth(ctx context.Context, phase string, launch *Launch, 
 		if timeout > 0 {
 			h.DeadlineAt = now + int64(timeout)
 		}
-		if launch != nil {
+		if launch != nil && (progress || !concreteStepBlocker(state.StepBlocker)) {
 			h.ActionKind, h.ActionID, h.TaskID = healthAction(*launch)
 			if progress || h.Blocker == "" || h.Activity == "" {
 				h.Activity = launch.Phase
 			}
 		}
-		if journalID != "" {
+		if journalID != "" && (progress || !concreteStepBlocker(state.StepBlocker)) {
 			h.JournalID = journalID
 		}
 		if progress {
@@ -179,6 +200,9 @@ func (e *Engine) extendInvocationDeadline(ctx context.Context, journalID string,
 
 func (e *Engine) blockHealth(ctx context.Context, blocker string) error {
 	return e.changeHealth(ctx, func(state *workerHealthState) {
+		if blocker == "work-prerequisite" && concreteStepBlocker(state.StepBlocker) {
+			return
+		}
 		h := &state.Health
 		if h.Blocker != blocker || h.BlockedSinceAt == 0 {
 			h.BlockedSinceAt = e.Now().UTC().Unix()
@@ -189,6 +213,9 @@ func (e *Engine) blockHealth(ctx context.Context, blocker string) error {
 
 func (e *Engine) waitingActivity(ctx context.Context, activity string) error {
 	return e.changeHealth(ctx, func(state *workerHealthState) {
+		if concreteStepBlocker(state.StepBlocker) {
+			return
+		}
 		h := &state.Health
 		h.Activity = activity
 		if h.Blocker != "work-prerequisite" || h.BlockedSinceAt == 0 {
@@ -244,7 +271,7 @@ func (e *Engine) finishHealth(ctx context.Context, status Status, stepErr error)
 			h.Phase, h.Activity, blocker = "paused", "paused", "founder-paused"
 		case status.State == "session-pending":
 			h.Phase, h.Activity, blocker = "session", "session", "session-active"
-		case status.State == "blocked":
+		case status.State == "blocked" || (status.State == "idle" && concreteStepBlocker(blocker)):
 			h.Phase = "blocked"
 			if blocker == "" {
 				blocker = "work-prerequisite"
