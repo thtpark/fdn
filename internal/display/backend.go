@@ -108,6 +108,43 @@ func backendListening(ctx context.Context, profile config.Screen) (bool, error) 
 			return true, nil
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		return darwinNetstatListening(ctx, profile, host, port)
+	}
+	return false, nil
+}
+
+// Non-root macOS users cannot see launchd/screensharingd listeners via lsof;
+// netstat inspects the kernel TCP table passively without opening a connection.
+func darwinNetstatListening(ctx context.Context, profile config.Screen, host, port string) (bool, error) {
+	if err := contextError(ctx); err != nil {
+		return false, err
+	}
+	data, err := runTool(ctx, profile, "/usr/sbin/netstat", "-an", "-p", "tcp")
+	if err != nil {
+		if ctxErr := contextError(ctx); ctxErr != nil {
+			return false, ctxErr
+		}
+		return false, nil
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 6 || fields[5] != "LISTEN" {
+			continue
+		}
+		local := fields[3]
+		dot := strings.LastIndexByte(local, '.')
+		if dot <= 0 || dot >= len(local)-1 {
+			continue
+		}
+		listenHost, listenPort := local[:dot], local[dot+1:]
+		if strings.Contains(listenHost, ":") && !strings.HasPrefix(listenHost, "[") {
+			listenHost = "[" + listenHost + "]"
+		}
+		if backendListenerMatches(listenHost+":"+listenPort, host, port) {
+			return true, nil
+		}
+	}
 	return false, nil
 }
 

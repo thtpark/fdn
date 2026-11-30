@@ -169,6 +169,7 @@ type macMonitor struct {
 	X, Y, Width, Height int
 	PixelWidth          int `json:"pixel_width"`
 	PixelHeight         int `json:"pixel_height"`
+	Scale               int `json:"scale"`
 	Primary             bool
 }
 
@@ -211,7 +212,10 @@ func macGeometry(profile config.Screen, screens []macMonitor) (rectangle, bool, 
 		}
 		present = true
 		if profile.Scope != "desktop" {
-			if profile.Width != screen.PixelWidth || profile.Height != screen.PixelHeight || profile.X != screen.X || profile.Y != screen.Y {
+			scale := max(1, screen.Scale)
+			matchesLogical := profile.Width == screen.PixelWidth && profile.Height == screen.PixelHeight
+			matchesScaled := profile.Width == screen.Width*scale && profile.Height == screen.Height*scale
+			if (!matchesLogical && !matchesScaled) || profile.X != screen.X || profile.Y != screen.Y {
 				return rectangle{}, false, domain.Fail(domain.Prerequisite, "native macOS screen geometry changed; reverify the selected backend")
 			}
 			return rectangle{screen.X, screen.Y, screen.Width, screen.Height}, screen.Primary, nil
@@ -232,11 +236,15 @@ function run() {
   var result = [], screens = $.NSScreen.screens;
   for (var i = 0; i < screens.count; i++) {
     var screen = screens.objectAtIndex(i);
-    var id = Number(ObjC.unwrap(screen.deviceDescription.objectForKey('NSScreenNumber')));
-    if (!$.CGDisplayIsActive(id) || !$.CGDisplayIsOnline(id)) continue;
+    var desc = ObjC.deepUnwrap(screen.deviceDescription);
+    var id = Number(desc['NSScreenNumber']);
+    if (!id || !$.CGDisplayIsOnline(id)) continue;
     var b = $.CGDisplayBounds(id);
+    if (b.size.width < 1 || b.size.height < 1) continue;
+    var scale = Math.max(1, Math.round(Number(screen.backingScaleFactor || 1)));
     result.push({id:String(id), X:b.origin.x, Y:b.origin.y, Width:b.size.width, Height:b.size.height,
-      pixel_width:Number($.CGDisplayPixelsWide(id)), pixel_height:Number($.CGDisplayPixelsHigh(id)), Primary:Boolean($.CGDisplayIsMain(id))});
+      pixel_width:Number($.CGDisplayPixelsWide(id)), pixel_height:Number($.CGDisplayPixelsHigh(id)),
+      scale:scale, Primary:Boolean($.CGDisplayIsMain(id))});
   }
   return JSON.stringify(result);
 }`

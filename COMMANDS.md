@@ -1153,7 +1153,13 @@ geometry and configured application IDs; private paths/addresses remain local.
 configured application under the runner account on that screen, held in the
 foreground until app exit or the command timeout/cancellation; cleanup is joined
 before its work slot is released. It accepts an application ID, not arbitrary
-shell commands, and respects existing invocation/session fences. For VNC help,
+shell commands, and respects existing invocation/session fences.
+
+`agent-cli screen open-url URL [--screen SCREEN_ID]` opens an `http://` or
+`https://` URL in a detached graphical browser window on the worker's configured
+screen (without re-acquiring `work.lock`, so coding runs can call it directly)
+and leaves the browser window visible on VNC after the coding invocation exits.
+For VNC help,
 prefer binding application_id in the grant/session so app preparation and cleanup
 share the live session's lifetime instead of running a separate CLI launcher. Use an app per screen when supported;
 unsupported placement must not be represented as screen isolation.
@@ -1236,7 +1242,7 @@ SSH/tmux/VNC/web connection.
 
 | Command | Exact input / result |
 | --- | --- |
-| `agent-cli share show` | `AGENT`; private terminal inventory, selected terminal/screen, selection generation and server observation; Founder/target or currently approved delegate only |
+| `agent-cli share show` | `AGENT`; private terminal inventory, selected terminal/screen, `terminal_backend` (`tmux` or native user-owned `pty`), non-secret `terminal_status`/`screen_status` remediation details (Founder/target only), selection generation and server observation; Founder/target or currently approved delegate only |
 | `agent-cli share sessions` | `AGENT`; Founder/target inspection of current logical viewers and their input lease references |
 | `agent-cli share publish` | Publish this computer's owned terminal capabilities; no task, input or mode authority |
 | `agent-cli share terminal` | `--input FILE`: name, optional workspace_ref and protected; prepare an owner-managed shell and publish its capability, not run a task or connect a viewer |
