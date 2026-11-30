@@ -1539,12 +1539,18 @@ message Go_Sharing {
   Signed updated_at = 8;
   Signed server_observed_at = 9;
   Bool follow_execution = 10;
+  String terminal_backend = 11;
+  String terminal_status = 12;
+  String screen_status = 13;
 }
 
 message Go_SharingPublishRequest {
   String operation_id = 1;
   Signed expected_revision = 2;
   List_Go_Terminal terminals = 3;
+  String terminal_backend = 4;
+  String terminal_status = 5;
+  String screen_status = 6;
 }
 
 message Go_SharingSelectRequest {

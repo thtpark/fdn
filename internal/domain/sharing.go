@@ -23,6 +23,9 @@ type Sharing struct {
 	Terminals         []Terminal `json:"terminals"`
 	TerminalID        string     `json:"terminal_id"`
 	ScreenID          string     `json:"screen_id"`
+	TerminalBackend   string     `json:"terminal_backend,omitempty"`
+	TerminalStatus    string     `json:"terminal_status,omitempty"`
+	ScreenStatus      string     `json:"screen_status,omitempty"`
 	Protected         bool       `json:"protected"`
 	FollowExecution   bool       `json:"follow_execution"`
 	Revision          int64      `json:"revision"`
@@ -33,7 +36,31 @@ type Sharing struct {
 
 type SharingPublishRequest struct {
 	Command
-	Terminals []Terminal `json:"terminals"`
+	Terminals       []Terminal `json:"terminals"`
+	TerminalBackend string     `json:"terminal_backend,omitempty"`
+	TerminalStatus  string     `json:"terminal_status,omitempty"`
+	ScreenStatus    string     `json:"screen_status,omitempty"`
+}
+
+func ValidateSharingPublish(req SharingPublishRequest) error {
+	if err := ValidateTerminals(req.Terminals); err != nil {
+		return err
+	}
+	if req.TerminalBackend != "" && !slices.Contains([]string{"tmux", "pty"}, req.TerminalBackend) {
+		return Fail(Invalid, "terminal backend must be tmux or pty")
+	}
+	for _, item := range []struct {
+		text string
+		name string
+	}{{req.TerminalStatus, "terminal sharing status"}, {req.ScreenStatus, "screen sharing status"}} {
+		if err := CheckText(item.text, item.name, 2048, false); err != nil {
+			return err
+		}
+		if strings.ContainsAny(item.text, "\r\n\t\x1b") {
+			return Fail(Invalid, item.name+" must be a single-line non-secret summary")
+		}
+	}
+	return nil
 }
 
 type SharingSelectRequest struct {

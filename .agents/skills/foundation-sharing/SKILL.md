@@ -33,7 +33,11 @@ Loopback capture backends and requester-local viewers are not peer transports.
 ## Prepare, select and request help
 
 The worker publishes a managed help shell and its current execution-output
-mirror when tmux is available. Additional owner-managed shells use:
+mirror using `tmux` when installed or an in-daemon user-owned PTY multiplexer
+(`terminal_backend: "pty"`) when `tmux` is absent. `share show` also reports
+non-secret `terminal_status` and `screen_status` remediation details to Founder
+and self whenever terminal or screen sharing is unavailable. Additional
+owner-managed shells use:
 
 ```sh
 agent-cli share terminal --input FILE

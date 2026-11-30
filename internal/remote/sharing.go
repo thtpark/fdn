@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,10 +23,13 @@ import (
 )
 
 type sharingPublication struct {
-	Fingerprint  string            `json:"fingerprint"`
-	OperationID  string            `json:"operation_id"`
-	Terminals    []domain.Terminal `json:"terminals"`
-	Acknowledged bool              `json:"acknowledged"`
+	Fingerprint     string            `json:"fingerprint"`
+	OperationID     string            `json:"operation_id"`
+	Terminals       []domain.Terminal `json:"terminals"`
+	TerminalBackend string            `json:"terminal_backend,omitempty"`
+	TerminalStatus  string            `json:"terminal_status,omitempty"`
+	ScreenStatus    string            `json:"screen_status,omitempty"`
+	Acknowledged    bool              `json:"acknowledged"`
 }
 
 type sharingInputRecord struct {
@@ -58,6 +62,45 @@ func (m *Manager) PublishSharing(ctx context.Context) (err error) {
 
 func sharingInputKey(id string) string { return "sharing-input:" + id }
 
+func sanitizeSharingDiagnostic(text string) string {
+	clean := strings.NewReplacer("\r", " ", "\n", " ", "\t", " ", "\x1b", "").Replace(strings.TrimSpace(text))
+	if len(clean) > 1800 {
+		clean = clean[:1800]
+	}
+	return clean
+}
+
+func (m *Manager) cachedScreenStatus(ctx context.Context, c config.Worker) (string, string) {
+	var published screensPublication
+	hasPub, _ := m.State.Get(ctx, "screens-publication", &published)
+	pubCount := len(published.Screens)
+	pubHash := published.Fingerprint
+	if !hasPub {
+		screens, _ := display.Inventory(ctx, c)
+		pubCount = len(screens)
+		_, pubHash = publicScreens(screens)
+	}
+	if pubCount > 0 && pubCount == len(c.Screens) {
+		return "", pubHash
+	}
+	diagKey := screenConfigFingerprint(c) + ":" + pubHash + ":" + string(rune('0'+min(pubCount, 9)))
+	m.screenDiagMu.Lock()
+	if m.screenDiagKey == diagKey && time.Since(m.screenDiagAt) < 30*time.Second {
+		cached := m.screenDiagText
+		m.screenDiagMu.Unlock()
+		return cached, pubHash
+	}
+	m.screenDiagMu.Unlock()
+
+	diag := sanitizeSharingDiagnostic(display.DiagnoseStatus(ctx, c, pubCount))
+	m.screenDiagMu.Lock()
+	m.screenDiagKey = diagKey
+	m.screenDiagAt = time.Now()
+	m.screenDiagText = diag
+	m.screenDiagMu.Unlock()
+	return diag, pubHash
+}
+
 func (m *Manager) publishSharing(ctx context.Context, backend SharingBackend) error {
 	c, err := m.currentConfig()
 	if err != nil {
@@ -70,7 +113,23 @@ func (m *Manager) publishSharing(ctx context.Context, backend SharingBackend) er
 	if err := domain.ValidateTerminals(terminals); err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(terminals)
+	terminalBackend := ""
+	if named, ok := backend.(interface{ ModeName() string }); ok {
+		terminalBackend = named.ModeName()
+	}
+	terminalStatus := ""
+	if inventoryErr != nil && len(terminals) == 0 {
+		terminalStatus = "Terminal sharing could not prepare a user-owned shell (" + string(domain.AsFault(inventoryErr).Code) + "). Check that agent-service runs as the computer's user with a valid login shell or tmux."
+	}
+	screenStatus, screensHash := m.cachedScreenStatus(ctx, c)
+
+	encoded, err := json.Marshal(struct {
+		Terminals       []domain.Terminal
+		TerminalBackend string
+		TerminalStatus  string
+		ScreenStatus    string
+		ScreensHash     string
+	}{terminals, terminalBackend, terminalStatus, screenStatus, screensHash})
 	if err != nil {
 		return err
 	}
@@ -82,7 +141,13 @@ func (m *Manager) publishSharing(ctx context.Context, backend SharingBackend) er
 	}
 	publish := func(proposal *sharingPublication) error {
 		_, err := api.Call[domain.Sharing](ctx, m.Client, "POST", api.Path("agents", m.Client.Credential.AgentID, "sharing"),
-			domain.SharingPublishRequest{Command: domain.Command{OperationID: proposal.OperationID}, Terminals: proposal.Terminals})
+			domain.SharingPublishRequest{
+				Command:         domain.Command{OperationID: proposal.OperationID},
+				Terminals:       proposal.Terminals,
+				TerminalBackend: proposal.TerminalBackend,
+				TerminalStatus:  proposal.TerminalStatus,
+				ScreenStatus:    proposal.ScreenStatus,
+			})
 		if err != nil {
 			return err
 		}
@@ -97,7 +162,14 @@ func (m *Manager) publishSharing(ctx context.Context, backend SharingBackend) er
 	if found && previous.Fingerprint == fingerprint {
 		return inventoryErr
 	}
-	proposal := sharingPublication{Fingerprint: fingerprint, OperationID: domain.NewID("sharing"), Terminals: terminals}
+	proposal := sharingPublication{
+		Fingerprint:     fingerprint,
+		OperationID:     domain.NewID("sharing"),
+		Terminals:       terminals,
+		TerminalBackend: terminalBackend,
+		TerminalStatus:  terminalStatus,
+		ScreenStatus:    screenStatus,
+	}
 	if err := m.State.Put(ctx, "sharing-publication", proposal); err != nil {
 		return err
 	}
