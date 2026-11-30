@@ -154,7 +154,14 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    unapplied tool-disabled interruptions use source-scoped `text-failed` and
    at most three total transient attempts (5/10-second backoff). Inspect attempts
    and retry_at in text_response_blocks; do not renew exhausted budgets or
-   convert old uncertain journals. Unrelated messages/files remain eligible.
+   convert old uncertain journals. From 0.3.73, settled tool-disabled execution/
+   protocol errors attempt bounded local fallback (verified managed binary over a
+   broken `provider_paths` wrapper, provider-default model when an unpinned
+   `--model` fails, or another installed authenticated local provider) and notify
+   Founder/delegates of any auto-recovery; remaining room failures post a
+   non-prompting room notice and unapplied `text-failed` fences auto-unblock when
+   the provider/model/executable signature changes. Unrelated messages/files
+   remain eligible.
 7. Manage private notes through `knowledge put/list/show/history`; use current
    revision, explicit selection/archive and useful consolidation. `inventory
    refresh` is native read-only observation, not a network scan or proof of OS/

@@ -2161,10 +2161,21 @@ start those retries. Explicit runtime reset does not grant an automatic retry.
 `text_response_blocks` exposes attempts, retry_at and the
 original journal. Polling, restart and fresh operation IDs cannot reset the
 budget. A permanent/exhausted source is isolated and sends protected help;
-unrelated messages and file reception can continue. Successful prepared replies
-replay their original decisions, never inference. Tool-enabled execution,
-possibly applied decisions, legacy uncertainty and unproved process cleanup
-retain their existing exact recovery and retry authority.
+unrelated messages and file reception can continue. From 0.3.73, settled
+tool-disabled planning failures (`provider-process-failed` /
+`provider-protocol-error`) first attempt bounded automatic fallback (verified
+managed provider binary when a `provider_paths` override fails, provider-default
+model when an unpinned `--model` flag is rejected, or another installed
+verified-authenticated local provider when unpinned) and notify Founder/current
+project delegates when auto-recovery succeeds. If a room message still enters
+`blocked`, the agent posts one non-prompting room error notice naming the stage
+and next actions, and unapplied `text-failed` fences automatically unblock on
+the next poll once the provider/model/executable signature changes (for example
+via `agent preferences`, `provider update` or `provider_paths` cleanup).
+Successful prepared replies replay their original decisions, never inference.
+Tool-enabled execution, possibly applied decisions, legacy uncertainty and
+unproved process cleanup retain their existing exact recovery and retry
+authority.
 
 When an ai-mode or explicitly invoked controller observes `login-required` or
 `credentials-rejected`, it sends a protected `authentication` message to the

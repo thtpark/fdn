@@ -11,10 +11,19 @@ import (
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/provider"
 )
 
 const permissionKey = "permission-requests"
 const permissionFormat = 1
+
+type PermissionDetails struct {
+	Phase    string
+	Stage    string
+	Provider string
+	Model    string
+	Failure  string
+}
 
 type PermissionRequest struct {
 	FormatVersion int                      `json:"format_version"`
@@ -25,11 +34,36 @@ type PermissionRequest struct {
 	TaskID        string                   `json:"task_id,omitempty"`
 	ActionKey     string                   `json:"action_key"`
 	Requirement   string                   `json:"requirement"`
+	Phase         string                   `json:"phase,omitempty"`
+	Stage         string                   `json:"stage,omitempty"`
+	Provider      string                   `json:"provider,omitempty"`
+	Model         string                   `json:"model,omitempty"`
+	Failure       string                   `json:"failure,omitempty"`
 	State         string                   `json:"state"`
 	CreatedAt     int64                    `json:"created_at"`
 	ExpiresAt     int64                    `json:"expires_at"`
 	Deliveries    []AuthenticationDelivery `json:"deliveries"`
 	Error         *domain.Fault            `json:"error,omitempty"`
+}
+
+func sanitizePermissionDetails(details PermissionDetails) PermissionDetails {
+	out := PermissionDetails{}
+	if len(phaseOutcomes(details.Phase)) != 0 {
+		out.Phase = details.Phase
+	}
+	if provider.ValidFailureStage(details.Stage) {
+		out.Stage = details.Stage
+	}
+	if domain.ValidProvider(details.Provider) {
+		out.Provider = details.Provider
+	}
+	if details.Model != "" && healthModelPattern.MatchString(details.Model) {
+		out.Model = details.Model
+	}
+	if details.Failure == "interrupted" || details.Failure == "reply-rejected" {
+		out.Failure = details.Failure
+	}
+	return out
 }
 
 func permissionContext(actionKey, requirement string) error {
@@ -112,7 +146,52 @@ func permissionMessage(request PermissionRequest) string {
 	case "provider-permission":
 		body += "Inspect agent-cli provider status and agent-cli guide show COMMANDS.md without inference. Required provider/tool or OS permissions must be arranged by an authorized local OS operator using the supported provider/native procedures; there is no generic Foundation OS-permission grant. Do not use inference or login as a permission probe.\n"
 	case "provider-response":
+		details := sanitizePermissionDetails(PermissionDetails{
+			Phase: request.Phase, Stage: request.Stage, Provider: request.Provider, Model: request.Model, Failure: request.Failure,
+		})
+		if details.Phase != "" {
+			body += "Controller phase: " + details.Phase + "\n"
+		}
+		if details.Provider != "" {
+			line := "Provider: " + details.Provider
+			if details.Model != "" {
+				line += " (model " + details.Model + ")"
+			}
+			body += line + "\n"
+		}
+		if details.Stage != "" {
+			body += "Failure stage: " + details.Stage + "\n"
+		}
 		body += "A tool-disabled planning call failed or returned a response that does not match its controller phase. Its original private evidence is retained and was not applied as task approval or execution. Any bounded transient retry allowance is exhausted or unavailable for this source. Unchanged polling, restart or a new work-run operation cannot authorize more inference; unrelated messages and files can continue.\n"
+		switch details.Stage {
+		case string(provider.StageProcessFailed):
+			body += "What happened: the provider CLI or configured wrapper exited with an error before producing a reply (often a rejected --model flag, stale provider_paths override, or provider CLI error).\n"
+			if details.Failure == "interrupted" {
+				body += "Remote recovery (Founder/delegate): inspect agent-cli agent preferences " + request.AgentID + " and agent-cli agent diagnose " + request.AgentID + "; switching to a supported authenticated model/provider with agent-cli agent preferences " + request.AgentID + " --input FILE"
+				if request.TaskID != "" {
+					body += " (or task change " + request.TaskID + " kind provider for task-pinned models)"
+				}
+				body += " automatically unblocks this unapplied call on the next poll.\n"
+			}
+			body += "Host check (local operator): run agent-cli provider status and inspect worker config provider_paths overrides or run agent-cli provider update"
+			if details.Provider != "" {
+				body += " --provider " + details.Provider
+			}
+			body += "; fixing the local provider binary/override also unblocks unapplied text-failed calls automatically.\n"
+		case string(provider.StageProtocol):
+			body += "What happened: the provider CLI emitted output incompatible with Foundation's protocol parser.\n"
+			body += "Recommended action: update the managed provider CLI on the host (agent-cli provider update"
+			if details.Provider != "" {
+				body += " --provider " + details.Provider
+			}
+			body += ") or switch preferred provider with agent-cli agent preferences " + request.AgentID + " --input FILE.\n"
+		case string(provider.StageStalled), string(provider.StageTimeoutStreaming):
+			body += "What happened: the provider timed out during tool-disabled planning (" + details.Stage + ").\n"
+			body += "Recommended action: switch to a faster model with agent-cli agent preferences " + request.AgentID + " --input FILE, or configure planning_model / raise invocation_timeout_seconds on the worker.\n"
+		case string(provider.StageReplyInvalid):
+			body += "What happened: the model returned malformed JSON or an outcome disallowed for this phase.\n"
+			body += "Recommended action: switch to a stronger model with agent-cli agent preferences " + request.AgentID + " --input FILE or authorize a fresh review below.\n"
+		}
 		journal := strings.TrimPrefix(request.ActionKey, "text-response:")
 		if strings.HasPrefix(journal, "invocation_") && domain.ValidOperation(journal) {
 			body += "After native confirmation that the exact owned process tree stopped, an authorized operator can inspect work status text_response_blocks and explicitly authorize a fresh review with agent-cli work recover --journal " + journal + " --acknowledge-stopped. Do not coerce the rejected response or reset execution retry authority.\n"
@@ -136,11 +215,16 @@ func permissionMessage(request PermissionRequest) string {
 }
 
 func (e *Engine) requestPermission(ctx context.Context, c config.Worker, task *domain.Task, actionKey, requirement string) (PermissionRequest, error) {
+	return e.requestPermissionWithDetails(ctx, c, task, actionKey, requirement, PermissionDetails{})
+}
+
+func (e *Engine) requestPermissionWithDetails(ctx context.Context, c config.Worker, task *domain.Task, actionKey, requirement string, details PermissionDetails) (PermissionRequest, error) {
 	e.permissionMu.Lock()
 	defer e.permissionMu.Unlock()
 	if err := permissionContext(actionKey, requirement); err != nil {
 		return PermissionRequest{}, err
 	}
+	details = sanitizePermissionDetails(details)
 	projectID, taskID := "", ""
 	if task != nil {
 		if !domain.ValidOperation(task.ID) || !domain.ValidOperation(task.ProjectID) {
@@ -174,7 +258,9 @@ func (e *Engine) requestPermission(ctx context.Context, c config.Worker, task *d
 	if request.ID == "" || request.State == "resolved" {
 		now := e.Now().UTC().Unix()
 		request = PermissionRequest{FormatVersion: permissionFormat, ID: domain.NewID("permission_request"), AgentID: e.Client.Credential.AgentID,
-			ProjectID: projectID, TaskID: taskID, ActionKey: actionKey, Requirement: requirement, State: "delivery-pending", CreatedAt: now, ExpiresAt: now + domain.AuthenticationRequestTTL,
+			ProjectID: projectID, TaskID: taskID, ActionKey: actionKey, Requirement: requirement,
+			Phase: details.Phase, Stage: details.Stage, Provider: details.Provider, Model: details.Model, Failure: details.Failure,
+			State: "delivery-pending", CreatedAt: now, ExpiresAt: now + domain.AuthenticationRequestTTL,
 			Deliveries: []AuthenticationDelivery{}}
 		if index < 0 {
 			index = len(requests)

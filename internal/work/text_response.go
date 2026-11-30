@@ -22,18 +22,22 @@ type textResponseFenced struct{ error }
 func (failure textResponseFenced) Unwrap() error { return failure.error }
 
 type TextResponseBlock struct {
-	Version    int    `json:"version"`
-	ActionHash string `json:"action_hash"`
-	JournalID  string `json:"journal_id"`
-	Phase      string `json:"phase"`
-	TaskID     string `json:"task_id,omitempty"`
-	State      string `json:"state"`
-	CreatedAt  int64  `json:"created_at"`
-	ResolvedAt int64  `json:"resolved_at,omitempty"`
-	Failure    string `json:"failure,omitempty"`
-	Stage      string `json:"stage,omitempty"`
-	Attempts   int    `json:"attempts,omitempty"`
-	RetryAt    int64  `json:"retry_at,omitempty"`
+	Version           int    `json:"version"`
+	ActionHash        string `json:"action_hash"`
+	JournalID         string `json:"journal_id"`
+	Phase             string `json:"phase"`
+	TaskID            string `json:"task_id,omitempty"`
+	Provider          string `json:"provider,omitempty"`
+	Model             string `json:"model,omitempty"`
+	ProviderSignature string `json:"provider_signature,omitempty"`
+	AutoRecoveredBy   string `json:"auto_recovered_by,omitempty"`
+	State             string `json:"state"`
+	CreatedAt         int64  `json:"created_at"`
+	ResolvedAt        int64  `json:"resolved_at,omitempty"`
+	Failure           string `json:"failure,omitempty"`
+	Stage             string `json:"stage,omitempty"`
+	Attempts          int    `json:"attempts,omitempty"`
+	RetryAt           int64  `json:"retry_at,omitempty"`
 }
 
 func phaseOutcomes(phase string) []string {
@@ -190,51 +194,70 @@ func (e *Engine) textResponseBlocks(ctx context.Context) ([]TextResponseBlock, e
 }
 
 func (e *Engine) textResponseBlocked(ctx context.Context, c config.Worker, launch Launch) error {
+	_, err := e.checkTextResponseFence(ctx, c, launch)
+	return err
+}
+
+func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, launch Launch) (string, error) {
 	hash := textActionHash(launch)
 	var block TextResponseBlock
 	found, err := e.State.Get(ctx, "text-response:"+hash, &block)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !found {
-		return nil
+		return "", nil
 	}
 	if block.Version != textResponseFormat || block.ActionHash != hash || !domain.ValidOperation(block.JournalID) {
-		return domain.Fail(domain.Prerequisite, "unsupported retained text-response fence; preserve state for an authorized operator")
+		return "", domain.Fail(domain.Prerequisite, "unsupported retained text-response fence; preserve state for an authorized operator")
 	}
 	if block.State == "retry-authorized" {
-		return nil
+		return block.AutoRecoveredBy, nil
 	}
 	if block.State == "resolved" {
-		return nil
+		return "", nil
 	}
 	if block.State == "retry-wait" {
 		if block.Failure != "interrupted" || block.Attempts < 1 || block.Attempts >= maxTextAttempts || block.RetryAt <= 0 {
-			return domain.Fail(domain.Prerequisite, "unsupported retained text retry; preserve its original evidence")
+			return "", domain.Fail(domain.Prerequisite, "unsupported retained text retry; preserve its original evidence")
 		}
 		if e.Now().Unix() >= block.RetryAt {
-			return nil
+			return "", nil
 		}
 		deferWorkUntil(ctx, time.Unix(block.RetryAt, 0))
-		return textResponseFenced{domain.Fail(domain.Prerequisite, "tool-disabled planning retry is waiting for its retained backoff")}
+		return "", textResponseFenced{errors.Join(domain.Fail(domain.Prerequisite, "tool-disabled planning retry is waiting for its retained backoff"), e.blockHealth(ctx, "retry-wait"))}
 	}
 	if block.State != "blocked" {
-		return domain.Fail(domain.Prerequisite, "unknown retained text-response fence state")
+		return "", domain.Fail(domain.Prerequisite, "unknown retained text-response fence state")
+	}
+	if unblocked, reason, unblockErr := e.autoUnblockTextResponse(ctx, c, launch, block); unblockErr != nil {
+		return "", unblockErr
+	} else if unblocked {
+		return reason, nil
 	}
 	blocker := "work-prerequisite"
 	if provider.ValidFailureStage(block.Stage) {
 		blocker = block.Stage
 	}
-	_, helpErr := e.requestPermission(ctx, c, launch.Task, "text-response:"+block.JournalID, "provider-response")
-	return textResponseFenced{errors.Join(domain.Fail(domain.Prerequisite, "failed tool-disabled review retained in "+block.JournalID+"; exact local work recover is required before repeating this source"), helpErr, e.blockHealth(ctx, blocker))}
+	failureKind := block.Failure
+	if failureKind == "" {
+		failureKind = "reply-rejected"
+	}
+	_, helpErr := e.requestPermissionWithDetails(ctx, c, launch.Task, "text-response:"+block.JournalID, "provider-response", PermissionDetails{
+		Phase: launch.Phase, Stage: block.Stage, Provider: block.Provider, Model: block.Model, Failure: failureKind,
+	})
+	return "", textResponseFenced{errors.Join(domain.Fail(domain.Prerequisite, "failed tool-disabled review retained in "+block.JournalID+"; exact local work recover is required before repeating this source"), helpErr, e.blockHealth(ctx, blocker))}
 }
 
 func (e *Engine) rejectTextResponse(ctx context.Context, journal *local.Journal, launch Launch, cause error) error {
 	if journal.State != "reply-prepared" {
 		return cause
 	}
-	block := TextResponseBlock{Version: textResponseFormat, ActionHash: textActionHash(launch), JournalID: journal.ID, Phase: launch.Phase,
-		State: "blocked", Stage: string(provider.StageReplyInvalid), CreatedAt: e.Now().UTC().Unix()}
+	block := TextResponseBlock{
+		Version: textResponseFormat, ActionHash: textActionHash(launch), JournalID: journal.ID, Phase: launch.Phase,
+		Provider: journal.Provider, Model: journal.Model,
+		State: "blocked", Stage: string(provider.StageReplyInvalid), CreatedAt: e.Now().UTC().Unix(),
+	}
 	if launch.Task != nil {
 		block.TaskID = launch.Task.ID
 	}
@@ -247,8 +270,11 @@ func (e *Engine) rejectTextResponse(ctx context.Context, journal *local.Journal,
 	if err != nil {
 		return errors.Join(cause, err)
 	}
-	_, helpErr := e.requestPermission(ctx, c, launch.Task, "text-response:"+journal.ID, "provider-response")
-	return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, cause), helpErr)
+	_, helpErr := e.requestPermissionWithDetails(ctx, c, launch.Task, "text-response:"+journal.ID, "provider-response", PermissionDetails{
+		Phase: launch.Phase, Stage: string(provider.StageReplyInvalid), Provider: journal.Provider, Model: journal.Model, Failure: "reply-rejected",
+	})
+	e.postRoomTextFailureNotice(ctx, launch, *journal, string(provider.StageReplyInvalid), true)
+	return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, cause), helpErr, e.blockHealth(ctx, string(provider.StageReplyInvalid)))
 }
 
 func (e *Engine) recoverTextResponse(ctx context.Context, journal *local.Journal) error {

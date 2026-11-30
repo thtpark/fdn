@@ -247,6 +247,13 @@ func (m *Manager) Resolve(name string) (string, error) {
 		}
 		return override, nil
 	}
+	return m.ResolveManaged(name)
+}
+
+func (m *Manager) ResolveManaged(name string) (string, error) {
+	if !domain.ValidProvider(name) {
+		return "", domain.Fail(domain.Invalid, "unsupported provider")
+	}
 	var installed Installed
 	err := config.Read(filepath.Join(m.Config.StateDir, "providers", name, "active.json"), &installed)
 	if os.IsNotExist(err) {
@@ -267,6 +274,24 @@ func (m *Manager) Resolve(name string) (string, error) {
 		return "", domain.Fail(domain.Prerequisite, "managed provider metadata failed validation")
 	}
 	return installed.Path, nil
+}
+
+func (m *Manager) InstalledProviders() []string {
+	var installed []string
+	for _, name := range domain.ProviderNames() {
+		path, err := m.Resolve(name)
+		if err != nil || path == "" {
+			path, err = m.ResolveManaged(name)
+		}
+		if err != nil || path == "" {
+			continue
+		}
+		if info, statErr := os.Stat(path); statErr == nil && !info.IsDir() {
+			installed = append(installed, name)
+		}
+	}
+	slices.Sort(installed)
+	return installed
 }
 
 func (m *Manager) Paths() (map[string]string, error) {
@@ -330,7 +355,20 @@ func (m *Manager) Check(ctx context.Context, name string) (Health, error) {
 	if err != nil {
 		return health, err
 	}
-	health.Path = path
+	return m.checkPath(ctx, name, path)
+}
+
+func (m *Manager) CheckManaged(ctx context.Context, name string) (Health, error) {
+	health := Health{Provider: name, Authentication: "unknown", Models: []string{}}
+	path, err := m.ResolveManaged(name)
+	if err != nil {
+		return health, err
+	}
+	return m.checkPath(ctx, name, path)
+}
+
+func (m *Manager) checkPath(ctx context.Context, name, path string) (Health, error) {
+	health := Health{Provider: name, Path: path, Authentication: "unknown", Models: []string{}}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	output, err := m.capture(ctx, path, "", "--version")
