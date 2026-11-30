@@ -321,7 +321,7 @@ func (e *Engine) sendConversationReply(ctx context.Context, operation string, so
 	return err
 }
 
-func (e *Engine) sendRoomConversationReply(ctx context.Context, operation string, source domain.RoomMessage, reply provider.Reply) error {
+func (e *Engine) sendRoomConversationReply(ctx context.Context, operation string, source domain.RoomMessage, reply provider.Reply, extraFileIDs ...string) error {
 	var retained proposal
 	found, err := e.State.Get(ctx, "proposal:"+operation, &retained)
 	if err != nil {
@@ -351,13 +351,24 @@ func (e *Engine) sendRoomConversationReply(ctx context.Context, operation string
 			return err
 		}
 		actor := e.Client.Credential.AgentID
+		isDirect := source.RoomKind == domain.RoomKindDirect
+		if source.RoomKind == "" && source.RoomID != "" {
+			if room, roomErr := api.Call[domain.MessageRoom](ctx, e.Client, "GET", api.Path("rooms", source.RoomID), nil); roomErr == nil {
+				isDirect = room.Kind == domain.RoomKindDirect
+			}
+		}
+		candidates := append(conversationFileID.FindAllString(request.Body, -1), extraFileIDs...)
 		var attachments []string
-		for _, id := range conversationFileID.FindAllString(request.Body, -1) {
+		for _, id := range candidates {
 			if slices.Contains(attachments, id) || len(attachments) >= domain.MaxAttachments {
 				continue
 			}
 			file, fileErr := api.Call[domain.SharedFile](ctx, e.Client, "GET", api.Path("files", id), nil)
-			if fileErr == nil && file.State == "ready" && (file.OwnerID == actor || file.TeamReadable) && file.TransferTo == "" {
+			if fileErr != nil || file.State != "ready" || file.RegistryID != "" {
+				continue
+			}
+			allowedDirectTransfer := isDirect && file.OwnerID == actor && source.SenderID != "" && source.SenderID != actor && file.TransferTo == source.SenderID
+			if (file.OwnerID == actor || file.TeamReadable) && (file.TransferTo == "" || allowedDirectTransfer) {
 				attachments = append(attachments, id)
 			}
 		}

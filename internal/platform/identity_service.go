@@ -126,6 +126,15 @@ func RenderIdentityServices(o IdentityServiceOptions) (IdentityServicePlan, erro
 		"The installing user owns the whole worker, including its identity keys. Separate processes and state directories organize lifecycle, not isolation from that user's tools. Keep private state/configuration at 0700/0600 and IPC at 0700/0600.",
 		"Installation requires explicit --apply as that user, never sudo, runuser, a system daemon or another account.",
 	}
+	prependBinaryDir := func(binary, basePath string) string {
+		dir := filepath.Clean(filepath.Dir(binary))
+		for _, part := range strings.Split(basePath, ":") {
+			if filepath.Clean(part) == dir {
+				return basePath
+			}
+		}
+		return dir + ":" + basePath
+	}
 	if o.OS == "linux" {
 		quote := func(value string) string { return strconv.Quote(strings.ReplaceAll(value, "%", "%%")) }
 		unit := func(description, binary, configFile, workdir, path string) string {
@@ -137,7 +146,7 @@ func RenderIdentityServices(o IdentityServiceOptions) (IdentityServicePlan, erro
 		plan.Identity = Definition{Path: o.IdentityDefinition, Content: unit("identity", o.IdentityBinary, o.IdentityConfig, o.Home, "/usr/bin:/bin"),
 			Commands: [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", "--now", filepath.Base(o.IdentityDefinition)}}}
 		plan.Worker = Definition{Path: o.WorkerDefinition, Content: unit("tool runner", o.WorkerBinary, o.WorkerConfig, o.WorkerStateDir,
-			filepath.Join(o.Home, ".local", "bin")+":/usr/local/bin:/usr/bin:/bin"),
+			prependBinaryDir(o.WorkerBinary, filepath.Join(o.Home, ".local", "bin")+":/usr/local/bin:/usr/bin:/bin")),
 			Commands: [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", "--now", filepath.Base(o.WorkerDefinition)}}}
 		plan.Notes = append(plan.Notes, "The existing user's systemd manager and bus must already be available. Optional logout persistence is an explicit native prerequisite; installation never enables linger or starts a system user manager as root.")
 		return plan, nil
@@ -158,7 +167,7 @@ func RenderIdentityServices(o IdentityServiceOptions) (IdentityServicePlan, erro
 	plan.Identity = Definition{Path: o.IdentityDefinition, Content: plist("org.foundation.identity."+o.Name, o.IdentityBinary, o.IdentityConfig, o.Home, "/usr/bin:/bin"),
 		Commands: [][]string{{"launchctl", "bootstrap", target, o.IdentityDefinition}}}
 	plan.Worker = Definition{Path: o.WorkerDefinition, Content: plist("org.foundation.runner."+o.Name, o.WorkerBinary, o.WorkerConfig, o.WorkerStateDir,
-		filepath.Join(o.Home, ".local", "bin")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"),
+		prependBinaryDir(o.WorkerBinary, filepath.Join(o.Home, ".local", "bin")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")),
 		Commands: [][]string{{"launchctl", "bootstrap", target, o.WorkerDefinition}}}
 	plan.Notes = append(plan.Notes, "Both macOS services are LaunchAgents in the existing user's GUI domain. A missing login domain is a prerequisite failure, never a reason to create a hidden user or install a system LaunchDaemon.")
 	return plan, nil
