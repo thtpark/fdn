@@ -148,18 +148,23 @@ func (e *Engine) startCodingProgress(parent context.Context, task domain.Task, r
 					windowStartUnix = e.Now().UTC().Unix()
 					continue
 				}
+				if ctx.Err() != nil {
+					return
+				}
 				body := fmt.Sprintf("Still working on @%s (%s elapsed) — @%s is active; I'll post an update once this step finishes.", task.ID, elapsedText, run.ID)
 				if estimatedMinutes > 0 {
 					body = fmt.Sprintf("Still working on @%s (%s elapsed, taking longer than the ~%dm estimate) — @%s is active; I'll post the results once this step finishes.", task.ID, elapsedText, estimatedMinutes, run.ID)
 				}
 				noResponse := false
-				sent, err := commit[domain.RoomMessage](ctx, e, "POST", api.Path("rooms", source.RoomID, "messages"), domain.RoomMessageRequest{
+				writeCtx, writeCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				sent, err := commit[domain.RoomMessage](writeCtx, e, "POST", api.Path("rooms", source.RoomID, "messages"), domain.RoomMessageRequest{
 					Command:         domain.Command{OperationID: opID},
 					Body:            body,
 					Origin:          "ai",
 					ReplyToID:       source.ID,
 					ResponseRequest: &noResponse,
 				})
+				writeCancel()
 				if err == nil && sent.ID != "" {
 					ignoredMessages[sent.ID] = true
 					windowStartUnix = e.Now().UTC().Unix()
@@ -172,12 +177,17 @@ func (e *Engine) startCodingProgress(parent context.Context, task domain.Task, r
 					windowStartUnix = e.Now().UTC().Unix()
 					continue
 				}
+				if ctx.Err() != nil {
+					return
+				}
 				body := fmt.Sprintf("Progress update (@%s, %s elapsed): execution still active.", run.ID, elapsedText)
-				sent, err := commit[domain.Entry](ctx, e, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+				writeCtx, writeCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				sent, err := commit[domain.Entry](writeCtx, e, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
 					Command: domain.Command{OperationID: opID},
 					Kind:    "worklog",
 					Body:    body,
 				})
+				writeCancel()
 				if err == nil && sent.ID != "" {
 					ignoredEntries[sent.ID] = true
 					windowStartUnix = e.Now().UTC().Unix()

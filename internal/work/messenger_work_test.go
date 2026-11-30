@@ -596,12 +596,40 @@ func (p *progressRoomExecutor) Invoke(ctx context.Context, inv provider.Invocati
 			if err != nil {
 				return provider.Reply{}, err
 			}
-		}
-		if p.executionDelay > 0 {
 			select {
 			case <-ctx.Done():
 				return provider.Reply{}, ctx.Err()
 			case <-time.After(p.executionDelay):
+			}
+		} else if launch.RoomMessage != nil {
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				page, err := api.Call[domain.Page[domain.RoomMessage]](ctx, p.agentClient, "GET", api.Path("rooms", launch.RoomMessage.RoomID, "messages")+"?limit=10", nil)
+				if err == nil && slices.ContainsFunc(page.Items, func(m domain.RoomMessage) bool {
+					return strings.Contains(m.Body, "Still working on @")
+				}) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return provider.Reply{}, ctx.Err()
+				case <-time.After(15 * time.Millisecond):
+				}
+			}
+		} else if launch.Task != nil {
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				page, err := api.Call[domain.Page[domain.Entry]](ctx, p.agentClient, "GET", api.Path("tasks", launch.Task.ID, "entries")+"?limit=50", nil)
+				if err == nil && slices.ContainsFunc(page.Items, func(entry domain.Entry) bool {
+					return entry.Kind == "worklog" && strings.Contains(entry.Body, "Progress update (@run_")
+				}) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return provider.Reply{}, ctx.Err()
+				case <-time.After(15 * time.Millisecond):
+				}
 			}
 		}
 		if launch.ConversationID != "" {
