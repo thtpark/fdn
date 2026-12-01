@@ -3,12 +3,22 @@ package display
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/thtpark/fdn/internal/config"
 )
+
+func splitHostPortForTest(t *testing.T, addr string) (string, string, error) {
+	t.Helper()
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, p, nil
+}
 
 // These are pure AX/CF value conversions and the helper's own PID, not display,
 // window, permission, screenshot or login probes.
@@ -44,5 +54,18 @@ function run() {
 	var result struct{ X, Y, Width, Height int }
 	if json.Unmarshal(data, &result) != nil || result.X != 1 || result.Y != 2 || result.Width != 3 || result.Height != 4 {
 		t.Fatal("AX geometry conversion was not proved")
+	}
+}
+
+func TestDarwinKernelTCPListeningObservesLoopbackAndWildcardListenersWithoutConnecting(t *testing.T) {
+	ctx := context.Background()
+	loopback := rfb(t, "RFB 003.889\n")
+	_, port, _ := splitHostPortForTest(t, loopback.address)
+	ok, err := darwinKernelTCPListening(ctx, "127.0.0.1", port)
+	if err != nil || !ok || loopback.accepted.Load() != 0 {
+		t.Fatalf("expected passive kernel TCP match on 127.0.0.1:%s, got ok=%v err=%v accepted=%d", port, ok, err, loopback.accepted.Load())
+	}
+	if wrongHost, err := darwinKernelTCPListening(ctx, "127.0.0.2", port); err != nil || wrongHost {
+		t.Fatalf("expected 127.0.0.2:%s not to match 127.0.0.1 listener, got %v %v", port, wrongHost, err)
 	}
 }
