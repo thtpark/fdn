@@ -218,6 +218,7 @@ func Open(ctx context.Context, c config.Worker, session domain.Session) (io.Read
 	if session.DesktopFallback != (item.public.Scope == "desktop") {
 		return nil, startupError(domain.Fail(domain.Denied, "whole-desktop capture needs the explicit desktop fallback scope; it is not screen isolation"), true)
 	}
+	wakeMacDisplay(ctx, item.profile)
 	conn, banner, err := dialBackend(ctx, item.profile.VNCAddress)
 	if err != nil {
 		return nil, startupError(err, true)

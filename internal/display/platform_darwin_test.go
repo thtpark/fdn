@@ -69,3 +69,48 @@ func TestDarwinKernelTCPListeningObservesLoopbackAndWildcardListenersWithoutConn
 		t.Fatalf("expected 127.0.0.2:%s not to match 127.0.0.1 listener, got %v %v", port, wrongHost, err)
 	}
 }
+
+func TestParseMacConsoleUserOwnedHandlesLockedSleepAndRejectsOtherUsers(t *testing.T) {
+	lockedConsoleSample := `<dictionary> {
+  GID : 20
+  Name : macagent
+  SessionInfo : <array> {
+    0 : <dictionary> {
+      kCGSSessionOnConsoleKey : TRUE
+      kCGSSessionUserIDKey : 501
+      kCGSSessionUserNameKey : macagent
+      kCGSessionLoginDoneKey : TRUE
+    }
+  }
+  UID : 501
+}`
+	if !parseMacConsoleUserOwned([]byte(lockedConsoleSample), 501) {
+		t.Fatal("expected locked/asleep session owned by UID 501 to remain recognized")
+	}
+	if parseMacConsoleUserOwned([]byte(lockedConsoleSample), 502) {
+		t.Fatal("other UID was accepted as console owner")
+	}
+	if parseMacConsoleUserOwned([]byte(lockedConsoleSample), 0) {
+		t.Fatal("root UID was accepted as console owner")
+	}
+	offConsole := `<dictionary> {
+  UID : 501
+  SessionInfo : <array> {
+    0 : <dictionary> {
+      kCGSSessionOnConsoleKey : FALSE
+      kCGSSessionUserIDKey : 501
+      kCGSessionLoginDoneKey : TRUE
+    }
+  }
+}`
+	if parseMacConsoleUserOwned([]byte(offConsole), 501) {
+		t.Fatal("fast-user-switched background session was accepted as on-console")
+	}
+	loginWindowOnly := `<dictionary> {
+  Name : loginwindow
+  UID : 0
+}`
+	if parseMacConsoleUserOwned([]byte(loginWindowOnly), 501) {
+		t.Fatal("logged-out loginwindow was accepted as user session")
+	}
+}

@@ -45,20 +45,14 @@ esac
 	if syscall.Kill(res.PID, 0) != nil {
 		t.Fatalf("expected detached browser process %d to remain alive", res.PID)
 	}
-	envData, err := os.ReadFile(filepath.Join(f.home, "app.env"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(envData), "DISPLAY=:41.0") {
-		t.Fatalf("expected DISPLAY=:41.0 in browser environment, got:\n%s", string(envData))
-	}
-	argsData, err := os.ReadFile(filepath.Join(f.home, "app.args"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(argsData), "https://upwork.com") || !strings.Contains(string(argsData), "--window-size=1280,720") {
-		t.Fatalf("expected URL and screen window size in browser args, got:\n%s", string(argsData))
-	}
+	waitFor(t, func() bool {
+		envData, err := os.ReadFile(filepath.Join(f.home, "app.env"))
+		return err == nil && strings.Contains(string(envData), "DISPLAY=:41.0")
+	})
+	waitFor(t, func() bool {
+		argsData, err := os.ReadFile(filepath.Join(f.home, "app.args"))
+		return err == nil && strings.Contains(string(argsData), "https://upwork.com") && strings.Contains(string(argsData), "--window-size=1280,720")
+	})
 
 	// Verify Apple screensharingd RFB 003.889 banner is normalized to RFB 003.008 on Open.
 	macVNC := rfb(t, "RFB 003.889\n")
