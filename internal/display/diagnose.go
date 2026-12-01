@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/thtpark/fdn/internal/config"
-	"github.com/thtpark/fdn/internal/secure"
 )
 
 // DiagnoseStatus returns a concise, non-secret explanation and concrete setup
@@ -51,7 +49,22 @@ func DiagnoseStatus(ctx context.Context, c config.Worker, publishedCount int) st
 		rect, _, probeErr := probe(diagCtx, profile)
 		if probeErr != nil || rect.Width == 0 || rect.Height == 0 {
 			if runtime.GOOS == "darwin" {
-				issues = append(issues, fmt.Sprintf("Screen %q (%s): macOS display is offline, locked to another console user, or its resolution differs from configured %dx%d in agent.json.", profile.ID, profile.Display, profile.Width, profile.Height))
+				if !macConsoleSessionOwned(diagCtx, profile) {
+					issues = append(issues, fmt.Sprintf("Screen %q (%s): this Mac has no active logged-in GUI console session for the agent's user account (logged out at loginwindow or switched to another macOS user).", profile.ID, profile.Display))
+				} else {
+					actualDesc := "no matching online NSScreen"
+					if data, runErr := runTool(diagCtx, profile, "/usr/bin/osascript", "-l", "JavaScript", "-e", macInventoryScript); runErr == nil {
+						var monitors []macMonitor
+						if json.Unmarshal(data, &monitors) == nil && len(monitors) > 0 {
+							var labels []string
+							for _, m := range monitors {
+								labels = append(labels, fmt.Sprintf("macos:%s (%dx%d)", m.ID, m.PixelWidth, m.PixelHeight))
+							}
+							actualDesc = "detected " + strings.Join(labels, ", ")
+						}
+					}
+					issues = append(issues, fmt.Sprintf("Screen %q (%s): configured %dx%d in agent.json does not match %s.", profile.ID, profile.Display, profile.Width, profile.Height, actualDesc))
+				}
 			} else {
 				issues = append(issues, fmt.Sprintf("Screen %q (%s): X11 display was unreachable or dimensions differed from configured %dx%d; check DISPLAY/xauthority and xrandr.", profile.ID, profile.Display, profile.Width, profile.Height))
 			}
@@ -64,11 +77,10 @@ func DiagnoseStatus(ctx context.Context, c config.Worker, publishedCount int) st
 }
 
 func diagnoseUnconfiguredMac(ctx context.Context) string {
-	console, err := os.Stat("/dev/console")
-	if err != nil || os.Geteuid() == 0 || secure.CheckOwner(console) != nil {
-		return "No screen profile is configured in agent.json, and this user account does not currently own the logged-in macOS GUI console (/dev/console). Log into the Mac desktop as this user, enable Screen Sharing (port 5900 with VNC password), and add a screens entry to agent.json."
-	}
 	probeProfile := config.Screen{Display: "macos:1", VNCAddress: "127.0.0.1:5900"}
+	if !macConsoleSessionOwned(ctx, probeProfile) {
+		return "No screen profile is configured in agent.json, and this user account does not currently own the logged-in macOS GUI console. Log into the Mac desktop as this user, enable Screen Sharing (port 5900 with VNC password), and add a screens entry to agent.json."
+	}
 	vncListening, _ := backendListening(ctx, probeProfile)
 	var monitors []macMonitor
 	if data, runErr := runTool(ctx, probeProfile, "/usr/bin/osascript", "-l", "JavaScript", "-e", macInventoryScript); runErr == nil {
