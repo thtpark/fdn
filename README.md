@@ -591,7 +591,7 @@ grant. Interactive sessions share the local worker lock.
 Authentication through tmux launches the selected provider's login command.
 VNC uses an existing authenticated loopback backend explicitly configured with
 `vnc_address` and `vnc_verified`; the requester needs a trusted `vncviewer`
-(TigerVNC-compatible) on PATH. Clipboard send/receive are disabled. No desktop
+(TigerVNC-compatible) on PATH. Clipboard sync is gated on active input authority. No desktop
 unlock, credential import, or external VNC listener is created.
 
 ```sh

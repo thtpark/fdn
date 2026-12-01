@@ -234,7 +234,7 @@ func browserNewFixture(t *testing.T, edit func(*browserFixture)) *browserFixture
 	var sockets []*websocket.Conn
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/sessions/session-browser":
+		case "/v1/sessions/session-browser", "/v1/sessions/session-browser/access":
 			f.reads.Add(1)
 			w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
 			w.Header().Set("Content-Type", "application/json")
@@ -243,7 +243,25 @@ func browserNewFixture(t *testing.T, edit func(*browserFixture)) *browserFixture
 				_ = json.NewEncoder(w).Encode(api.Envelope{Error: f.readFault})
 				return
 			}
-			body, _ := json.Marshal(f.session)
+			mu.Lock()
+			if r.Method == http.MethodPost && r.URL.Path == "/v1/sessions/session-browser" {
+				var change domain.SessionChange
+				_ = json.NewDecoder(r.Body).Decode(&change)
+				switch change.Action {
+				case "request-input":
+					f.session.InputRequestedBy = f.session.RequesterID
+					f.session.InputGranted = true
+					f.session.Revision++
+				case "revoke-input":
+					f.session.InputRequestedBy = ""
+					f.session.InputGranted = false
+					f.session.InputEpoch++
+					f.session.Revision++
+				}
+			}
+			snapshot := f.session
+			mu.Unlock()
+			body, _ := json.Marshal(snapshot)
 			_ = json.NewEncoder(w).Encode(api.Envelope{OK: true, Data: body})
 		case "/v1/sessions/session-browser/relay/requester":
 			f.dials.Add(1)
@@ -446,13 +464,13 @@ func browserAssertHeaders(t *testing.T, h http.Header, host string) {
 	for name, expected := range map[string]string{
 		"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
 		"Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
-		"Content-Security-Policy": "frame-ancestors 'none'", "Permissions-Policy": "clipboard-read=(), clipboard-write=()",
+		"Content-Security-Policy": "frame-ancestors 'none'", "Permissions-Policy": "clipboard-read=(self), clipboard-write=(self)",
 	} {
 		if !strings.Contains(h.Get(name), expected) {
 			t.Fatalf("missing private browser header %s", name)
 		}
 	}
-	if !strings.Contains(h.Get("Content-Security-Policy"), "connect-src ws://"+host+";") {
+	if !strings.Contains(h.Get("Content-Security-Policy"), "ws://"+host+";") {
 		t.Fatal("WebSocket CSP did not pin the literal host and port")
 	}
 	if !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'none'") {
@@ -560,7 +578,7 @@ func TestBrowserBootstrapAuthorizationHeadersAndPaths(t *testing.T) {
 		if bytes.Contains(body, []byte(r.bootstrap.Query().Get("key"))) || bytes.Contains(body, []byte(r.cookie.Value)) {
 			t.Fatal("bootstrap or cookie secret leaked into static content")
 		}
-		if name == "" && (!bytes.Contains(body, []byte("MPL-2.0")) || !bytes.Contains(body, []byte("Clipboard sharing is disabled"))) {
+		if name == "" && (!bytes.Contains(body, []byte("MPL-2.0")) || !bytes.Contains(body, []byte("clipboard requires active input authority"))) {
 			t.Fatal("viewer omitted its clipboard or noVNC license boundary")
 		}
 		if name == "viewer.js" && !bytes.Contains(body, []byte("wsProtocols: ['binary']")) {
@@ -918,6 +936,28 @@ func TestBrowserPermanentFounderSharingUsesSessionCookieAndRejectsDelegateZeroEx
 		t.Fatalf("permanent Founder sharing cookie set an artificial expiry: %+v", cookies)
 	}
 	r.cookie = cookies[0]
+	if !strings.Contains(r.cookie.String(), "HttpOnly") {
+		t.Fatal("permanent sharing cookie lost HttpOnly")
+	}
+	// Verify Founder in-viewer input request/release endpoints require same-origin + cookie and update state.
+	unauthInput, _ := r.request(t, http.MethodPost, r.base+r.prefix+"input", r.cookieRequest)
+	if unauthInput.StatusCode != http.StatusForbidden {
+		t.Fatalf("input request without Origin was not rejected: %d", unauthInput.StatusCode)
+	}
+	grantResp, grantBody := r.request(t, http.MethodPost, r.base+r.prefix+"input", func(req *http.Request) {
+		r.cookieRequest(req)
+		req.Header.Set("Origin", r.base)
+	})
+	if grantResp.StatusCode != http.StatusOK || !bytes.Contains(grantBody, []byte(`"input_allowed":true`)) || !bytes.Contains(grantBody, []byte(`"can_request_input":true`)) {
+		t.Fatalf("Founder in-viewer input request failed: %d %s", grantResp.StatusCode, grantBody)
+	}
+	relResp, relBody := r.request(t, http.MethodPost, r.base+r.prefix+"release-input", func(req *http.Request) {
+		r.cookieRequest(req)
+		req.Header.Set("Origin", r.base)
+	})
+	if relResp.StatusCode != http.StatusOK || !bytes.Contains(relBody, []byte(`"input_allowed":false`)) {
+		t.Fatalf("Founder in-viewer input release failed: %d %s", relResp.StatusCode, relBody)
+	}
 	socket, wsResp, err := r.dial(t, true, r.base, "relay", "binary")
 	if err != nil {
 		t.Fatalf("permanent Founder sharing WebSocket failed: %v", err)
@@ -1034,14 +1074,14 @@ func TestBrowserBoundsAcceptedHTTPConnections(t *testing.T) {
 	}
 }
 
-func TestBrowserWrapperDisablesClipboardWithoutBundlingNoVNC(t *testing.T) {
+func TestBrowserWrapperGatesClipboardAndInputWithoutBundlingNoVNC(t *testing.T) {
 	for _, fragment := range []string{
-		"import RFB from './assets/core/rfb.js'", "initLogging('none')", "class ClipboardIsolatedRFB extends RFB",
-		"clipboardPasteFrom() {}", "if (event.type === 'clipboard') return false", "['copy', 'cut', 'paste']",
-		"event.preventDefault()", "event.stopImmediatePropagation()", "endpoint.protocol = 'ws:'", "rfb.resizeSession = false",
+		"import RFB from './assets/core/rfb.js'", "initLogging('none')", "canUseClipboard",
+		"rfb.clipboardPasteFrom(bounded)", "toggleSharingInput", "screen-viewport",
+		"endpoint.protocol = 'ws:'", "rfb.resizeSession = false",
 	} {
 		if !strings.Contains(browserScript, fragment) {
-			t.Fatalf("original wrapper omitted clipboard/transport policy: %s", fragment)
+			t.Fatalf("original wrapper omitted clipboard/input/transport policy: %s", fragment)
 		}
 	}
 	for _, forbidden := range []string{"navigator.clipboard", "console.", "http://", "https://", "localStorage", "sessionStorage", "URLSearchParams", "FormData", "XMLHttpRequest", "sendBeacon"} {
@@ -1130,9 +1170,16 @@ class Element {
         this.required = false;
         this.value = '';
         this.textContent = '';
+        this.style = {};
+        this.dataset = {};
+        this.clientWidth = 1440;
+        this.clientHeight = 900;
+        this.scrollLeft = 0;
+        this.scrollTop = 0;
         this.listeners = new Map();
         this.focuses = 0;
     }
+    querySelector() { return null; }
     addEventListener(type, listener) {
         const list = this.listeners.get(type) || [];
         list.push(listener);
@@ -1161,12 +1208,15 @@ class FixtureRFB {
         this.options = options;
         this.listeners = new Map();
         this.sent = [];
+        this.pasted = [];
         this.sendAttempts = 0;
         this.disconnects = 0;
         this.focuses = 0;
         this.blurs = 0;
         this.viewOnly = false;
         this.focusOnClick = true;
+        this._fbWidth = 1470;
+        this._fbHeight = 956;
         globalThis.fixtureRFB = this;
     }
     addEventListener(type, listener) {
@@ -1197,7 +1247,7 @@ class FixtureRFB {
     }
     focus() { this.focuses++; }
     blur() { this.blurs++; }
-    clipboardPasteFrom() { throw new Error('outbound clipboard was not disabled'); }
+    clipboardPasteFrom(text) { this.pasted.push(text); }
 }
 let forbiddenCalls = 0;
 function forbidden() {
@@ -1220,7 +1270,7 @@ async function boot() {
     };
     Object.defineProperty(document, 'cookie', { get: forbidden, set: forbidden });
     const context = vm.createContext({
-        URL, document,
+        URL, document, setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 1,
         addEventListener: (type, listener) => windowEvents.addEventListener(type, listener),
         console: new Proxy({}, { get: () => forbidden }),
         fetch: forbidden, XMLHttpRequest: forbidden, WebSocket: forbidden,
@@ -1248,7 +1298,7 @@ async function boot() {
     expect(rfb.endpoint === 'ws://127.0.0.1:1/viewer/synthetic/relay', 'wrapper changed the pinned RFB URL');
     expect(rfb.options.credentials === undefined && rfb.sent.length === 0, 'wrapper supplied credentials without a human request');
     expect(context.loggingQuiet === true, 'wrapper left noVNC logging enabled');
-    const run = { rfb, elements, documentEvents, windowEvents, form: elements.get('credentials-form') };
+    const run = { rfb, elements, documentEvents, windowEvents, context, form: elements.get('credentials-form') };
     cleared(run);
     return run;
 }
@@ -1289,16 +1339,28 @@ function submit(run, requested) {
     expect(!run.elements.get('status').textContent.includes('synthetic-human-') && !run.rfb.endpoint.includes('synthetic-human-'), 'credential value reached metadata or a URL');
     return sent;
 }
-function clipboard(run) {
-    let received = false;
-    run.rfb.addEventListener('clipboard', () => { received = true; });
+function clipboardBlocked(run) {
+    const before = run.rfb.pasted.length;
+    run.rfb.dispatchEvent({ type: 'clipboard', detail: { text: 'blocked remote clipboard' } });
+    expect(run.elements.get('clipboard-text').value === '', 'inbound clipboard leaked while viewOnly or unauthenticated');
+    run.documentEvents.emit('paste', { clipboardData: { getData: () => 'blocked local paste' } });
+    expect(run.context.__fdnPasteClipboard('blocked host paste') === false, 'host clipboard paste bypassed viewOnly');
+    expect(run.rfb.pasted.length === before, 'outbound clipboard sent while viewOnly or unauthenticated');
+    expect(run.elements.get('toggle-clipboard').disabled, 'clipboard toggle enabled while viewOnly');
+}
+function clipboardActive(run) {
+    expect(!run.elements.get('toggle-clipboard').disabled, 'clipboard toggle remained disabled after interactive connect');
     run.rfb.dispatchEvent({ type: 'clipboard', detail: { text: 'synthetic remote clipboard' } });
-    expect(!received, 'inbound clipboard reached a listener');
-    run.rfb.clipboardPasteFrom('synthetic local clipboard');
-    for (const type of ['copy', 'cut', 'paste']) {
-        const event = run.documentEvents.emit(type);
-        expect(event.defaultPrevented && event.immediateStopped, 'browser clipboard event was not blocked');
-    }
+    expect(run.elements.get('clipboard-text').value === 'synthetic remote clipboard', 'inbound clipboard was not captured');
+    const pasteEvent = run.documentEvents.emit('paste', { clipboardData: { getData: () => 'synthetic local paste' } });
+    expect(pasteEvent.defaultPrevented && run.rfb.pasted.at(-1) === 'synthetic local paste', 'DOM paste did not forward to RFB');
+    expect(run.context.__fdnPasteClipboard('synthetic host paste') === true && run.rfb.pasted.at(-1) === 'synthetic host paste', 'host paste hook did not forward to RFB');
+    run.elements.get('zoom-mode').emit('click');
+    expect(run.elements.get('screen-viewport').style.width === '1470px' && run.elements.get('screen-viewport').style.height === '956px', '1:1 mode did not size viewport to real framebuffer dimensions');
+    run.elements.get('zoom-in').emit('click');
+    expect(run.elements.get('screen-viewport').style.width === '1838px', 'zoom-in did not scale viewport');
+    run.elements.get('zoom-mode').emit('click');
+    expect(run.elements.get('screen-viewport').style.width === '100%', 'zoom reset did not return to Fit');
 }
 
 for (const requested of [['password'], ['username', 'password'], ['target', 'password'], ['username', 'target', 'password'], ['target']]) {
@@ -1319,7 +1381,7 @@ for (const requested of [['password'], ['username', 'password'], ['target', 'pas
     run.rfb.dispatchEvent({ type: 'connect' });
     cleared(run);
     expect(!run.rfb.viewOnly && run.rfb.focusOnClick && run.rfb.focuses > 0, 'authenticated viewer did not restore interactive input');
-    clipboard(run);
+    clipboardActive(run);
 }
 
 {
@@ -1373,7 +1435,7 @@ for (const requested of [undefined, null, [], {}, ['token'], ['__proto__'], ['pa
     for (const type of ['keydown', 'keypress', 'keyup']) {
         expect(run.form.emit(type).propagationStopped, 'credential keystroke could propagate to the remote screen');
     }
-    clipboard(run);
+    clipboardBlocked(run);
     expect(!run.rfb.endpoint.includes(values.password), 'credential changed the transport URL');
 }
 expect(forbiddenCalls === 0, 'credential handling attempted out-of-band communication, storage or logging');

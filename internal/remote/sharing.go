@@ -487,7 +487,7 @@ func (m *Manager) sharingControl(ctx context.Context, backend SharingBackend, c 
 		}
 		result = errors.Join(result, cleanupErr, slot.Close())
 	}()
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		current, err := api.Call[domain.Session](ctx, m.Client, "GET", api.Path("sessions", session.ID), nil)

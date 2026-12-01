@@ -44,13 +44,13 @@ func BridgeReadOnlyVNC(ctx context.Context, viewer, backend io.ReadWriteCloser) 
 // LastRect updates. Other security types (including encrypted transports) and
 // unparseable extensions fail closed. Only pixel formats, filtered encodings
 // and framebuffer requests reach the backend unconditionally; ClientInit is
-// always shared. Before each complete keyboard/pointer event is written,
-// inputAllowed must return true. A nil callback denies input. The caller owns
-// callback synchronization and authority; the callback must return promptly and
-// must not derive approval from UI flags. Revocation cannot retract events
-// already being written.
-// Clipboard messages are discarded in both directions. Desktop-resize and power
-// requests are always discarded; unknown client messages fail.
+// always shared. Before each complete keyboard, pointer or clipboard message is
+// forwarded, inputAllowed must return true. A nil callback denies input and
+// clipboard. The caller owns callback synchronization and authority; the
+// callback must return promptly and must not derive approval from UI flags.
+// Revocation cannot retract events already being written.
+// Desktop-resize and power requests are always discarded; unknown client
+// messages fail.
 //
 // Framebuffer requests are serialized to keep pixel-format changes unambiguous;
 // unsolicited/continuous updates are unsupported. Limits are 16,384 per screen
@@ -112,7 +112,7 @@ func bridgeFilteredVNC(ctx context.Context, viewer, backend io.ReadWriteCloser, 
 		}
 		pumps := make(chan error, 2)
 		go func() { pumps <- readOnlyVNCClient(workCtx, viewer, backend, state, inputAllowed) }()
-		go func() { pumps <- readOnlyVNCServer(viewer, backend, state) }()
+		go func() { pumps <- readOnlyVNCServer(viewer, backend, state, inputAllowed) }()
 		first := readOnlyVNCError(<-pumps)
 		cancel()
 		_ = closeBoth()
@@ -604,7 +604,7 @@ func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer,
 				}
 			}
 		case 6:
-			if err := readOnlyVNCCutText(viewer); err != nil {
+			if err := readOnlyVNCCutText(backend, viewer, 6, inputAllowed); err != nil {
 				return err
 			}
 		case 250:
@@ -688,7 +688,7 @@ func readOnlyVNCEncodings(dst io.Writer, src io.Reader) error {
 	return readOnlyVNCWrite(dst, message)
 }
 
-func readOnlyVNCCutText(src io.Reader) error {
+func readOnlyVNCCutText(dst io.Writer, src io.Reader, kind byte, inputAllowed func() bool) error {
 	var header [7]byte
 	if err := readOnlyVNCRead(src, header[:]); err != nil {
 		return err
@@ -697,10 +697,25 @@ func readOnlyVNCCutText(src io.Reader) error {
 	if size > readOnlyVNCMaxText {
 		return domain.Fail(domain.Invalid, "read-only VNC clipboard exceeds limit or uses an unsupported extension")
 	}
-	return readOnlyVNCCopy(io.Discard, src, int64(size))
+	payload := make([]byte, int(size))
+	if err := readOnlyVNCRead(src, payload); err != nil {
+		clear(payload)
+		return err
+	}
+	defer clear(payload)
+	if inputAllowed != nil && inputAllowed() {
+		var wire [8]byte
+		wire[0] = kind
+		binary.BigEndian.PutUint32(wire[4:8], size)
+		if err := readOnlyVNCWrite(dst, wire[:]); err != nil {
+			return err
+		}
+		return readOnlyVNCWrite(dst, payload)
+	}
+	return nil
 }
 
-func readOnlyVNCServer(viewer io.Writer, backend io.Reader, state *readOnlyVNCState) error {
+func readOnlyVNCServer(viewer io.Writer, backend io.Reader, state *readOnlyVNCState, inputAllowed func() bool) error {
 	for {
 		var kind [1]byte
 		if _, err := io.ReadFull(backend, kind[:]); err != nil {
@@ -732,7 +747,7 @@ func readOnlyVNCServer(viewer io.Writer, backend io.Reader, state *readOnlyVNCSt
 				return err
 			}
 		case 3:
-			if err := readOnlyVNCCutText(backend); err != nil {
+			if err := readOnlyVNCCutText(viewer, backend, 3, inputAllowed); err != nil {
 				return err
 			}
 		case 250:

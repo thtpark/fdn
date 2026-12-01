@@ -40,7 +40,7 @@ type BrowserOptions struct {
 const (
 	browserIdleTimeout      = 2 * time.Minute
 	browserHandshakeTimeout = 10 * time.Second
-	browserFrameLimit       = 64 << 10
+	browserFrameLimit       = 256 << 10
 	browserInputLimit       = 64 << 20
 	browserOutputLimit      = 1 << 30
 	browserAssetLimit       = 4 << 20
@@ -50,7 +50,7 @@ const (
 
 // AttachBrowserVNC serves one human browser connection until disconnect, idle
 // timeout, session expiry or cancellation. Address defaults to 127.0.0.1:0.
-// Idle timeout is two minutes; client messages are limited to 64 KiB and total
+// Idle timeout is two minutes; client messages are limited to 256 KiB and total
 // session input/output to 64 MiB/1 GiB respectively.
 // The caller must supply an explicitly authorized human diagnostic terminal:
 // ONLY that writer receives the secret, one-use bootstrap URL. Never send it to
@@ -66,7 +66,7 @@ const (
 // Files and every ancestor must be real, root/current-user owned and not
 // group/other writable. Symlink-based distribution layouts are not supported.
 // noVNC remains separately installed MPL-2.0 software, not vendored or modified
-// by this original wrapper. Clipboard integration is disabled in both directions.
+// by this original wrapper. Clipboard sync is gated on active input authority.
 // Requested VNC endpoint credentials are entered only in the human browser and
 // passed directly to noVNC's RFB authentication, never to an HTTP form endpoint,
 // URL, storage or Foundation metadata. The form is cleared before handoff and on
@@ -174,7 +174,7 @@ func AttachBrowserVNC(ctx context.Context, client *api.Client, sessionID string,
 			err = errors.Join(err, domain.Fail(domain.Unavailable, "browser VNC loopback server failed"))
 		}
 	}()
-	if _, writeErr := fmt.Fprintf(diagnostic, "Open this one-use URL ONLY in the authorized human browser:\nhttp://%s/bootstrap?key=%s\nUse the same literal loopback host and port for SSH forwarding; clipboard sharing is disabled.\n", a.host, secrets[0]); writeErr != nil {
+	if _, writeErr := fmt.Fprintf(diagnostic, "Open this one-use URL ONLY in the authorized human browser:\nhttp://%s/bootstrap?key=%s\nUse the same literal loopback host and port for SSH forwarding; clipboard sync requires active input authority.\n", a.host, secrets[0]); writeErr != nil {
 		return domain.Fail(domain.Unavailable, "could not write browser VNC human diagnostics")
 	}
 	secrets = nil
@@ -237,7 +237,7 @@ func (a *browserAttachment) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	h.Set("Permissions-Policy", "clipboard-read=(), clipboard-write=(), camera=(), microphone=(), geolocation=(), display-capture=()")
+	h.Set("Permissions-Policy", "clipboard-read=(self), clipboard-write=(self), camera=(), microphone=(), geolocation=(), display-capture=()")
 	connect := "ws://" + a.host
 	if a.sharing {
 		connect = "'self' " + connect
@@ -268,7 +268,8 @@ func (a *browserAttachment) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sharingClose := a.sharing && r.Method == http.MethodDelete && r.URL.Path == a.prefix+"connection"
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && !sharingClose {
+	sharingInput := a.sharing && r.Method == http.MethodPost && (r.URL.Path == a.prefix+"input" || r.URL.Path == a.prefix+"release-input")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !sharingClose && !sharingInput {
 		h.Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -300,6 +301,49 @@ func (a *browserAttachment) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.finish(nil)
 		return
 	}
+	if sharingInput {
+		if len(origins) != 1 {
+			http.Error(w, "same-origin sharing input control required", http.StatusForbidden)
+			return
+		}
+		if !a.permanent {
+			http.Error(w, "only Founder may request or release input", http.StatusForbidden)
+			return
+		}
+		current, err := api.Call[domain.Session](r.Context(), a.client, "GET", api.Path("sessions", a.sessionID), nil)
+		if err != nil {
+			http.Error(w, "current sharing session could not be inspected", http.StatusForbidden)
+			return
+		}
+		if rel == "input" {
+			if !current.InputGranted && current.InputRequestedBy == "" {
+				op := "input_" + domain.Hash(fmt.Sprintf("%s:%d:req", current.ID, current.InputEpoch))
+				current, err = api.Call[domain.Session](r.Context(), a.client, "POST", api.Path("sessions", a.sessionID),
+					domain.SessionChange{Command: domain.Command{OperationID: op, ExpectedRevision: current.Revision}, Action: "request-input"})
+				if err != nil {
+					fault := domain.AsFault(err)
+					http.Error(w, fault.Message, domain.HTTPStatus(fault))
+					return
+				}
+			}
+		} else {
+			if current.InputGranted || current.InputRequestedBy != "" {
+				op := "input_" + domain.Hash(fmt.Sprintf("%s:%d:rel", current.ID, current.InputEpoch))
+				current, err = api.Call[domain.Session](r.Context(), a.client, "POST", api.Path("sessions", a.sessionID),
+					domain.SessionChange{Command: domain.Command{OperationID: op, ExpectedRevision: current.Revision}, Action: "revoke-input"})
+				if err != nil {
+					fault := domain.AsFault(err)
+					http.Error(w, fault.Message, domain.HTTPStatus(fault))
+					return
+				}
+			}
+		}
+		h.Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"input_allowed":%t,"input_requested":%t,"can_request_input":%t}`,
+			current.InputGranted, current.InputRequestedBy != "", a.permanent)
+		a.touch()
+		return
+	}
 	if rel == "state" {
 		session, err := api.Call[domain.Session](r.Context(), a.client, "GET", api.Path("sessions", a.sessionID, "access"), nil)
 		if err != nil {
@@ -308,7 +352,9 @@ func (a *browserAttachment) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		h.Set("Content-Type", "application/json")
 		allowed := !session.Sharing() || session.InputGranted
-		if _, err := fmt.Fprintf(w, `{"input_allowed":%t}`, allowed); err != nil {
+		requested := session.Sharing() && session.InputRequestedBy != ""
+		canRequest := session.Sharing() && a.permanent
+		if _, err := fmt.Fprintf(w, `{"input_allowed":%t,"input_requested":%t,"can_request_input":%t}`, allowed, requested, canRequest); err != nil {
 			a.finish(domain.Fail(domain.Unavailable, "sharing input status could not be delivered"))
 		}
 		a.touch()
@@ -707,41 +753,49 @@ func checkBrowserAsset(file *os.File, directory bool) error {
 }
 
 const browserPage = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,user-scalable=yes">
 <title>Foundation private VNC</title><link rel="stylesheet" href="viewer.css"><script type="module" src="viewer.js"></script></head>
-<body><header><span id="status" role="status">Loading trusted, locally installed noVNC...</span><button id="disconnect" type="button">Disconnect</button></header>
+<body><header><span id="status" role="status">Loading trusted, locally installed noVNC...</span><div id="toolbar"><button id="toggle-input" type="button" hidden>Enable input</button><button id="toggle-clipboard" type="button" disabled>Clipboard</button><button id="zoom-out" type="button" title="Zoom out">-</button><button id="zoom-mode" type="button" title="Toggle Fit / 1:1">Fit</button><button id="zoom-in" type="button" title="Zoom in">+</button><a id="license-link" href="assets/LICENSE.txt" target="_blank" rel="noopener noreferrer" title="noVNC is separately installed MPL-2.0 software">MPL-2.0</a><button id="disconnect" type="button">Disconnect</button></div></header>
+<section id="clipboard-panel" hidden><textarea id="clipboard-text" rows="3" maxlength="60000" autocomplete="off" spellcheck="false" placeholder="Clipboard syncs when input is active. Paste or type text here to send to remote, or copy text received from remote."></textarea><div id="clipboard-actions"><button id="clipboard-send" type="button">Send to remote</button><button id="clipboard-clear" type="button">Clear</button><button id="clipboard-close" type="button">Done</button></div></section>
 <form id="credentials-form" method="post" autocomplete="off" aria-labelledby="credentials-title" hidden>
 <h2 id="credentials-title">VNC endpoint authentication</h2>
-<p>Type only the requested VNC credentials here. They are sent through this authorized VNC connection; clipboard sharing remains disabled.</p>
+<p>Type only the requested VNC credentials here. They are sent through this authorized VNC connection; clipboard requires active input authority.</p>
 <label id="credential-username-label" hidden>Username <input id="credential-username" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096" disabled></label>
 <label id="credential-target-label" hidden>Target <input id="credential-target" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096" disabled></label>
 <label id="credential-password-label" hidden>Password <input id="credential-password" type="password" autocomplete="off" maxlength="4096" disabled></label>
 <div><button id="credential-submit" type="submit" disabled>Authenticate</button> <button id="credential-cancel" type="button">Cancel</button></div></form>
-<main id="screen"></main><footer>Clipboard sharing is disabled. noVNC is separately installed MPL-2.0 software; its source and notice obligations remain with that installation. <a href="assets/LICENSE.txt" target="_blank" rel="noopener noreferrer">Installed license</a></footer></body></html>`
+<main id="screen"><div id="screen-viewport"></div></main></body></html>`
 
 const browserScript = `import RFB from './assets/core/rfb.js';
 import { initLogging } from './assets/core/util/logging.js';
 initLogging('none');
 
-// This original UI has no clipboard controls or browser clipboard integration.
-class ClipboardIsolatedRFB extends RFB {
-    clipboardPasteFrom() {}
-    dispatchEvent(event) {
-        if (event.type === 'clipboard') return false;
-        return super.dispatchEvent(event);
-    }
-}
-for (const type of ['copy', 'cut', 'paste']) {
-    document.addEventListener(type, event => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-    }, { capture: true });
-}
+const MAX_CLIPBOARD_LENGTH = 60000;
 const status = document.getElementById('status');
+const screenContainer = document.getElementById('screen');
+const viewport = document.getElementById('screen-viewport');
+const toggleInputBtn = document.getElementById('toggle-input');
+const toggleClipboardBtn = document.getElementById('toggle-clipboard');
+const zoomOutBtn = document.getElementById('zoom-out');
+const zoomModeBtn = document.getElementById('zoom-mode');
+const zoomInBtn = document.getElementById('zoom-in');
+const clipboardPanel = document.getElementById('clipboard-panel');
+const clipboardText = document.getElementById('clipboard-text');
+const clipboardSend = document.getElementById('clipboard-send');
+const clipboardClear = document.getElementById('clipboard-clear');
+const clipboardClose = document.getElementById('clipboard-close');
 const credentialForm = document.getElementById('credentials-form');
 const credentialSubmit = document.getElementById('credential-submit');
 const credentialFields = new Map(['username', 'target', 'password'].map(type => [type, document.getElementById('credential-' + type)]));
 let requestedCredentials = [];
+
+function postHostMessage(payload) {
+    const bridge = globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers.fdnViewer;
+    if (bridge && typeof bridge.postMessage === 'function') {
+        try { bridge.postMessage(payload); } catch {}
+    }
+}
+
 function clearCredentials() {
     requestedCredentials = [];
     credentialForm.hidden = true;
@@ -753,18 +807,195 @@ function clearCredentials() {
         document.getElementById('credential-' + type + '-label').hidden = true;
     }
 }
+function resetClipboardUI() {
+    clipboardPanel.hidden = true;
+    clipboardText.value = '';
+    toggleClipboardBtn.disabled = true;
+}
 clearCredentials();
+resetClipboardUI();
 for (const type of ['keydown', 'keypress', 'keyup']) {
     credentialForm.addEventListener(type, event => event.stopPropagation());
+    clipboardPanel.addEventListener(type, event => event.stopPropagation());
 }
 const endpoint = new URL('relay', import.meta.url);
 endpoint.protocol = 'ws:';
 try {
     const sharing = !!(document.documentElement && document.documentElement.dataset && document.documentElement.dataset.sharing === 'true');
     let accessTimer = null;
+    let sizeTimer = null;
     let rfb;
+    let connected = false;
     let requesterClosed = false;
     let failureMessage = '';
+    let inputAllowedState = !sharing;
+    let inputRequestedState = false;
+    let canRequestInputState = false;
+    let fitMode = true;
+    let zoomScale = 1;
+    let fbWidth = 0;
+    let fbHeight = 0;
+
+    const canUseClipboard = () => Boolean(rfb && connected && !rfb.viewOnly && credentialForm.hidden && !requesterClosed);
+
+    const syncClipboardControls = () => {
+        const active = canUseClipboard();
+        toggleClipboardBtn.disabled = !active;
+        if (!active) {
+            clipboardPanel.hidden = true;
+            clipboardText.value = '';
+        }
+    };
+
+    const sendClipboardToRemote = text => {
+        if (!canUseClipboard() || typeof text !== 'string' || text.length === 0) return false;
+        const bounded = text.length > MAX_CLIPBOARD_LENGTH ? text.slice(0, MAX_CLIPBOARD_LENGTH) : text;
+        clipboardText.value = bounded;
+        rfb.clipboardPasteFrom(bounded);
+        return true;
+    };
+
+    const readFramebufferSize = () => {
+        const canvas = viewport.querySelector ? viewport.querySelector('canvas') : null;
+        const w = (canvas && canvas.width > 0) ? canvas.width : (rfb && rfb._fbWidth > 0 ? rfb._fbWidth : 0);
+        const h = (canvas && canvas.height > 0) ? canvas.height : (rfb && rfb._fbHeight > 0 ? rfb._fbHeight : 0);
+        if (w > 0 && h > 0 && (w !== fbWidth || h !== fbHeight)) {
+            fbWidth = w;
+            fbHeight = h;
+            postHostMessage({ type: 'framebufferSize', width: w, height: h });
+            applyViewportLayout();
+        }
+    };
+
+    const applyViewportLayout = () => {
+        if (!viewport.style) return;
+        if (fitMode && zoomScale === 1) {
+            viewport.style.width = '100%';
+            viewport.style.height = '100%';
+            zoomModeBtn.textContent = 'Fit';
+        } else if (!fitMode && fbWidth > 0 && fbHeight > 0) {
+            viewport.style.width = Math.max(64, Math.round(fbWidth * zoomScale)) + 'px';
+            viewport.style.height = Math.max(64, Math.round(fbHeight * zoomScale)) + 'px';
+            zoomModeBtn.textContent = zoomScale === 1 ? '1:1' : Math.round(zoomScale * 100) + '%';
+        } else {
+            const baseW = (screenContainer.clientWidth || fbWidth || 1280);
+            const baseH = (screenContainer.clientHeight || fbHeight || 800);
+            viewport.style.width = Math.max(64, Math.round(baseW * zoomScale)) + 'px';
+            viewport.style.height = Math.max(64, Math.round(baseH * zoomScale)) + 'px';
+            zoomModeBtn.textContent = Math.round(zoomScale * 100) + '%';
+        }
+        if (rfb) rfb.scaleViewport = true;
+    };
+
+    const setZoom = (nextScale, nextFit) => {
+        fitMode = nextFit;
+        let clamped = Math.min(5, Math.max(0.5, nextScale));
+        if (Math.abs(clamped - 1) < 0.04) clamped = 1;
+        zoomScale = clamped;
+        applyViewportLayout();
+    };
+
+    zoomInBtn.addEventListener('click', () => setZoom(zoomScale * 1.25, fitMode));
+    zoomOutBtn.addEventListener('click', () => setZoom(zoomScale / 1.25, fitMode));
+    zoomModeBtn.addEventListener('click', () => {
+        if (zoomScale !== 1) setZoom(1, true);
+        else setZoom(1, !fitMode);
+    });
+    addEventListener('resize', () => { if (fitMode && zoomScale !== 1) applyViewportLayout(); });
+
+    let pinchDistance = 0;
+    let pinchMidX = 0;
+    let pinchMidY = 0;
+    let panLastX = 0;
+    let panLastY = 0;
+    let singlePanning = false;
+    screenContainer.addEventListener('touchstart', event => {
+        const touches = event.touches;
+        if (!touches) return;
+        if (touches.length >= 2) {
+            event.preventDefault();
+            event.stopPropagation();
+            singlePanning = false;
+            const dx = touches[0].clientX - touches[1].clientX;
+            const dy = touches[0].clientY - touches[1].clientY;
+            pinchDistance = Math.hypot(dx, dy);
+            pinchMidX = (touches[0].clientX + touches[1].clientX) / 2;
+            pinchMidY = (touches[0].clientY + touches[1].clientY) / 2;
+        } else if (touches.length === 1 && (!rfb || rfb.viewOnly) && (zoomScale > 1 || !fitMode)) {
+            singlePanning = true;
+            panLastX = touches[0].clientX;
+            panLastY = touches[0].clientY;
+        }
+    }, { capture: true });
+    screenContainer.addEventListener('touchmove', event => {
+        const touches = event.touches;
+        if (!touches) return;
+        if (touches.length >= 2 && pinchDistance > 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            const dx = touches[0].clientX - touches[1].clientX;
+            const dy = touches[0].clientY - touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            const midX = (touches[0].clientX + touches[1].clientX) / 2;
+            const midY = (touches[0].clientY + touches[1].clientY) / 2;
+            if (dist > 4) {
+                const prevZoom = zoomScale;
+                const nextZoom = Math.min(5, Math.max(1, zoomScale * (dist / pinchDistance)));
+                setZoom(nextZoom, fitMode);
+                const factor = zoomScale / (prevZoom || 1);
+                screenContainer.scrollLeft = (screenContainer.scrollLeft + pinchMidX) * factor - midX;
+                screenContainer.scrollTop = (screenContainer.scrollTop + pinchMidY) * factor - midY;
+                pinchDistance = dist;
+                pinchMidX = midX;
+                pinchMidY = midY;
+            }
+        } else if (singlePanning && touches.length === 1 && (!rfb || rfb.viewOnly)) {
+            event.preventDefault();
+            event.stopPropagation();
+            screenContainer.scrollLeft -= (touches[0].clientX - panLastX);
+            screenContainer.scrollTop -= (touches[0].clientY - panLastY);
+            panLastX = touches[0].clientX;
+            panLastY = touches[0].clientY;
+        }
+    }, { capture: true });
+    const endTouchGesture = event => {
+        if (pinchDistance > 0) {
+            event.stopPropagation();
+            if (!event.touches || event.touches.length < 2) pinchDistance = 0;
+        }
+        singlePanning = false;
+    };
+    screenContainer.addEventListener('touchend', endTouchGesture, { capture: true });
+    screenContainer.addEventListener('touchcancel', endTouchGesture, { capture: true });
+
+    toggleClipboardBtn.addEventListener('click', () => {
+        if (!canUseClipboard()) return;
+        clipboardPanel.hidden = !clipboardPanel.hidden;
+        if (!clipboardPanel.hidden) clipboardText.focus();
+        else if (rfb) rfb.focus();
+    });
+    clipboardSend.addEventListener('click', event => {
+        if (!event.isTrusted) return;
+        if (sendClipboardToRemote(clipboardText.value)) {
+            status.textContent = 'Clipboard sent to remote.';
+            clipboardPanel.hidden = true;
+            if (rfb) rfb.focus();
+        }
+    });
+    clipboardClear.addEventListener('click', () => { clipboardText.value = ''; });
+    clipboardClose.addEventListener('click', () => {
+        clipboardPanel.hidden = true;
+        if (rfb && !rfb.viewOnly) rfb.focus();
+    });
+    document.addEventListener('paste', event => {
+        if (!canUseClipboard() || !clipboardPanel.hidden) return;
+        const text = event.clipboardData && typeof event.clipboardData.getData === 'function' ? event.clipboardData.getData('text/plain') : '';
+        if (text) {
+            event.preventDefault();
+            sendClipboardToRemote(text);
+        }
+    });
+
     const loadAccess = async (path = 'state', method = 'GET') => {
         const response = await fetch(new URL(path, import.meta.url), { method, credentials: 'same-origin', cache: 'no-store' });
         if (!response.ok) throw new Error('input authority unavailable');
@@ -773,45 +1004,117 @@ try {
         if (typeof access.input_allowed !== 'boolean') throw new Error('invalid input state');
         return access;
     };
+
+    const applySharingAccess = access => {
+        inputAllowedState = Boolean(access.input_allowed);
+        inputRequestedState = Boolean(access.input_requested);
+        canRequestInputState = Boolean(access.can_request_input);
+        toggleInputBtn.hidden = !sharing || !canRequestInputState;
+        toggleInputBtn.disabled = false;
+        if (inputAllowedState) {
+            toggleInputBtn.textContent = 'Release input';
+        } else if (inputRequestedState) {
+            toggleInputBtn.textContent = 'Waiting for input...';
+        } else {
+            toggleInputBtn.textContent = 'Enable input';
+        }
+        if (rfb && connected && credentialForm.hidden) {
+            const wasViewOnly = rfb.viewOnly;
+            rfb.viewOnly = !inputAllowedState;
+            rfb.focusOnClick = inputAllowedState;
+            if (inputAllowedState && wasViewOnly) rfb.focus();
+        }
+        syncClipboardControls();
+        status.textContent = inputAllowedState
+            ? 'Input & clipboard active.'
+            : (inputRequestedState ? 'Waiting for task-safe input handoff...' : 'View only. Click Enable input to control & sync clipboard.');
+        postHostMessage({ type: 'inputState', allowed: inputAllowedState, requested: inputRequestedState, canRequest: canRequestInputState });
+    };
+
+    const toggleSharingInput = async desired => {
+        if (!sharing || requesterClosed) return false;
+        const wantEnable = typeof desired === 'boolean' ? desired : !(inputAllowedState || inputRequestedState);
+        toggleInputBtn.disabled = true;
+        try {
+            const access = await loadAccess(wantEnable ? 'input' : 'release-input', 'POST');
+            if (!requesterClosed && access) applySharingAccess(access);
+            return true;
+        } catch {
+            toggleInputBtn.disabled = false;
+            status.textContent = wantEnable ? 'Input request could not be completed yet.' : 'Input release failed; check session state.';
+            return false;
+        }
+    };
+    toggleInputBtn.addEventListener('click', event => {
+        if (!event.isTrusted) return;
+        toggleSharingInput();
+    });
+
+    globalThis.__fdnPasteClipboard = text => sendClipboardToRemote(text);
+    globalThis.__fdnSetInput = enable => toggleSharingInput(Boolean(enable));
+    globalThis.__fdnSetZoomMode = mode => {
+        if (mode === 'actual') setZoom(1, false);
+        else if (mode === 'fit') setZoom(1, true);
+    };
+
     const connectViewer = () => {
-    const current = new ClipboardIsolatedRFB(document.getElementById('screen'), endpoint.href, { shared: true, wsProtocols: ['binary'] });
+    const current = new RFB(viewport, endpoint.href, { shared: true, wsProtocols: ['binary'] });
     rfb = current;
+    connected = false;
     rfb.scaleViewport = true;
     rfb.resizeSession = false;
+    applyViewportLayout();
+    rfb.addEventListener('clipboard', event => {
+        if (rfb !== current || !canUseClipboard()) return;
+        const text = event && event.detail && typeof event.detail.text === 'string' ? event.detail.text : '';
+        if (!text) return;
+        const bounded = text.length > MAX_CLIPBOARD_LENGTH ? text.slice(0, MAX_CLIPBOARD_LENGTH) : text;
+        clipboardText.value = bounded;
+        postHostMessage({ type: 'remoteClipboard', text: bounded });
+    });
     rfb.addEventListener('connect', () => {
         if (rfb !== current || requesterClosed) return;
+        connected = true;
         clearCredentials();
         failureMessage = '';
+        readFramebufferSize();
+        if (sizeTimer !== null) clearInterval(sizeTimer);
+        sizeTimer = setInterval(readFramebufferSize, 1000);
         if (!sharing) {
             rfb.viewOnly = false;
             rfb.focusOnClick = true;
+            syncClipboardControls();
             rfb.focus();
-            status.textContent = 'Connected. Clipboard sharing is disabled.';
+            status.textContent = 'Connected. Input & clipboard active.';
         } else {
             rfb.viewOnly = true;
             rfb.focusOnClick = false;
+            syncClipboardControls();
             const refreshAccess = async () => {
                 try {
                     const access = await loadAccess();
                     if (rfb !== current || requesterClosed) return;
-                    rfb.viewOnly = !access.input_allowed;
-                    rfb.focusOnClick = access.input_allowed;
-                    status.textContent = access.input_allowed ? 'Input granted by the target. Clipboard remains disabled.' : 'View only. Task execution continues.';
+                    applySharingAccess(access);
                 } catch {
                     if (rfb !== current || requesterClosed) return;
                     rfb.viewOnly = true;
                     rfb.focusOnClick = false;
+                    syncClipboardControls();
                     status.textContent = 'Input authority unavailable; input is disabled.';
                 }
             };
             refreshAccess();
-            accessTimer = setInterval(refreshAccess, 1000);
+            if (accessTimer !== null) clearInterval(accessTimer);
+            accessTimer = setInterval(refreshAccess, 500);
         }
     });
     rfb.addEventListener('disconnect', event => {
         if (rfb !== current) return;
-        if (accessTimer !== null) clearInterval(accessTimer);
+        connected = false;
+        if (accessTimer !== null) { clearInterval(accessTimer); accessTimer = null; }
+        if (sizeTimer !== null) { clearInterval(sizeTimer); sizeTimer = null; }
         clearCredentials();
+        resetClipboardUI();
         status.textContent = failureMessage || (event.detail.clean ? 'Disconnected. Close this tab.' : 'VNC transport stopped; check the authorized terminal.');
         if (sharing && !requesterClosed && !failureMessage) {
             loadAccess().then(() => {
@@ -822,12 +1125,14 @@ try {
     rfb.addEventListener('securityfailure', () => {
         if (rfb !== current) return;
         clearCredentials();
+        resetClipboardUI();
         failureMessage = 'VNC endpoint authentication failed; disconnect and retry in the authorized human browser.';
         status.textContent = failureMessage;
     });
     rfb.addEventListener('credentialsrequired', event => {
         if (rfb !== current) return;
         clearCredentials();
+        resetClipboardUI();
         const types = event.detail && event.detail.types;
         if (!Array.isArray(types) || types.length === 0 || types.length > credentialFields.size || new Set(types).size !== types.length || types.some(type => !credentialFields.has(type))) {
             failureMessage = 'Unsupported VNC credential request; check the endpoint in the authorized terminal.';
@@ -840,6 +1145,7 @@ try {
         rfb.viewOnly = true;
         rfb.focusOnClick = false;
         rfb.blur();
+        syncClipboardControls();
         for (const type of requestedCredentials) {
             const field = credentialFields.get(type);
             field.disabled = false;
@@ -849,7 +1155,7 @@ try {
         credentialForm.hidden = false;
         credentialSubmit.disabled = false;
         credentialFields.get(requestedCredentials[0]).focus();
-        status.textContent = 'Enter the requested VNC credentials here. Clipboard sharing remains disabled.';
+        status.textContent = 'Enter the requested VNC credentials here.';
     });
     };
     connectViewer();
@@ -880,8 +1186,11 @@ try {
     });
     const disconnect = () => {
         requesterClosed = true;
-        if (accessTimer !== null) clearInterval(accessTimer);
+        connected = false;
+        if (accessTimer !== null) { clearInterval(accessTimer); accessTimer = null; }
+        if (sizeTimer !== null) { clearInterval(sizeTimer); sizeTimer = null; }
         clearCredentials();
+        resetClipboardUI();
         rfb.disconnect();
         if (sharing) loadAccess('connection', 'DELETE').catch(() => { status.textContent = 'Disconnected; check closure in the authorized terminal.'; });
     };
@@ -890,8 +1199,9 @@ try {
     addEventListener('pagehide', disconnect, { once: true });
 } catch {
     clearCredentials();
+    resetClipboardUI();
     status.textContent = 'Installed noVNC could not start; check its prerequisites in the authorized terminal.';
 }
 `
 
-const browserStyles = `html,body{height:100%;margin:0;background:#151515;color:#eee;font:14px system-ui,sans-serif}body{display:flex;flex-direction:column}[hidden]{display:none!important}header,footer{padding:0.6rem;display:flex;gap:1rem;align-items:center}header{justify-content:space-between}footer{font-size:12px}a{color:#9ecbff}button,input{font:inherit}#credentials-form{margin:1rem auto;padding:1rem;max-width:36rem;overflow:auto}#credentials-form label{display:grid;gap:0.25rem;margin-bottom:0.75rem}#screen{flex:1;min-height:0;overflow:hidden}`
+const browserStyles = `html,body{height:100%;margin:0;background:#111;color:#eee;font:13px system-ui,-apple-system,sans-serif}body{display:flex;flex-direction:column}[hidden]{display:none!important}header{padding:4px 8px;display:flex;gap:8px;align-items:center;justify-content:space-between;background:#1c1c1e;border-bottom:1px solid #2c2c2e;flex-shrink:0}#status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ccc;font-size:12px}#toolbar{display:flex;gap:5px;align-items:center;flex-shrink:0}a{color:#9ecbff;font-size:11px;text-decoration:none}button,input,textarea{font:inherit}header button,#clipboard-actions button{padding:2px 8px;border-radius:5px;border:1px solid #3a3a3c;background:#2c2c2e;color:#f2f2f7;cursor:pointer;font-size:12px}header button:disabled{opacity:0.45;cursor:default}#clipboard-panel{padding:8px;background:#1c1c1e;border-bottom:1px solid #2c2c2e;display:grid;gap:6px;flex-shrink:0}#clipboard-text{width:100%;box-sizing:border-box;background:#111;color:#eee;border:1px solid #3a3a3c;border-radius:5px;padding:6px;resize:vertical}#clipboard-actions{display:flex;gap:6px}#credentials-form{margin:1rem auto;padding:1rem;max-width:36rem;overflow:auto}#credentials-form label{display:grid;gap:0.25rem;margin-bottom:0.75rem}#screen{flex:1;min-height:0;overflow:auto;display:flex;touch-action:none}#screen-viewport{margin:auto;flex:0 0 auto;width:100%;height:100%}`
