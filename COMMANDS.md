@@ -1187,7 +1187,7 @@ open the helper's human-terminal URL locally. The target RFB stream still uses
 the existing authenticated SSH/mTLS relay; no public VNC/API listener is needed.
 The helper's token-bearing bootstrap URL is session access material, not a public
 provider verification link: keep it in the authorized human terminal, never a
-Foundation message/model log. No clipboard transfer is permitted.
+Foundation message/model log. Clipboard sync requires active input authority.
 
 ## Announcements and autonomous action requests
 
@@ -1313,9 +1313,9 @@ challenge, response and backend failure text are never sent to the requester.
 Missing/unsupported/rejected authentication is explicit failure, not a password
 retry loop. Native RFB 3.3/3.7/3.8, None/VNCAuth and bounded Raw/CopyRect/Cursor/
 DesktopSize/LastRect are supported; encrypted/unsupported RFB security or encodings
-fail closed. Viewer keyboard/pointer events are rejected by the target boundary
-until input is granted. Clipboard in both directions, power and remote resizing
-remain blocked; connections are shared and cannot detach another viewer.
+fail closed. Viewer keyboard, pointer and clipboard messages are rejected by the
+target boundary until input is granted. Power and remote resizing remain blocked;
+connections are shared and cannot detach another viewer.
 
 Input is a child control lease of the logical view, not another worker. Founder
 requests it; the target waits for the existing work slot, reconciled journals/
@@ -1546,8 +1546,8 @@ seconds ahead; never reuse a stale example deadline. For task-scoped sessions,
 the task must connect project and target assignee.
 
 Tmux authentication launches the selected login command. VNC requires a verified
-authenticated loopback backend and trusted native `vncviewer`; clipboard
-send/receive are disabled. Neither path unlocks a desktop or transfers the
+authenticated loopback backend and trusted native `vncviewer`; clipboard sync
+is allowed only under active input authority. Neither path unlocks a desktop or transfers the
 requester's Foundation identity. Ctrl-] closes terminal attachment.
 
 ## Shared company, project and agent notes

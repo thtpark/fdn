@@ -377,22 +377,31 @@ func TestBridgeSharedVNCInputAuthorityChanges(t *testing.T) {
 	})
 	f.handshake(t, 8, 8, 2, nil)
 	key, pointer, extended, resize, power := vncFixtureInputs()
+	clientClip := vncFixtureCutText(6, []byte("shared-client-clip"))
+	serverClip := vncFixtureCutText(3, []byte("shared-server-clip"))
 	marker := vncFixtureEncodings(0)
-	messages := vncFixtureJoin(key, pointer, extended, resize, power, vncFixtureCutText(6, []byte("not shared")), marker)
+	messages := vncFixtureJoin(key, pointer, extended, resize, power, clientClip, marker)
 	for i, permit := range []bool{false, true, false} {
 		allowed.Store(permit)
 		want := marker
 		if permit {
-			want = vncFixtureJoin(key, pointer, extended, marker)
+			want = vncFixtureJoin(key, pointer, extended, clientClip, marker)
 		}
 		f.transfer(t, f.viewer, f.backend, messages, want)
-		if calls.Load() != int32((i+1)*3) {
+		if calls.Load() != int32(i*5+4) {
 			t.Fatal("input authority was cached, skipped, or consulted for a non-input message")
 		}
 		f.request(t)
 		frame := vncFixtureFrame(vncFixtureRect(0, 0, 0, 1, 1, []byte{1, 2, 3, 4}))
 		f.transfer(t, f.backend, f.viewer, frame, frame)
-		f.transfer(t, f.backend, f.viewer, vncFixtureJoin(vncFixtureCutText(3, []byte("not shared")), power, []byte{2}), []byte{2})
+		wantServer := []byte{2}
+		if permit {
+			wantServer = vncFixtureJoin(serverClip, []byte{2})
+		}
+		f.transfer(t, f.backend, f.viewer, vncFixtureJoin(serverClip, power, []byte{2}), wantServer)
+		if calls.Load() != int32((i+1)*5) {
+			t.Fatal("server clipboard did not consult current input authority")
+		}
 	}
 	f.closeCleanly(t)
 }
@@ -404,7 +413,7 @@ func TestBridgeSharedVNCNilAuthorityDeniesInput(t *testing.T) {
 	f.handshake(t, 8, 8, 1, nil)
 	key, pointer, extended, _, _ := vncFixtureInputs()
 	marker := vncFixtureEncodings(0)
-	f.transfer(t, f.viewer, f.backend, vncFixtureJoin(key, pointer, extended, marker), marker)
+	f.transfer(t, f.viewer, f.backend, vncFixtureJoin(key, pointer, extended, vncFixtureCutText(6, []byte("denied")), marker), marker)
 	f.closeCleanly(t)
 }
 
@@ -419,8 +428,9 @@ func TestBridgeSharedVNCChecksAuthorityAfterCompleteEvent(t *testing.T) {
 	})
 	f.handshake(t, 8, 8, 1, nil)
 	key, pointer, extended, _, _ := vncFixtureInputs()
+	clip := vncFixtureCutText(6, []byte("abcde"))
 	marker := vncFixtureEncodings(0)
-	for i, event := range [][]byte{key, pointer, extended} {
+	for i, event := range [][]byte{key, pointer, extended, clip} {
 		allowed.Store(true)
 		vncFixtureWaitWrite(t, vncFixtureWrite(f.viewer, event[:3]))
 		if calls.Load() != int32(i) {
@@ -1185,20 +1195,25 @@ func TestBridgeAuthenticatedVNCPreservesViewAndInputGates(t *testing.T) {
 	key, pointer, extended, resize, power := vncFixtureInputs()
 	marker := vncFixtureEncodings(0)
 	requested := vncFixtureEncodings(7, -309, 0)
+	clientClip := vncFixtureCutText(6, []byte("private-client-clipboard"))
+	serverClip := vncFixtureCutText(3, []byte("private-server-clipboard"))
 	for _, permit := range []bool{false, true, false} {
 		allowed.Store(permit)
-		batch := vncFixtureJoin(key, pointer, extended, resize, power,
-			vncFixtureCutText(6, []byte("private-client-clipboard")), requested)
+		batch := vncFixtureJoin(key, pointer, extended, resize, power, clientClip, requested)
 		want := marker
 		if permit {
-			want = vncFixtureJoin(key, pointer, extended, marker)
+			want = vncFixtureJoin(key, pointer, extended, clientClip, marker)
 		}
 		f.transfer(t, f.viewer, f.backend, batch, want)
 		f.request(t)
 		frame := vncFixtureFrame(vncFixtureRect(0, 0, 0, 2, 2, []byte{1, 2, 3, 4, 5, 6, 7, 8}))
+		wantServer := vncFixtureJoin(frame, []byte{2})
+		if permit {
+			wantServer = vncFixtureJoin(serverClip, frame, []byte{2})
+		}
 		f.transfer(t, f.backend, f.viewer,
-			vncFixtureJoin(vncFixtureCutText(3, []byte("private-server-clipboard")), power, frame, []byte{2}),
-			vncFixtureJoin(frame, []byte{2}))
+			vncFixtureJoin(serverClip, power, frame, []byte{2}),
+			wantServer)
 	}
 	f.closeCleanly(t)
 }

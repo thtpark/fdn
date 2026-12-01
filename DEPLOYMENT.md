@@ -1505,7 +1505,7 @@ localhost. Agent RFB bytes remain inside Foundation's existing authenticated
 SSH/mTLS relay. No external VNC/web/API listener or CDN is needed. The bootstrap
 URL is a short-lived access capability and stays in the human terminal, unlike a
 public provider verification link; do not put it in shared messages/model logs.
-Clipboard transfer remains disabled. `--viewer native` is available for an
+Clipboard transfer is gated on active input authority. `--viewer native` is available for an
 existing trusted local viewer. Expiry/revocation/disconnect cleans up the viewer
 and relay; uncertain process state remains fenced.
 

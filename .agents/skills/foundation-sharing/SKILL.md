@@ -105,9 +105,9 @@ agent-cli share release-input SESSION --input FILE
 Only Founder requests input. The target's native supervisor waits for a free
 existing work slot, reconciled journals/reports and independent fences, then
 acknowledges readiness. It never interrupts active execution or changes global
-mode. A delegate cannot request/grant its own input. Keys/pointer events are
-rejected until acknowledgement; clipboard, power and remote resizing remain
-disabled. The target protocol boundary enforces this, not a viewer checkbox.
+mode. A delegate cannot request/grant its own input. Keys, pointer events and
+clipboard sync are rejected until acknowledgement; power and remote resizing
+remain disabled. The target protocol boundary enforces this, not a viewer checkbox.
 
 The control lease holds `work.lock` and a generation-bound cleanup fence.
 Ending input joins owned native resources and proves cleanup before retiring
