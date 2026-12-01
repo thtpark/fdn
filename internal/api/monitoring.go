@@ -21,3 +21,19 @@ func monitoringRead(r *operationRequest, audience bool) error {
 	}
 	return nil
 }
+
+func usageQueryRead(r *operationRequest) error {
+	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		return domain.Fail(domain.Invalid, "usage queries do not accept a body")
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return domain.Fail(domain.Invalid, "usage query is malformed")
+	}
+	for key, values := range query {
+		if (key != "start" && key != "end" && key != "agent" && key != "cursor" && key != "limit") || len(values) != 1 {
+			return domain.Fail(domain.Invalid, "usage query contains unsupported or repeated selectors")
+		}
+	}
+	return nil
+}

@@ -67,6 +67,7 @@ message Go_Agent {
   List_Go_Screen screens = 15;
   Go_AgentTextStatus status = 16;
   Go_ProviderPreferences preferences = 17;
+  Go_AgentCreditUsage usage = 18;
 }
 
 message Go_AgentAdditionRelayOpen {
@@ -74,6 +75,18 @@ message Go_AgentAdditionRelayOpen {
   String host = 2;
   Signed port = 3;
   String ticket = 4;
+}
+
+message Go_AgentCreditUsage {
+  String agent_id = 1;
+  Signed revision = 2;
+  Go_CreditUsageTotals totals = 3;
+  List_Go_ProviderCreditUsage by_provider = 4;
+  Signed last_used_at = 5;
+  Signed reset_at = 6;
+  String reset_by = 7;
+  String reset_reason = 8;
+  Signed updated_at = 9;
 }
 
 message Go_AgentDiagnostics {
@@ -172,6 +185,14 @@ message Go_AgentOperationResult {
   Go_AgentInspection observation = 5;
   Go_NativeRuntimeObservation native_runtime = 6;
   Go_LocalModelObservation local_model = 7;
+}
+
+message Go_AgentPeriodUsage {
+  String agent_id = 1;
+  String agent_name = 2;
+  Go_CreditUsageTotals totals = 3;
+  List_Go_ProviderCreditUsage by_provider = 4;
+  Signed last_used_at = 5;
 }
 
 message Go_AgentPreferencesRequest {
@@ -504,6 +525,21 @@ message Go_ConnectionProfile {
   String ssh_host = 4;
   Signed ssh_port = 5;
   String known_hosts = 6;
+}
+
+message Go_CreditUsageTotals {
+  Signed micro_credits = 1;
+  String credits = 2;
+  Signed invocations = 3;
+  Signed input_tokens = 4;
+  Signed cached_input_tokens = 5;
+  Signed cache_write_tokens = 6;
+  Signed output_tokens = 7;
+  Signed reasoning_tokens = 8;
+  Signed total_tokens = 9;
+  Signed premium_requests_micro = 10;
+  Signed nano_aiu = 11;
+  Signed duration_ms = 12;
 }
 
 message Go_DeliveryArtifact {
@@ -1093,6 +1129,11 @@ message Go_ProviderCatalogRequest {
   String operation_id = 1;
   Signed expected_revision = 2;
   Go_ProviderCatalogObservation observation = 3;
+}
+
+message Go_ProviderCreditUsage {
+  String provider = 1;
+  Go_CreditUsageTotals totals = 2;
 }
 
 message Go_ProviderModelCatalog {
@@ -2173,6 +2214,85 @@ message Go_UpgradeResult {
   Bool resume_safe = 6;
 }
 
+message Go_UsageEvent {
+  String id = 1;
+  String agent_id = 2;
+  String binding_id = 3;
+  Signed key_generation = 4;
+  String invocation_id = 5;
+  String task_id = 6;
+  String run_id = 7;
+  String phase = 8;
+  String provider = 9;
+  String model = 10;
+  String outcome = 11;
+  String credit_source = 12;
+  String token_source = 13;
+  Signed invocations = 14;
+  Signed input_tokens = 15;
+  Signed cached_input_tokens = 16;
+  Signed cache_write_tokens = 17;
+  Signed output_tokens = 18;
+  Signed reasoning_tokens = 19;
+  Signed total_tokens = 20;
+  Signed premium_requests_micro = 21;
+  Signed nano_aiu = 22;
+  Signed duration_ms = 23;
+  Signed micro_credits = 24;
+  String credits = 25;
+  Signed observed_at = 26;
+  Signed recorded_at = 27;
+}
+
+message Go_UsageQueryResult {
+  Signed start_at = 1;
+  Signed end_at = 2;
+  String agent_id = 3;
+  Signed server_observed_at = 4;
+  Go_CreditUsageTotals totals = 5;
+  List_Go_AgentPeriodUsage by_agent = 6;
+  List_Go_ProviderCreditUsage by_provider = 7;
+  List_Go_UsageEvent events = 8;
+  String next_cursor = 9;
+}
+
+message Go_UsageReportOutcome {
+  Go_UsageEvent event = 1;
+  Go_AgentCreditUsage usage = 2;
+}
+
+message Go_UsageReportRequest {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String invocation_id = 3;
+  String task_id = 4;
+  String run_id = 5;
+  String phase = 6;
+  String provider = 7;
+  String model = 8;
+  String outcome = 9;
+  String credit_source = 10;
+  String token_source = 11;
+  Signed invocations = 12;
+  Signed input_tokens = 13;
+  Signed cached_input_tokens = 14;
+  Signed cache_write_tokens = 15;
+  Signed output_tokens = 16;
+  Signed reasoning_tokens = 17;
+  Signed total_tokens = 18;
+  Signed premium_requests_micro = 19;
+  Signed nano_aiu = 20;
+  Signed duration_ms = 21;
+  Signed micro_credits = 22;
+  Signed observed_at = 23;
+}
+
+message Go_UsageResetRequest {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String reason = 3;
+}
+
 message Go_Waiting {
   String kind = 1;
   String reason = 2;
@@ -2257,6 +2377,11 @@ message List_Go_AgentAdditionRelayOpen {
   bool present = 2;
 }
 
+message List_Go_AgentCreditUsage {
+  repeated Go_AgentCreditUsage items = 1;
+  bool present = 2;
+}
+
 message List_Go_AgentDiagnostics {
   repeated Go_AgentDiagnostics items = 1;
   bool present = 2;
@@ -2294,6 +2419,11 @@ message List_Go_AgentOperationReport {
 
 message List_Go_AgentOperationResult {
   repeated Go_AgentOperationResult items = 1;
+  bool present = 2;
+}
+
+message List_Go_AgentPeriodUsage {
+  repeated Go_AgentPeriodUsage items = 1;
   bool present = 2;
 }
 
@@ -2484,6 +2614,11 @@ message List_Go_ComputerModelOptions {
 
 message List_Go_ConnectionProfile {
   repeated Go_ConnectionProfile items = 1;
+  bool present = 2;
+}
+
+message List_Go_CreditUsageTotals {
+  repeated Go_CreditUsageTotals items = 1;
   bool present = 2;
 }
 
@@ -2804,6 +2939,11 @@ message List_Go_ProviderCatalogObservation {
 
 message List_Go_ProviderCatalogRequest {
   repeated Go_ProviderCatalogRequest items = 1;
+  bool present = 2;
+}
+
+message List_Go_ProviderCreditUsage {
+  repeated Go_ProviderCreditUsage items = 1;
   bool present = 2;
 }
 
@@ -3322,6 +3462,31 @@ message List_Go_UpgradeResult {
   bool present = 2;
 }
 
+message List_Go_UsageEvent {
+  repeated Go_UsageEvent items = 1;
+  bool present = 2;
+}
+
+message List_Go_UsageQueryResult {
+  repeated Go_UsageQueryResult items = 1;
+  bool present = 2;
+}
+
+message List_Go_UsageReportOutcome {
+  repeated Go_UsageReportOutcome items = 1;
+  bool present = 2;
+}
+
+message List_Go_UsageReportRequest {
+  repeated Go_UsageReportRequest items = 1;
+  bool present = 2;
+}
+
+message List_Go_UsageResetRequest {
+  repeated Go_UsageResetRequest items = 1;
+  bool present = 2;
+}
+
 message List_Go_Waiting {
   repeated Go_Waiting items = 1;
   bool present = 2;
@@ -3367,6 +3532,11 @@ message List_Page_Go_AgentAdditionRelayOpen {
   bool present = 2;
 }
 
+message List_Page_Go_AgentCreditUsage {
+  repeated Page_Go_AgentCreditUsage items = 1;
+  bool present = 2;
+}
+
 message List_Page_Go_AgentDiagnostics {
   repeated Page_Go_AgentDiagnostics items = 1;
   bool present = 2;
@@ -3404,6 +3574,11 @@ message List_Page_Go_AgentOperationReport {
 
 message List_Page_Go_AgentOperationResult {
   repeated Page_Go_AgentOperationResult items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_AgentPeriodUsage {
+  repeated Page_Go_AgentPeriodUsage items = 1;
   bool present = 2;
 }
 
@@ -3594,6 +3769,11 @@ message List_Page_Go_ComputerModelOptions {
 
 message List_Page_Go_ConnectionProfile {
   repeated Page_Go_ConnectionProfile items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_CreditUsageTotals {
+  repeated Page_Go_CreditUsageTotals items = 1;
   bool present = 2;
 }
 
@@ -3914,6 +4094,11 @@ message List_Page_Go_ProviderCatalogObservation {
 
 message List_Page_Go_ProviderCatalogRequest {
   repeated Page_Go_ProviderCatalogRequest items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_ProviderCreditUsage {
+  repeated Page_Go_ProviderCreditUsage items = 1;
   bool present = 2;
 }
 
@@ -4432,6 +4617,31 @@ message List_Page_Go_UpgradeResult {
   bool present = 2;
 }
 
+message List_Page_Go_UsageEvent {
+  repeated Page_Go_UsageEvent items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_UsageQueryResult {
+  repeated Page_Go_UsageQueryResult items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_UsageReportOutcome {
+  repeated Page_Go_UsageReportOutcome items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_UsageReportRequest {
+  repeated Page_Go_UsageReportRequest items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_UsageResetRequest {
+  repeated Page_Go_UsageResetRequest items = 1;
+  bool present = 2;
+}
+
 message List_Page_Go_Waiting {
   repeated Page_Go_Waiting items = 1;
   bool present = 2;
@@ -4542,6 +4752,16 @@ message Map_Go_AgentAdditionRelayOpen_Entry {
   Go_AgentAdditionRelayOpen value = 2;
 }
 
+message Map_Go_AgentCreditUsage {
+  repeated Map_Go_AgentCreditUsage_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_AgentCreditUsage_Entry {
+  optional string key = 1;
+  Go_AgentCreditUsage value = 2;
+}
+
 message Map_Go_AgentDiagnostics {
   repeated Map_Go_AgentDiagnostics_Entry items = 1;
   bool present = 2;
@@ -4620,6 +4840,16 @@ message Map_Go_AgentOperationResult_Entry {
 message Map_Go_AgentOperation_Entry {
   optional string key = 1;
   Go_AgentOperation value = 2;
+}
+
+message Map_Go_AgentPeriodUsage {
+  repeated Map_Go_AgentPeriodUsage_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_AgentPeriodUsage_Entry {
+  optional string key = 1;
+  Go_AgentPeriodUsage value = 2;
 }
 
 message Map_Go_AgentPreferencesRequest {
@@ -5005,6 +5235,16 @@ message Map_Go_ConnectionProfile {
 message Map_Go_ConnectionProfile_Entry {
   optional string key = 1;
   Go_ConnectionProfile value = 2;
+}
+
+message Map_Go_CreditUsageTotals {
+  repeated Map_Go_CreditUsageTotals_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_CreditUsageTotals_Entry {
+  optional string key = 1;
+  Go_CreditUsageTotals value = 2;
 }
 
 message Map_Go_DeliveryArtifact {
@@ -5645,6 +5885,16 @@ message Map_Go_ProviderCatalogRequest {
 message Map_Go_ProviderCatalogRequest_Entry {
   optional string key = 1;
   Go_ProviderCatalogRequest value = 2;
+}
+
+message Map_Go_ProviderCreditUsage {
+  repeated Map_Go_ProviderCreditUsage_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_ProviderCreditUsage_Entry {
+  optional string key = 1;
+  Go_ProviderCreditUsage value = 2;
 }
 
 message Map_Go_ProviderModelCatalog {
@@ -6677,6 +6927,56 @@ message Map_Go_UpgradeResult_Entry {
   Go_UpgradeResult value = 2;
 }
 
+message Map_Go_UsageEvent {
+  repeated Map_Go_UsageEvent_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_UsageEvent_Entry {
+  optional string key = 1;
+  Go_UsageEvent value = 2;
+}
+
+message Map_Go_UsageQueryResult {
+  repeated Map_Go_UsageQueryResult_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_UsageQueryResult_Entry {
+  optional string key = 1;
+  Go_UsageQueryResult value = 2;
+}
+
+message Map_Go_UsageReportOutcome {
+  repeated Map_Go_UsageReportOutcome_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_UsageReportOutcome_Entry {
+  optional string key = 1;
+  Go_UsageReportOutcome value = 2;
+}
+
+message Map_Go_UsageReportRequest {
+  repeated Map_Go_UsageReportRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_UsageReportRequest_Entry {
+  optional string key = 1;
+  Go_UsageReportRequest value = 2;
+}
+
+message Map_Go_UsageResetRequest {
+  repeated Map_Go_UsageResetRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_UsageResetRequest_Entry {
+  optional string key = 1;
+  Go_UsageResetRequest value = 2;
+}
+
 message Map_Go_Waiting {
   repeated Map_Go_Waiting_Entry items = 1;
   bool present = 2;
@@ -6762,6 +7062,16 @@ message Map_Page_Go_AgentAdditionRelayOpen_Entry {
   Page_Go_AgentAdditionRelayOpen value = 2;
 }
 
+message Map_Page_Go_AgentCreditUsage {
+  repeated Map_Page_Go_AgentCreditUsage_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_AgentCreditUsage_Entry {
+  optional string key = 1;
+  Page_Go_AgentCreditUsage value = 2;
+}
+
 message Map_Page_Go_AgentDiagnostics {
   repeated Map_Page_Go_AgentDiagnostics_Entry items = 1;
   bool present = 2;
@@ -6840,6 +7150,16 @@ message Map_Page_Go_AgentOperationResult_Entry {
 message Map_Page_Go_AgentOperation_Entry {
   optional string key = 1;
   Page_Go_AgentOperation value = 2;
+}
+
+message Map_Page_Go_AgentPeriodUsage {
+  repeated Map_Page_Go_AgentPeriodUsage_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_AgentPeriodUsage_Entry {
+  optional string key = 1;
+  Page_Go_AgentPeriodUsage value = 2;
 }
 
 message Map_Page_Go_AgentPreferencesRequest {
@@ -7225,6 +7545,16 @@ message Map_Page_Go_ConnectionProfile {
 message Map_Page_Go_ConnectionProfile_Entry {
   optional string key = 1;
   Page_Go_ConnectionProfile value = 2;
+}
+
+message Map_Page_Go_CreditUsageTotals {
+  repeated Map_Page_Go_CreditUsageTotals_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_CreditUsageTotals_Entry {
+  optional string key = 1;
+  Page_Go_CreditUsageTotals value = 2;
 }
 
 message Map_Page_Go_DeliveryArtifact {
@@ -7865,6 +8195,16 @@ message Map_Page_Go_ProviderCatalogRequest {
 message Map_Page_Go_ProviderCatalogRequest_Entry {
   optional string key = 1;
   Page_Go_ProviderCatalogRequest value = 2;
+}
+
+message Map_Page_Go_ProviderCreditUsage {
+  repeated Map_Page_Go_ProviderCreditUsage_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_ProviderCreditUsage_Entry {
+  optional string key = 1;
+  Page_Go_ProviderCreditUsage value = 2;
 }
 
 message Map_Page_Go_ProviderModelCatalog {
@@ -8897,6 +9237,56 @@ message Map_Page_Go_UpgradeResult_Entry {
   Page_Go_UpgradeResult value = 2;
 }
 
+message Map_Page_Go_UsageEvent {
+  repeated Map_Page_Go_UsageEvent_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_UsageEvent_Entry {
+  optional string key = 1;
+  Page_Go_UsageEvent value = 2;
+}
+
+message Map_Page_Go_UsageQueryResult {
+  repeated Map_Page_Go_UsageQueryResult_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_UsageQueryResult_Entry {
+  optional string key = 1;
+  Page_Go_UsageQueryResult value = 2;
+}
+
+message Map_Page_Go_UsageReportOutcome {
+  repeated Map_Page_Go_UsageReportOutcome_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_UsageReportOutcome_Entry {
+  optional string key = 1;
+  Page_Go_UsageReportOutcome value = 2;
+}
+
+message Map_Page_Go_UsageReportRequest {
+  repeated Map_Page_Go_UsageReportRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_UsageReportRequest_Entry {
+  optional string key = 1;
+  Page_Go_UsageReportRequest value = 2;
+}
+
+message Map_Page_Go_UsageResetRequest {
+  repeated Map_Page_Go_UsageResetRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_UsageResetRequest_Entry {
+  optional string key = 1;
+  Page_Go_UsageResetRequest value = 2;
+}
+
 message Map_Page_Go_Waiting {
   repeated Map_Page_Go_Waiting_Entry items = 1;
   bool present = 2;
@@ -8982,6 +9372,11 @@ message Page_Go_AgentAdditionRelayOpen {
   String next_cursor = 2;
 }
 
+message Page_Go_AgentCreditUsage {
+  List_Go_AgentCreditUsage items = 1;
+  String next_cursor = 2;
+}
+
 message Page_Go_AgentDiagnostics {
   List_Go_AgentDiagnostics items = 1;
   String next_cursor = 2;
@@ -9019,6 +9414,11 @@ message Page_Go_AgentOperationReport {
 
 message Page_Go_AgentOperationResult {
   List_Go_AgentOperationResult items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_AgentPeriodUsage {
+  List_Go_AgentPeriodUsage items = 1;
   String next_cursor = 2;
 }
 
@@ -9209,6 +9609,11 @@ message Page_Go_ComputerModelOptions {
 
 message Page_Go_ConnectionProfile {
   List_Go_ConnectionProfile items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_CreditUsageTotals {
+  List_Go_CreditUsageTotals items = 1;
   String next_cursor = 2;
 }
 
@@ -9529,6 +9934,11 @@ message Page_Go_ProviderCatalogObservation {
 
 message Page_Go_ProviderCatalogRequest {
   List_Go_ProviderCatalogRequest items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_ProviderCreditUsage {
+  List_Go_ProviderCreditUsage items = 1;
   String next_cursor = 2;
 }
 
@@ -10044,6 +10454,31 @@ message Page_Go_UpgradeRelease {
 
 message Page_Go_UpgradeResult {
   List_Go_UpgradeResult items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_UsageEvent {
+  List_Go_UsageEvent items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_UsageQueryResult {
+  List_Go_UsageQueryResult items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_UsageReportOutcome {
+  List_Go_UsageReportOutcome items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_UsageReportRequest {
+  List_Go_UsageReportRequest items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_UsageResetRequest {
+  List_Go_UsageResetRequest items = 1;
   String next_cursor = 2;
 }
 

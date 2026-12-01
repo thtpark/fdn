@@ -36,6 +36,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/agents/*/sharing", "/v1/agents/*/sharing/sessions",
 		"/v1/sessions/*/access",
 		"/v1/agents/*/preferences", "/v1/agents/*/model-options",
+		"/v1/agents/*/usage", "/v1/usage",
 		"/v1/upgrades/preflight/*", "/v1/upgrades/preflight-requests",
 	},
 	http.MethodPost: {
@@ -57,6 +58,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/publications", "/v1/publications/*/change",
 		"/v1/agents/*/sharing", "/v1/agents/*/sharing/select",
 		"/v1/agents/*/preferences", "/v1/agents/*/model-options",
+		"/v1/agents/*/usage", "/v1/agents/*/usage/reset",
 		"/v1/upgrades/preflight", "/v1/upgrades/preflight/*/result",
 	},
 }
@@ -149,8 +151,18 @@ func ordinaryPath(method string, u *url.URL) bool {
 				return u.RawQuery == ""
 			case "/v1/sessions/*/access":
 				return u.RawQuery == ""
-			case "/v1/agents/*/preferences", "/v1/agents/*/model-options":
+			case "/v1/agents/*/preferences", "/v1/agents/*/model-options", "/v1/agents/*/usage", "/v1/agents/*/usage/reset":
 				return u.RawQuery == ""
+			case "/v1/usage":
+				query, err := url.ParseQuery(u.RawQuery)
+				if err != nil {
+					return false
+				}
+				for name, values := range query {
+					if (name != "start" && name != "end" && name != "agent" && name != "cursor" && name != "limit") || len(values) != 1 {
+						return false
+					}
+				}
 			case "/v1/upgrades/preflight", "/v1/upgrades/preflight/*", "/v1/upgrades/preflight-requests", "/v1/upgrades/preflight/*/result":
 				return u.RawQuery == ""
 			case "/v1/notes", "/v1/note-context":

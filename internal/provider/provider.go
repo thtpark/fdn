@@ -79,6 +79,7 @@ type Reply struct {
 	Recovery           *RecoveryResult     `json:"recovery,omitempty"`
 	PublicReport       *PublicReport       `json:"public_report,omitempty"`
 	Preferences        *PreferenceChoice   `json:"preferred_model,omitempty"`
+	ObservedUsage      *ObservedUsage      `json:"-"`
 }
 
 func (r Reply) RequestsResponse() bool {
@@ -218,6 +219,7 @@ type Invocation struct {
 	StallTimeout time.Duration
 	MaxTimeout   time.Duration
 	OnProgress   func(time.Time)
+	OnUsage      func(ObservedUsage)
 	Started      func(int) error
 }
 
@@ -585,12 +587,37 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 		return reply, errors.Join(err, closeErr)
 	}
 	environment := invocationEnvironment(m.Config, inv)
+	startedAt := time.Now()
 	runErr := m.Runner.Run(watchdog.Context(), process.Spec{Path: inv.Path, Args: args, Dir: cwd, Env: environment,
 		Stdin: strings.NewReader(inv.Prompt), Stdout: activityWriter{dst: stdout, onObserve: watchdog.ObserveActivity}, Stderr: stderr, Started: inv.Started})
+	durationMS := max(0, time.Since(startedAt).Milliseconds())
 	runErr = watchdog.WrapError(runErr)
 	out, outErr := stdout.finish()
 	_, diagErr := stderr.finish()
+	emitCLIUsage := func(outputBytes int, requireTelemetry bool) {
+		var u ObservedUsage
+		var ok bool
+		switch inv.Provider {
+		case "codex":
+			u, ok = extractCodexUsage(out, inv.Model, len(inv.Prompt), outputBytes, durationMS)
+		case "copilot":
+			u, ok = extractCopilotUsage(out, inv.Model, len(inv.Prompt), outputBytes, durationMS)
+		default:
+			u = SynthesizeInvocationUsage(inv.Provider, inv.Model, len(inv.Prompt), outputBytes, durationMS)
+			ok = outputBytes > 0
+		}
+		if !ok || (requireTelemetry && !u.HasTelemetry()) {
+			return
+		}
+		reply.ObservedUsage = &u
+		if inv.OnUsage != nil {
+			inv.OnUsage(u)
+		}
+	}
 	if err := errors.Join(runErr, outErr, diagErr); err != nil {
+		if len(bytes.TrimSpace(out)) > 0 {
+			emitCLIUsage(0, true)
+		}
 		if watchdog.Stage() != "" {
 			return reply, err
 		}
@@ -604,18 +631,22 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 	if inv.Provider == "codex" {
 		lastMessage, err := secure.Read(outputFile, 256<<10)
 		if err != nil {
+			emitCLIUsage(0, true)
 			return reply, err
 		}
 		response, persistCanonicalCodex, err = codexFinalResponse(out, lastMessage, inv.Coding)
 		if err != nil {
+			emitCLIUsage(len(bytes.TrimSpace(lastMessage)), false)
 			return reply, err
 		}
 	} else if inv.Provider == "copilot" {
 		response, err = copilotFinalResponse(out)
 		if err != nil {
+			emitCLIUsage(0, true)
 			return reply, err
 		}
 	}
+	emitCLIUsage(len(response), false)
 	if len(response) > 256<<10 {
 		return reply, FailProviderStage(StageReplyInvalid, "provider final response exceeds its size limit")
 	}

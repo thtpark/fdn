@@ -1034,10 +1034,22 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 		_, closeErr := stdout.finish()
 		return reply, errors.Join(err, closeErr)
 	}
+	startedAt := time.Now()
+	var rawResponses bytes.Buffer
+	var finalText string
+	var chatCallsCompleted int
 	defer func() {
 		_, outErr := stdout.finish()
 		_, diagErr := stderr.finish()
 		err = errors.Join(err, outErr, diagErr)
+		if chatCallsCompleted > 0 {
+			durationMS := max(0, time.Since(startedAt).Milliseconds())
+			u := extractOllamaUsage(rawResponses.Bytes(), model, len(inv.Prompt), len(finalText), durationMS)
+			reply.ObservedUsage = &u
+			if inv.OnUsage != nil {
+				inv.OnUsage(u)
+			}
+		}
 	}()
 
 	phase, isConversation := promptPhaseMeta(inv.Prompt)
@@ -1056,7 +1068,6 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 		},
 	}
 
-	var finalText string
 	if !inv.Coding {
 		msg, raw, chatErr := callOllamaChat(ctx, address, map[string]any{
 			"model":    model,
@@ -1068,10 +1079,12 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 		})
 		if len(raw) > 0 {
 			_, _ = stdout.Write(append(raw, '\n'))
+			_, _ = rawResponses.Write(append(raw, '\n'))
 		}
 		if chatErr != nil {
 			return reply, chatErr
 		}
+		chatCallsCompleted++
 		if len(msg.ToolCalls) > 0 {
 			return reply, domain.Fail(domain.Provider, "local text-only invocation attempted a disabled tool call")
 		}
@@ -1089,10 +1102,12 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 			})
 			if len(raw) > 0 {
 				_, _ = stdout.Write(append(raw, '\n'))
+				_, _ = rawResponses.Write(append(raw, '\n'))
 			}
 			if chatErr != nil {
 				return reply, chatErr
 			}
+			chatCallsCompleted++
 			messages = append(messages, msg)
 			if len(msg.ToolCalls) == 0 {
 				break
@@ -1123,10 +1138,12 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 		})
 		if len(raw) > 0 {
 			_, _ = stdout.Write(append(raw, '\n'))
+			_, _ = rawResponses.Write(append(raw, '\n'))
 		}
 		if chatErr != nil {
 			return reply, chatErr
 		}
+		chatCallsCompleted++
 		finalText = msg.Content
 	}
 

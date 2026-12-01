@@ -75,7 +75,7 @@ func (f UpdateFilter) Matches(update Update, actor string) bool {
 	if f.Empty() {
 		return true
 	}
-	return (f.Self && update.SourceID == actor && (update.Topic == "agent" || update.Topic == "agent-mode" || update.Topic == "agent-status")) ||
+	return (f.Self && update.SourceID == actor && (update.Topic == "agent" || update.Topic == "agent-mode" || update.Topic == "agent-status" || update.Topic == "agent-usage")) ||
 		slices.Contains(f.Topics, update.Topic) || slices.Contains(f.Sources, update.SourceID) ||
 		(update.TaskID != "" && slices.Contains(f.Tasks, update.TaskID)) ||
 		(update.ProjectID != "" && slices.Contains(f.Projects, update.ProjectID))
