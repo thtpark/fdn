@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/process"
 	"github.com/thtpark/fdn/internal/secure"
 )
 
@@ -173,12 +177,123 @@ type macMonitor struct {
 	Primary             bool
 }
 
+// On macOS Sonoma/Sequoia/Tahoe, display sleep / lock screen temporarily sets
+// /dev/console ownership to root:wheel even while the runner's GUI session owns
+// the active console. Verify State:/Users/ConsoleUser when /dev/console is root.
+func parseMacConsoleUserOwned(data []byte, uid int) bool {
+	if uid <= 0 {
+		return false
+	}
+	wantUID := strconv.Itoa(uid)
+	matchedUID := false
+	onConsole := false
+	loginDone := false
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		switch key {
+		case "UID", "kCGSSessionUserIDKey":
+			if val != wantUID {
+				return false
+			}
+			matchedUID = true
+		case "kCGSSessionOnConsoleKey":
+			if val == "TRUE" || val == "1" {
+				onConsole = true
+			} else {
+				return false
+			}
+		case "kCGSessionLoginDoneKey":
+			if val == "TRUE" || val == "1" {
+				loginDone = true
+			} else {
+				return false
+			}
+		}
+	}
+	return matchedUID && onConsole && loginDone
+}
+
+func macConsoleSessionOwned(ctx context.Context, profile config.Screen) bool {
+	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
+		return false
+	}
+	console, err := os.Stat("/dev/console")
+	if err != nil {
+		return false
+	}
+	if secure.CheckOwner(console) == nil {
+		return true
+	}
+	stat, ok := console.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != 0 {
+		return false
+	}
+	scutilPath, err := executable("/usr/sbin/scutil")
+	if err != nil {
+		return false
+	}
+	env, home, err := environment(profile)
+	if err != nil {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	output := process.NewBuffer(32 << 10)
+	if err := (process.Native{}).Run(probeCtx, process.Spec{
+		Path:   scutilPath,
+		Env:    env,
+		Dir:    home,
+		Stdin:  strings.NewReader("show State:/Users/ConsoleUser\n"),
+		Stdout: output,
+		Stderr: io.Discard,
+	}); err != nil {
+		return false
+	}
+	data, err := output.Bytes()
+	if err != nil {
+		return false
+	}
+	return parseMacConsoleUserOwned(data, os.Geteuid())
+}
+
+func wakeMacDisplay(ctx context.Context, profile config.Screen) {
+	if runtime.GOOS != "darwin" || !strings.HasPrefix(profile.Display, "macos:") {
+		return
+	}
+	path, err := executable("/usr/bin/caffeinate")
+	if err != nil {
+		return
+	}
+	env, home, err := environment(profile)
+	if err != nil {
+		return
+	}
+	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	defer devNull.Close()
+	cmd := exec.Command(path, "-u", "-t", "5")
+	cmd.Dir = home
+	cmd.Env = env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = devNull, devNull, devNull
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() == nil {
+		_ = cmd.Process.Release()
+	}
+}
+
 func probeMac(ctx context.Context, profile config.Screen) (rectangle, bool, error) {
 	if runtime.GOOS != "darwin" {
 		return rectangle{}, false, domain.Fail(domain.Prerequisite, "native macOS display profiles require macOS")
 	}
-	console, err := os.Stat("/dev/console")
-	if err != nil || os.Geteuid() == 0 || secure.CheckOwner(console) != nil {
+	if !macConsoleSessionOwned(ctx, profile) {
 		return rectangle{}, false, domain.Fail(domain.Prerequisite, "macOS needs an existing logged-in graphical session owned by the runner UID")
 	}
 	data, err := runTool(ctx, profile, "/usr/bin/osascript", "-l", "JavaScript", "-e", macInventoryScript)
