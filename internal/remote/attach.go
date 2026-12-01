@@ -89,7 +89,7 @@ func attachTerminal(ctx context.Context, client *api.Client, id string, input *o
 }
 
 func viewerArguments(port int) []string {
-	return []string{"-AcceptClipboard=0", "-SendClipboard=0", "127.0.0.1::" + strconv.Itoa(port)}
+	return []string{"-AcceptClipboard=1", "-SendClipboard=1", "127.0.0.1::" + strconv.Itoa(port)}
 }
 
 func AttachVNC(ctx context.Context, client *api.Client, id string, diagnostic io.Writer) error {

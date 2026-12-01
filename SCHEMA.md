@@ -1772,7 +1772,7 @@ its local slot until app exit/cancellation and joins cleanup before returning.
 The human browser viewer binds only loopback and reaches RFB through the existing
 SSH-backed authenticated API relay. Trusted installed noVNC assets are served
 without remote scripts; one-use bootstrap, session cookie, strict Host/Origin,
-no-cache/CSP, bounded resources and clipboard disabled prevent incidental local/
+no-cache/CSP, bounded resources and input-gated clipboard prevent incidental local/
 cross-origin access. Credentials are entered only in the human browser and sent
 to RFB, never HTTP endpoints, URLs, logs, shared records or models. A token-bearing
 viewer bootstrap URL is session access material, unlike a public verification URL.
