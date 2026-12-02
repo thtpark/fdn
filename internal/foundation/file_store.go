@@ -259,6 +259,9 @@ func (s *Store) restoreFilePermissions(ctx context.Context, files []domain.Share
 func (s *Store) commitFileEffects(ctx context.Context, tx *sql.Tx) (bool, error) {
 	if s.files == nil {
 		err := tx.Commit()
+		if err == nil {
+			s.commits.Add(1)
+		}
 		return err == nil, err
 	}
 	files, err := pendingFiles(ctx, tx)
@@ -267,6 +270,9 @@ func (s *Store) commitFileEffects(ctx context.Context, tx *sql.Tx) (bool, error)
 	}
 	if len(files) == 0 {
 		err := tx.Commit()
+		if err == nil {
+			s.commits.Add(1)
+		}
 		return err == nil, err
 	}
 	s.fileMu.Lock()
@@ -284,6 +290,7 @@ func (s *Store) commitFileEffects(ctx context.Context, tx *sql.Tx) (bool, error)
 		}
 		return false, errors.Join(err, rollbackErr, s.restoreFilePermissions(ctx, files))
 	}
+	s.commits.Add(1)
 	return true, s.syncFilePermissions(ctx)
 }
 

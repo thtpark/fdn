@@ -33,6 +33,7 @@ type Server struct {
 	Relay           *relay.Broker
 	mux             *http.ServeMux
 	identity        *identityServer
+	relayOwners     *ownerRelayRegistry
 	health          *healthMonitor
 	authentication  func(*http.Request) (domain.Agent, error)
 	operations      map[string]*messageOperation
@@ -48,6 +49,7 @@ func New(store *foundation.Store, log *slog.Logger) (*Server, error) {
 	}
 	s := &Server{Store: store, Log: log, Relay: relay.New(store), mux: http.NewServeMux()}
 	s.identity = newIdentityServer(s)
+	s.relayOwners = newOwnerRelayRegistry()
 	s.routes()
 	s.publicationRoutes()
 	s.deliveryRoutes()
@@ -76,6 +78,9 @@ func NewAuthenticated(store *foundation.Store, log *slog.Logger, authenticate fu
 func (s *Server) Close() error {
 	s.health.close()
 	s.identity.close()
+	if s.relayOwners != nil {
+		s.relayOwners.close()
+	}
 	return s.Relay.Close()
 }
 

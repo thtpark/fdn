@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bufio"
 	"context"
 	"crypto/des"
 	"encoding/binary"
@@ -21,9 +22,15 @@ const (
 	readOnlyVNCMaxRectangles = 4096
 	readOnlyVNCMaxEncodings  = 256
 	readOnlyVNCMaxCursor     = 1024
+	readOnlyVNCServerBuffer  = 128 << 10
+	readOnlyVNCClientBuffer  = 32 << 10
 
 	readOnlyVNCRaw         int32 = 0
 	readOnlyVNCCopyRect    int32 = 1
+	readOnlyVNCRRE         int32 = 2
+	readOnlyVNCHextile     int32 = 5
+	readOnlyVNCZlib        int32 = 6
+	readOnlyVNCZRLE        int32 = 16
 	readOnlyVNCCursor      int32 = -239
 	readOnlyVNCDesktopSize int32 = -223
 	readOnlyVNCLastRect    int32 = -224
@@ -40,8 +47,9 @@ func BridgeReadOnlyVNC(ctx context.Context, viewer, backend io.ReadWriteCloser) 
 // Cancellation or completion closes both connections and joins all workers.
 //
 // Supported RFB versions are 3.3, 3.7 and 3.8, with None or opaque VNCAuth
-// authentication, 8/16/32-bit pixels, and Raw, CopyRect, Cursor, DesktopSize and
-// LastRect updates. Other security types (including encrypted transports) and
+// authentication, 8/16/32-bit pixels, and Raw, CopyRect, RRE, Hextile, Zlib,
+// ZRLE, Cursor, DesktopSize and LastRect updates. Other security types
+// (including encrypted transports) and
 // unparseable extensions fail closed. Only pixel formats, filtered encodings
 // and framebuffer requests reach the backend unconditionally; ClientInit is
 // always shared. Before each complete keyboard, pointer or clipboard message is
@@ -530,21 +538,105 @@ func (s *readOnlyVNCState) waitIdle(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer, state *readOnlyVNCState, inputAllowed func() bool) error {
+func readOnlyVNCBufferedRead(r *bufio.Reader, flush *bufio.Writer, data []byte) error {
+	for len(data) > 0 {
+		if r.Buffered() == 0 && flush != nil && flush.Buffered() > 0 {
+			if err := flush.Flush(); err != nil {
+				return err
+			}
+		}
+		n, err := r.Read(data)
+		data = data[n:]
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func readOnlyVNCBufferedCopy(w *bufio.Writer, r *bufio.Reader, size int64) error {
+	var scratch [32 << 10]byte
+	for size > 0 {
+		if r.Buffered() == 0 && w.Buffered() > 0 {
+			if err := w.Flush(); err != nil {
+				return err
+			}
+		}
+		step := int(min(size, int64(len(scratch))))
+		if buffered := r.Buffered(); buffered > 0 && buffered < step {
+			step = buffered
+		}
+		n, err := r.Read(scratch[:step])
+		if n > 0 {
+			if err := readOnlyVNCWrite(w, scratch[:n]); err != nil {
+				return err
+			}
+			size -= int64(n)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func readOnlyVNCBufferedDiscard(r *bufio.Reader, flush *bufio.Writer, size int64) error {
+	var scratch [4096]byte
+	for size > 0 {
+		if r.Buffered() == 0 && flush != nil && flush.Buffered() > 0 {
+			if err := flush.Flush(); err != nil {
+				return err
+			}
+		}
+		step := int(min(size, int64(len(scratch))))
+		n, err := r.Read(scratch[:step])
+		size -= int64(n)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func readOnlyVNCClient(ctx context.Context, rawViewer io.Reader, rawBackend io.Writer, state *readOnlyVNCState, inputAllowed func() bool) error {
+	viewer := bufio.NewReaderSize(rawViewer, readOnlyVNCClientBuffer)
+	backend := bufio.NewWriterSize(rawBackend, readOnlyVNCClientBuffer)
 	for {
+		if viewer.Buffered() == 0 && backend.Buffered() > 0 {
+			if err := backend.Flush(); err != nil {
+				return err
+			}
+		}
 		var kind [1]byte
 		if _, err := io.ReadFull(viewer, kind[:]); err != nil {
+			if backend.Buffered() > 0 {
+				_ = backend.Flush()
+			}
 			return err
 		}
 		switch kind[0] {
 		case 0:
 			var message [20]byte
-			if err := readOnlyVNCRead(viewer, message[1:]); err != nil {
+			if err := readOnlyVNCBufferedRead(viewer, backend, message[1:]); err != nil {
 				return err
 			}
 			pixelBytes, err := readOnlyVNCPixelFormat(message[4:20])
 			if err != nil {
 				return err
+			}
+			if backend.Buffered() > 0 {
+				if err := backend.Flush(); err != nil {
+					return err
+				}
 			}
 			if err := state.waitIdle(ctx); err != nil {
 				return err
@@ -555,6 +647,9 @@ func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer,
 			if err := readOnlyVNCWrite(backend, message[:]); err != nil {
 				return err
 			}
+			if err := backend.Flush(); err != nil {
+				return err
+			}
 		case 2:
 			if err := readOnlyVNCEncodings(backend, viewer); err != nil {
 				return err
@@ -562,11 +657,16 @@ func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer,
 		case 3:
 			var message [10]byte
 			message[0] = 3
-			if err := readOnlyVNCRead(viewer, message[1:]); err != nil {
+			if err := readOnlyVNCBufferedRead(viewer, backend, message[1:]); err != nil {
 				return err
 			}
 			if message[1] > 1 {
 				return domain.Fail(domain.Invalid, "invalid read-only VNC framebuffer request")
+			}
+			if backend.Buffered() > 0 {
+				if err := backend.Flush(); err != nil {
+					return err
+				}
 			}
 			if err := state.waitIdle(ctx); err != nil {
 				return err
@@ -577,10 +677,13 @@ func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer,
 			if err := readOnlyVNCWrite(backend, message[:]); err != nil {
 				return err
 			}
+			if err := backend.Flush(); err != nil {
+				return err
+			}
 		case 4:
 			var message [8]byte
 			message[0] = 4
-			if err := readOnlyVNCRead(viewer, message[1:]); err != nil {
+			if err := readOnlyVNCBufferedRead(viewer, backend, message[1:]); err != nil {
 				return err
 			}
 			if message[1] > 1 {
@@ -595,10 +698,23 @@ func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer,
 		case 5:
 			var message [6]byte
 			message[0] = 5
-			if err := readOnlyVNCRead(viewer, message[1:]); err != nil {
+			if err := readOnlyVNCBufferedRead(viewer, backend, message[1:]); err != nil {
 				return err
 			}
-			if inputAllowed != nil && inputAllowed() {
+			allowed := inputAllowed != nil && inputAllowed()
+			for viewer.Buffered() >= 6 {
+				peek, err := viewer.Peek(2)
+				if err != nil || peek[0] != 5 || peek[1] != message[1] {
+					break
+				}
+				var next [6]byte
+				if err := readOnlyVNCRead(viewer, next[:]); err != nil {
+					return err
+				}
+				allowed = inputAllowed != nil && inputAllowed()
+				message = next
+			}
+			if allowed {
 				if err := readOnlyVNCWrite(backend, message[:]); err != nil {
 					return err
 				}
@@ -608,27 +724,27 @@ func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer,
 				return err
 			}
 		case 250:
-			if err := readOnlyVNCCopy(io.Discard, viewer, 3); err != nil {
+			if err := readOnlyVNCBufferedDiscard(viewer, backend, 3); err != nil {
 				return err
 			}
 		case 251:
 			var header [7]byte
-			if err := readOnlyVNCRead(viewer, header[:]); err != nil {
+			if err := readOnlyVNCBufferedRead(viewer, backend, header[:]); err != nil {
 				return err
 			}
-			if err := readOnlyVNCCopy(io.Discard, viewer, int64(header[5])*16); err != nil {
+			if err := readOnlyVNCBufferedDiscard(viewer, backend, int64(header[5])*16); err != nil {
 				return err
 			}
 		case 255:
 			var message [12]byte
 			message[0] = 255
-			if err := readOnlyVNCRead(viewer, message[1:2]); err != nil {
+			if err := readOnlyVNCBufferedRead(viewer, backend, message[1:2]); err != nil {
 				return err
 			}
 			if message[1] != 0 {
 				return domain.Fail(domain.Denied, "unsupported read-only VNC extended input")
 			}
-			if err := readOnlyVNCRead(viewer, message[2:]); err != nil {
+			if err := readOnlyVNCBufferedRead(viewer, backend, message[2:]); err != nil {
 				return err
 			}
 			if binary.BigEndian.Uint16(message[2:4]) > 1 {
@@ -645,9 +761,9 @@ func readOnlyVNCClient(ctx context.Context, viewer io.Reader, backend io.Writer,
 	}
 }
 
-func readOnlyVNCEncodings(dst io.Writer, src io.Reader) error {
+func readOnlyVNCEncodings(dst *bufio.Writer, src *bufio.Reader) error {
 	var header [3]byte
-	if err := readOnlyVNCRead(src, header[:]); err != nil {
+	if err := readOnlyVNCBufferedRead(src, dst, header[:]); err != nil {
 		return err
 	}
 	count := int(binary.BigEndian.Uint16(header[1:3]))
@@ -655,14 +771,15 @@ func readOnlyVNCEncodings(dst io.Writer, src io.Reader) error {
 		return domain.Fail(domain.Invalid, "read-only VNC encoding list exceeds limit")
 	}
 	values := make([]byte, count*4)
-	if err := readOnlyVNCRead(src, values); err != nil {
+	if err := readOnlyVNCBufferedRead(src, dst, values); err != nil {
 		return err
 	}
-	encodings := make([]int32, 0, 5)
+	encodings := make([]int32, 0, 9)
 	for i := range count {
 		value := int32(binary.BigEndian.Uint32(values[i*4 : i*4+4]))
 		switch value {
-		case readOnlyVNCRaw, readOnlyVNCCopyRect, readOnlyVNCCursor, readOnlyVNCDesktopSize, readOnlyVNCLastRect:
+		case readOnlyVNCRaw, readOnlyVNCCopyRect, readOnlyVNCRRE, readOnlyVNCHextile, readOnlyVNCZlib, readOnlyVNCZRLE,
+			readOnlyVNCCursor, readOnlyVNCDesktopSize, readOnlyVNCLastRect:
 			found := false
 			for _, accepted := range encodings {
 				found = found || accepted == value
@@ -688,9 +805,9 @@ func readOnlyVNCEncodings(dst io.Writer, src io.Reader) error {
 	return readOnlyVNCWrite(dst, message)
 }
 
-func readOnlyVNCCutText(dst io.Writer, src io.Reader, kind byte, inputAllowed func() bool) error {
+func readOnlyVNCCutText(dst *bufio.Writer, src *bufio.Reader, kind byte, inputAllowed func() bool) error {
 	var header [7]byte
-	if err := readOnlyVNCRead(src, header[:]); err != nil {
+	if err := readOnlyVNCBufferedRead(src, dst, header[:]); err != nil {
 		return err
 	}
 	size := binary.BigEndian.Uint32(header[3:7])
@@ -698,7 +815,7 @@ func readOnlyVNCCutText(dst io.Writer, src io.Reader, kind byte, inputAllowed fu
 		return domain.Fail(domain.Invalid, "read-only VNC clipboard exceeds limit or uses an unsupported extension")
 	}
 	payload := make([]byte, int(size))
-	if err := readOnlyVNCRead(src, payload); err != nil {
+	if err := readOnlyVNCBufferedRead(src, dst, payload); err != nil {
 		clear(payload)
 		return err
 	}
@@ -715,10 +832,20 @@ func readOnlyVNCCutText(dst io.Writer, src io.Reader, kind byte, inputAllowed fu
 	return nil
 }
 
-func readOnlyVNCServer(viewer io.Writer, backend io.Reader, state *readOnlyVNCState, inputAllowed func() bool) error {
+func readOnlyVNCServer(rawViewer io.Writer, rawBackend io.Reader, state *readOnlyVNCState, inputAllowed func() bool) error {
+	viewer := bufio.NewWriterSize(rawViewer, readOnlyVNCServerBuffer)
+	backend := bufio.NewReaderSize(rawBackend, readOnlyVNCServerBuffer/2)
 	for {
+		if backend.Buffered() == 0 && viewer.Buffered() > 0 {
+			if err := viewer.Flush(); err != nil {
+				return err
+			}
+		}
 		var kind [1]byte
 		if _, err := io.ReadFull(backend, kind[:]); err != nil {
+			if viewer.Buffered() > 0 {
+				_ = viewer.Flush()
+			}
 			return err
 		}
 		switch kind[0] {
@@ -729,7 +856,7 @@ func readOnlyVNCServer(viewer io.Writer, backend io.Reader, state *readOnlyVNCSt
 		case 1:
 			var header [6]byte
 			header[0] = 1
-			if err := readOnlyVNCRead(backend, header[1:]); err != nil {
+			if err := readOnlyVNCBufferedRead(backend, viewer, header[1:]); err != nil {
 				return err
 			}
 			first, count := uint32(binary.BigEndian.Uint16(header[2:4])), uint32(binary.BigEndian.Uint16(header[4:6]))
@@ -739,7 +866,7 @@ func readOnlyVNCServer(viewer io.Writer, backend io.Reader, state *readOnlyVNCSt
 			if err := readOnlyVNCWrite(viewer, header[:]); err != nil {
 				return err
 			}
-			if err := readOnlyVNCCopy(viewer, backend, int64(count)*6); err != nil {
+			if err := readOnlyVNCBufferedCopy(viewer, backend, int64(count)*6); err != nil {
 				return err
 			}
 		case 2:
@@ -751,7 +878,7 @@ func readOnlyVNCServer(viewer io.Writer, backend io.Reader, state *readOnlyVNCSt
 				return err
 			}
 		case 250:
-			if err := readOnlyVNCCopy(io.Discard, backend, 3); err != nil {
+			if err := readOnlyVNCBufferedDiscard(backend, viewer, 3); err != nil {
 				return err
 			}
 		default:
@@ -765,9 +892,9 @@ func readOnlyVNCRectBounds(x, y, width, height, screenWidth, screenHeight uint16
 		uint32(y)+uint32(height) <= uint32(screenHeight)
 }
 
-func readOnlyVNCFramebuffer(viewer io.Writer, backend io.Reader, state *readOnlyVNCState) error {
+func readOnlyVNCFramebuffer(viewer *bufio.Writer, backend *bufio.Reader, state *readOnlyVNCState) error {
 	var header [4]byte
-	if err := readOnlyVNCRead(backend, header[1:]); err != nil {
+	if err := readOnlyVNCBufferedRead(backend, viewer, header[1:]); err != nil {
 		return err
 	}
 	count := int(binary.BigEndian.Uint16(header[2:4]))
@@ -789,62 +916,129 @@ func readOnlyVNCFramebuffer(viewer io.Writer, backend io.Reader, state *readOnly
 			return domain.Fail(domain.Invalid, "read-only VNC rectangle count exceeds limit")
 		}
 		var rect [12]byte
-		if err := readOnlyVNCRead(backend, rect[:]); err != nil {
+		if err := readOnlyVNCBufferedRead(backend, viewer, rect[:]); err != nil {
 			return err
 		}
 		x, y := binary.BigEndian.Uint16(rect[0:2]), binary.BigEndian.Uint16(rect[2:4])
 		w, h := binary.BigEndian.Uint16(rect[4:6]), binary.BigEndian.Uint16(rect[6:8])
 		encoding := int32(binary.BigEndian.Uint32(rect[8:12]))
-		var size int64
-		var copyRect [4]byte
 		switch encoding {
-		case readOnlyVNCRaw, readOnlyVNCCopyRect:
+		case readOnlyVNCRaw:
 			if !readOnlyVNCRectBounds(x, y, w, h, width, height) {
 				return domain.Fail(domain.Invalid, "read-only VNC rectangle exceeds framebuffer bounds")
 			}
-			if encoding == readOnlyVNCRaw {
-				size = int64(w) * int64(h) * int64(pixelBytes)
-			} else {
-				if err := readOnlyVNCRead(backend, copyRect[:]); err != nil {
-					return err
-				}
-				sourceX, sourceY := binary.BigEndian.Uint16(copyRect[0:2]), binary.BigEndian.Uint16(copyRect[2:4])
-				if !readOnlyVNCRectBounds(sourceX, sourceY, w, h, width, height) {
-					return domain.Fail(domain.Invalid, "read-only VNC CopyRect source exceeds framebuffer bounds")
-				}
-				size = 4
+			size := int64(w) * int64(h) * int64(pixelBytes)
+			if size > remaining {
+				return domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+			}
+			remaining -= size
+			if err := readOnlyVNCWrite(viewer, rect[:]); err != nil {
+				return err
+			}
+			if err := readOnlyVNCBufferedCopy(viewer, backend, size); err != nil {
+				return err
+			}
+		case readOnlyVNCCopyRect:
+			if !readOnlyVNCRectBounds(x, y, w, h, width, height) {
+				return domain.Fail(domain.Invalid, "read-only VNC rectangle exceeds framebuffer bounds")
+			}
+			var copyRect [4]byte
+			if err := readOnlyVNCBufferedRead(backend, viewer, copyRect[:]); err != nil {
+				return err
+			}
+			sourceX, sourceY := binary.BigEndian.Uint16(copyRect[0:2]), binary.BigEndian.Uint16(copyRect[2:4])
+			if !readOnlyVNCRectBounds(sourceX, sourceY, w, h, width, height) {
+				return domain.Fail(domain.Invalid, "read-only VNC CopyRect source exceeds framebuffer bounds")
+			}
+			if 4 > remaining {
+				return domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+			}
+			remaining -= 4
+			if err := readOnlyVNCWrite(viewer, rect[:]); err != nil {
+				return err
+			}
+			if err := readOnlyVNCWrite(viewer, copyRect[:]); err != nil {
+				return err
+			}
+		case readOnlyVNCRRE:
+			if !readOnlyVNCRectBounds(x, y, w, h, width, height) {
+				return domain.Fail(domain.Invalid, "read-only VNC rectangle exceeds framebuffer bounds")
+			}
+			var err error
+			remaining, err = readOnlyVNCTransferRRE(viewer, backend, rect[:], w, h, pixelBytes, remaining)
+			if err != nil {
+				return err
+			}
+		case readOnlyVNCHextile:
+			if !readOnlyVNCRectBounds(x, y, w, h, width, height) {
+				return domain.Fail(domain.Invalid, "read-only VNC rectangle exceeds framebuffer bounds")
+			}
+			var err error
+			remaining, err = readOnlyVNCTransferHextile(viewer, backend, rect[:], w, h, pixelBytes, remaining)
+			if err != nil {
+				return err
+			}
+		case readOnlyVNCZlib, readOnlyVNCZRLE:
+			if !readOnlyVNCRectBounds(x, y, w, h, width, height) {
+				return domain.Fail(domain.Invalid, "read-only VNC rectangle exceeds framebuffer bounds")
+			}
+			var length [4]byte
+			if err := readOnlyVNCBufferedRead(backend, viewer, length[:]); err != nil {
+				return err
+			}
+			payload := int64(binary.BigEndian.Uint32(length[:]))
+			size := 4 + payload
+			if size > remaining {
+				return domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+			}
+			remaining -= size
+			if err := readOnlyVNCWrite(viewer, rect[:]); err != nil {
+				return err
+			}
+			if err := readOnlyVNCWrite(viewer, length[:]); err != nil {
+				return err
+			}
+			if err := readOnlyVNCBufferedCopy(viewer, backend, payload); err != nil {
+				return err
 			}
 		case readOnlyVNCCursor:
 			if w > readOnlyVNCMaxCursor || h > readOnlyVNCMaxCursor || (w == 0) != (h == 0) ||
 				(w != 0 && (x >= w || y >= h)) {
 				return domain.Fail(domain.Invalid, "read-only VNC cursor exceeds bounds")
 			}
-			size = int64(w)*int64(h)*int64(pixelBytes) + int64((uint32(w)+7)/8)*int64(h)
+			size := int64(w)*int64(h)*int64(pixelBytes) + int64((uint32(w)+7)/8)*int64(h)
+			if size > remaining {
+				return domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+			}
+			remaining -= size
+			if err := readOnlyVNCWrite(viewer, rect[:]); err != nil {
+				return err
+			}
+			if err := readOnlyVNCBufferedCopy(viewer, backend, size); err != nil {
+				return err
+			}
 		case readOnlyVNCDesktopSize:
 			if !readOnlyVNCDimensions(w, h) {
 				return domain.Fail(domain.Invalid, "read-only VNC desktop resize exceeds screen limits")
 			}
 			width, height = w, h
+			if err := readOnlyVNCWrite(viewer, rect[:]); err != nil {
+				return err
+			}
 		case readOnlyVNCLastRect:
+			if err := readOnlyVNCWrite(viewer, rect[:]); err != nil {
+				return err
+			}
 		default:
 			return domain.Fail(domain.Invalid, "unsupported read-only VNC framebuffer encoding")
 		}
-		if size > remaining {
-			return domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
-		}
-		remaining -= size
-		if err := readOnlyVNCWrite(viewer, rect[:]); err != nil {
-			return err
-		}
-		if encoding == readOnlyVNCCopyRect {
-			if err := readOnlyVNCWrite(viewer, copyRect[:]); err != nil {
-				return err
-			}
-		} else if err := readOnlyVNCCopy(viewer, backend, size); err != nil {
-			return err
-		}
 		if encoding == readOnlyVNCLastRect {
 			break
+		}
+	}
+	if backend.Buffered() == 0 && viewer.Buffered() > 0 {
+		if err := viewer.Flush(); err != nil {
+			return err
 		}
 	}
 	state.mu.Lock()
@@ -853,4 +1047,130 @@ func readOnlyVNCFramebuffer(viewer io.Writer, backend io.Reader, state *readOnly
 	close(pending)
 	state.mu.Unlock()
 	return nil
+}
+
+func readOnlyVNCTransferRRE(viewer *bufio.Writer, backend *bufio.Reader, rect []byte, width, height uint16, pixelBytes int, remaining int64) (int64, error) {
+	var rreHeader [4]byte
+	if err := readOnlyVNCBufferedRead(backend, viewer, rreHeader[:]); err != nil {
+		return remaining, err
+	}
+	subrects := uint64(binary.BigEndian.Uint32(rreHeader[:]))
+	step := uint64(pixelBytes + 8)
+	if subrects > uint64(readOnlyVNCMaxUpdate)/step {
+		return remaining, domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+	}
+	size := 4 + int64(pixelBytes) + int64(subrects*step)
+	if size > remaining {
+		return remaining, domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+	}
+	remaining -= size
+	if err := readOnlyVNCWrite(viewer, rect); err != nil {
+		return remaining, err
+	}
+	if err := readOnlyVNCWrite(viewer, rreHeader[:]); err != nil {
+		return remaining, err
+	}
+	if err := readOnlyVNCBufferedCopy(viewer, backend, int64(pixelBytes)); err != nil {
+		return remaining, err
+	}
+	var sub [12]byte
+	entry := sub[:pixelBytes+8]
+	for range subrects {
+		if err := readOnlyVNCBufferedRead(backend, viewer, entry); err != nil {
+			return remaining, err
+		}
+		bounds := entry[pixelBytes:]
+		sx, sy := binary.BigEndian.Uint16(bounds[0:2]), binary.BigEndian.Uint16(bounds[2:4])
+		sw, sh := binary.BigEndian.Uint16(bounds[4:6]), binary.BigEndian.Uint16(bounds[6:8])
+		if !readOnlyVNCRectBounds(sx, sy, sw, sh, width, height) {
+			return remaining, domain.Fail(domain.Invalid, "read-only VNC RRE subrectangle exceeds bounds")
+		}
+		if err := readOnlyVNCWrite(viewer, entry); err != nil {
+			return remaining, err
+		}
+	}
+	return remaining, nil
+}
+
+func readOnlyVNCTransferHextile(viewer *bufio.Writer, backend *bufio.Reader, rect []byte, width, height uint16, pixelBytes int, remaining int64) (int64, error) {
+	if err := readOnlyVNCWrite(viewer, rect); err != nil {
+		return remaining, err
+	}
+	if width == 0 || height == 0 {
+		return remaining, nil
+	}
+	tilesX := (int(width) + 15) / 16
+	tilesY := (int(height) + 15) / 16
+	for ty := range tilesY {
+		th := min(16, int(height)-ty*16)
+		for tx := range tilesX {
+			tw := min(16, int(width)-tx*16)
+			var subencoding [1]byte
+			if err := readOnlyVNCBufferedRead(backend, viewer, subencoding[:]); err != nil {
+				return remaining, err
+			}
+			flags := subencoding[0]
+			if flags&^0x1f != 0 {
+				return remaining, domain.Fail(domain.Invalid, "invalid read-only VNC Hextile subencoding")
+			}
+			if remaining < 1 {
+				return remaining, domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+			}
+			remaining--
+			if err := readOnlyVNCWrite(viewer, subencoding[:]); err != nil {
+				return remaining, err
+			}
+			if flags&0x01 != 0 {
+				tileBytes := int64(tw) * int64(th) * int64(pixelBytes)
+				if tileBytes > remaining {
+					return remaining, domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+				}
+				remaining -= tileBytes
+				if err := readOnlyVNCBufferedCopy(viewer, backend, tileBytes); err != nil {
+					return remaining, err
+				}
+				continue
+			}
+			extra := int64(0)
+			if flags&0x02 != 0 {
+				extra += int64(pixelBytes)
+			}
+			if flags&0x04 != 0 {
+				extra += int64(pixelBytes)
+			}
+			if extra > remaining {
+				return remaining, domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+			}
+			remaining -= extra
+			if err := readOnlyVNCBufferedCopy(viewer, backend, extra); err != nil {
+				return remaining, err
+			}
+			if flags&0x08 != 0 {
+				var count [1]byte
+				if err := readOnlyVNCBufferedRead(backend, viewer, count[:]); err != nil {
+					return remaining, err
+				}
+				if remaining < 1 {
+					return remaining, domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+				}
+				remaining--
+				if err := readOnlyVNCWrite(viewer, count[:]); err != nil {
+					return remaining, err
+				}
+				perSubrect := int64(2)
+				if flags&0x10 != 0 {
+					perSubrect += int64(pixelBytes)
+				}
+				subBytes := int64(count[0]) * perSubrect
+				if subBytes > remaining {
+					return remaining, domain.Fail(domain.Invalid, "read-only VNC framebuffer update exceeds byte limit")
+				}
+				remaining -= subBytes
+				if err := readOnlyVNCBufferedCopy(viewer, backend, subBytes); err != nil {
+					return remaining, err
+				}
+			}
+		}
+	}
+	return remaining, nil
 }

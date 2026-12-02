@@ -426,7 +426,7 @@ func (s *Server) ServeMessageConnection(ctx context.Context, conn net.Conn, purp
 	ctx = foundation.WithIdentityFence(ctx, identity)
 	ctx, cancel = context.WithDeadline(ctx, state.PeerCertificates[0].NotAfter)
 	defer cancel()
-	relays := newRelayPeer(s, ctx, actor)
+	relays := s.newOwnerBoundRelayPeer(ctx, foundation.WithIdentityFence(owner, identity), actor, identity)
 	defer relays.close()
 	session, err := message.NewSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
 		if strings.HasPrefix(request.Operation, "relay.") {
@@ -745,12 +745,12 @@ func ValidateOrdinaryMessage(request message.Request) error {
 		"command.identity.activate", "command.identity.recover-founder":
 		return domain.Fail(domain.Denied, "private identity and maintenance operations are not runner capabilities")
 	case "relay.open", "relay.read", "relay.write", "relay.close", AgentAdditionRelayOperation:
-		if len(request.Target) > 128 || len(request.Query) != 0 || len(request.Payload) > 64<<10 {
+		if len(request.Target) > 128 || len(request.Query) != 0 || len(request.Payload) > MaxRelayEnvelopeBytes {
 			return domain.Fail(domain.Invalid, "invalid bounded relay message")
 		}
 		return nil
 	case AgentAdditionRelayPrefix + ".read", AgentAdditionRelayPrefix + ".write", AgentAdditionRelayPrefix + ".close":
-		if !domain.ValidOperation(request.Target) || len(request.Query) != 0 || len(request.Payload) > 64<<10 {
+		if !domain.ValidOperation(request.Target) || len(request.Query) != 0 || len(request.Payload) > MaxRelayEnvelopeBytes {
 			return domain.Fail(domain.Invalid, "invalid bounded agent addition relay message")
 		}
 		return nil

@@ -369,7 +369,22 @@ func (s *Session) enqueue(frame outbound, priority bool) {
 	case queue <- frame:
 		s.queuedBytes += frame.queuedBytes
 		s.mu.Unlock()
+		return
 	default:
+		s.queuedBytes += frame.queuedBytes
+		s.mu.Unlock()
+	}
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case queue <- frame:
+	case <-s.done:
+		s.mu.Lock()
+		s.queuedBytes -= frame.queuedBytes
+		s.mu.Unlock()
+	case <-timer.C:
+		s.mu.Lock()
+		s.queuedBytes -= frame.queuedBytes
 		s.mu.Unlock()
 		s.initiateShutdown(unavailable("message response queue saturated"))
 	}

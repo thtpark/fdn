@@ -14,7 +14,12 @@ import (
 	"github.com/thtpark/fdn/internal/message"
 )
 
-const relayChunkBytes = 32 << 10
+const (
+	relayChunkBytes        = 128 << 10
+	MaxRelayEnvelopeBytes  = 256 << 10
+	relayIdleReadPoll      = 15 * time.Second
+	relayPrefetchThreshold = 4 << 10
+)
 
 type RelayOpen = domain.RelayOpen
 type RelayChunk = domain.RelayChunk
@@ -28,10 +33,77 @@ const (
 	additionRelay
 )
 
+type ownerRelayKey struct {
+	actor    string
+	binding  string
+	instance string
+	keyGen   int64
+	ownerGen int64
+}
+
+type ownerRelayRegistry struct {
+	mu     sync.Mutex
+	owners map[ownerRelayKey]*relayPeer
+	closed bool
+}
+
+func newOwnerRelayRegistry() *ownerRelayRegistry {
+	return &ownerRelayRegistry{owners: map[ownerRelayKey]*relayPeer{}}
+}
+
+func (r *ownerRelayRegistry) acquire(server *Server, ownerCtx context.Context, actor domain.Agent, identity domain.CertificateIdentity) *relayPeer {
+	if r == nil || ownerCtx == nil || identity.BindingID() == "" || identity.OwnerGeneration <= 0 {
+		return nil
+	}
+	key := ownerRelayKey{
+		actor:    actor.ID,
+		binding:  identity.BindingID(),
+		instance: identity.InstanceID,
+		keyGen:   identity.Generation,
+		ownerGen: identity.OwnerGeneration,
+	}
+	r.mu.Lock()
+	if r.closed || ownerCtx.Err() != nil {
+		r.mu.Unlock()
+		return nil
+	}
+	if existing := r.owners[key]; existing != nil && existing.ctx.Err() == nil {
+		r.mu.Unlock()
+		return existing
+	}
+	peer := newRelayPeer(server, ownerCtx, actor)
+	r.owners[key] = peer
+	r.mu.Unlock()
+	context.AfterFunc(ownerCtx, func() {
+		r.mu.Lock()
+		if r.owners[key] == peer {
+			delete(r.owners, key)
+		}
+		r.mu.Unlock()
+		peer.close()
+	})
+	return peer
+}
+
+func (r *ownerRelayRegistry) close() {
+	r.mu.Lock()
+	r.closed = true
+	peers := make([]*relayPeer, 0, len(r.owners))
+	for key, peer := range r.owners {
+		peers = append(peers, peer)
+		delete(r.owners, key)
+	}
+	r.mu.Unlock()
+	for _, peer := range peers {
+		peer.close()
+	}
+}
+
 type relayPeer struct {
 	server   *Server
 	ctx      context.Context
 	actor    domain.Agent
+	shared   *relayPeer
 	mu       sync.Mutex
 	streams  map[string]*relayStream
 	openings map[string]relayKind
@@ -39,17 +111,42 @@ type relayPeer struct {
 
 type relayStream struct {
 	net.Conn
-	readMu     sync.Mutex
-	writeMu    sync.Mutex
-	kind       relayKind
-	sessionID  string
-	side       string
-	selection  int64
-	inputEpoch int64
+	readMu       sync.Mutex
+	writeMu      sync.Mutex
+	authMu       sync.Mutex
+	validated    bool
+	validatedGen uint64
+	expiresAt    int64
+	kind         relayKind
+	sessionID    string
+	side         string
+	selection    int64
+	inputEpoch   int64
 }
 
 func newRelayPeer(server *Server, ctx context.Context, actor domain.Agent) *relayPeer {
 	return &relayPeer{server: server, ctx: ctx, actor: actor, streams: map[string]*relayStream{}, openings: map[string]relayKind{}}
+}
+
+func (s *Server) newOwnerBoundRelayPeer(connCtx, ownerCtx context.Context, actor domain.Agent, identity domain.CertificateIdentity) *relayPeer {
+	peer := newRelayPeer(s, connCtx, actor)
+	if s.relayOwners != nil {
+		peer.shared = s.relayOwners.acquire(s, ownerCtx, actor, identity)
+	}
+	return peer
+}
+
+func (p *relayPeer) hasTicket(ticket string) bool {
+	if p == nil || ticket == "" {
+		return false
+	}
+	p.mu.Lock()
+	_, ok := p.streams[ticket]
+	if !ok {
+		_, ok = p.openings[ticket]
+	}
+	p.mu.Unlock()
+	return ok
 }
 
 func (p *relayPeer) close() {
@@ -62,13 +159,29 @@ func (p *relayPeer) close() {
 }
 
 func (p *relayPeer) call(ctx context.Context, request message.Request) ([]byte, error) {
-	if len(request.Query) != 0 || len(request.Payload) > 64<<10 {
+	if len(request.Query) != 0 || len(request.Payload) > MaxRelayEnvelopeBytes {
 		return nil, domain.Fail(domain.Invalid, "relay accepts only bounded typed messages")
 	}
 	if request.Operation == AgentAdditionRelayOperation {
 		return p.openAgentAddition(ctx, request)
 	}
 	addition := strings.HasPrefix(request.Operation, AgentAdditionRelayPrefix+".")
+	if addition {
+		if p.shared != nil && p.shared.hasTicket(request.Target) {
+			return nil, domain.Fail(domain.Denied, "relay ticket belongs to another transport capability")
+		}
+		return p.callTarget(ctx, request, true)
+	}
+	if p.shared != nil {
+		if request.Target != "" && p.hasTicket(request.Target) {
+			return nil, domain.Fail(domain.Denied, "relay ticket belongs to another transport capability")
+		}
+		return p.shared.callTarget(ctx, request, false)
+	}
+	return p.callTarget(ctx, request, false)
+}
+
+func (p *relayPeer) callTarget(ctx context.Context, request message.Request, addition bool) ([]byte, error) {
 	operation := request.Operation
 	if addition {
 		operation = "relay." + strings.TrimPrefix(operation, AgentAdditionRelayPrefix+".")
@@ -84,6 +197,7 @@ func (p *relayPeer) call(ctx context.Context, request message.Request) ([]byte, 
 		if !domain.ValidOperation(input.Ticket) {
 			return nil, domain.Fail(domain.Invalid, "relay ticket is invalid")
 		}
+		genBefore := p.server.Store.CommitGeneration()
 		session, err := p.server.Store.SessionAccess(ctx, p.actor.ID, input.SessionID, input.Side)
 		if err != nil {
 			return nil, err
@@ -92,8 +206,11 @@ func (p *relayPeer) call(ctx context.Context, request message.Request) ([]byte, 
 		if session.Sharing() {
 			kind = sharingRelay
 		}
-		return p.open(ctx, input.Ticket, &relayStream{kind: kind, sessionID: session.ID,
-			side: input.Side, selection: session.SelectionRevision, inputEpoch: session.InputEpoch}, func() (net.Conn, error) {
+		return p.open(ctx, input.Ticket, &relayStream{
+			kind: kind, sessionID: session.ID, side: input.Side,
+			selection: session.SelectionRevision, inputEpoch: session.InputEpoch,
+			validated: true, validatedGen: genBefore, expiresAt: session.ExpiresAt,
+		}, func() (net.Conn, error) {
 			return p.server.Relay.Open(p.ctx, p.actor.ID, input.SessionID, input.Side)
 		})
 	}
@@ -135,6 +252,14 @@ func (p *relayPeer) call(ctx context.Context, request message.Request) ([]byte, 
 		if stream.kind != sharingRelay {
 			return nil
 		}
+		gen := p.server.Store.CommitGeneration()
+		now := p.server.Store.NowUnix()
+		stream.authMu.Lock()
+		cachedValid := stream.validated && stream.validatedGen == gen && (stream.expiresAt == 0 || now < stream.expiresAt)
+		stream.authMu.Unlock()
+		if cachedValid {
+			return nil
+		}
 		current, err := p.server.Store.SessionAccess(ctx, p.actor.ID, stream.sessionID, stream.side)
 		if err != nil || current.SelectionRevision != stream.selection || current.InputEpoch != stream.inputEpoch {
 			_ = stream.Close()
@@ -143,6 +268,11 @@ func (p *relayPeer) call(ctx context.Context, request message.Request) ([]byte, 
 			}
 			return domain.Fail(domain.Conflict, "sharing resource/input generation changed; reconnect the same viewer")
 		}
+		stream.authMu.Lock()
+		stream.validated = true
+		stream.validatedGen = gen
+		stream.expiresAt = current.ExpiresAt
+		stream.authMu.Unlock()
 		return nil
 	}
 	if err := validate(); err != nil {
@@ -158,15 +288,23 @@ func (p *relayPeer) call(ctx context.Context, request message.Request) ([]byte, 
 		if ctx.Err() != nil {
 			return nil, domain.Fail(domain.Cancelled, "relay read was cancelled")
 		}
-		if deadline, ok := ctx.Deadline(); ok {
-			_ = stream.SetReadDeadline(deadline)
-		} else {
-			_ = stream.SetReadDeadline(time.Time{})
+		pollDeadline := time.Now().Add(relayIdleReadPoll)
+		callerDeadline, hasCallerDeadline := ctx.Deadline()
+		if hasCallerDeadline && callerDeadline.Before(pollDeadline) {
+			pollDeadline = callerDeadline
 		}
+		_ = stream.SetReadDeadline(pollDeadline)
 		stop := cancelRelayIO(ctx, func() { _ = stream.SetReadDeadline(time.Now()) })
 		defer stop()
 		data := make([]byte, relayChunkBytes)
 		n, err := stream.Read(data)
+		if err != nil && errors.Is(err, os.ErrDeadlineExceeded) && n == 0 && ctx.Err() == nil &&
+			(!hasCallerDeadline || time.Now().Before(callerDeadline)) {
+			if err := validate(); err != nil {
+				return nil, err
+			}
+			return message.MarshalPayload(RelayChunk{})
+		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, domain.Fail(domain.Unavailable, "authorized relay read ended")
 		}
@@ -323,6 +461,24 @@ func dialMessageRelay(ctx context.Context, client *Client, operation, ticket str
 	return &messageRelay{client: client, prefix: prefix, ctx: ctx, cancel: cancel, ticket: ticket}, nil
 }
 
+func (c *messageRelay) startReadLocked() {
+	if c.readResult != nil {
+		return
+	}
+	result := make(chan relayReadResult, 1)
+	c.readResult = result
+	// A local read deadline must not discard bytes consumed by an in-flight
+	// remote read. Keep its one bounded result for the next caller.
+	go func() {
+		data, err := c.client.Message(c.ctx, message.Request{Operation: c.prefix + ".read", Target: c.ticket})
+		var chunk RelayChunk
+		if err == nil {
+			err = message.UnmarshalPayload(data, &chunk)
+		}
+		result <- relayReadResult{chunk: chunk, err: err}
+	}()
+}
+
 func (c *messageRelay) Read(output []byte) (int, error) {
 	if len(output) == 0 {
 		return 0, nil
@@ -339,50 +495,45 @@ func (c *messageRelay) Read(output []byte) (int, error) {
 	}
 	ctx, finish := c.beginIO(true)
 	defer finish()
-	if ctx.Err() != nil {
-		if errors.Is(context.Cause(ctx), os.ErrDeadlineExceeded) {
-			return 0, os.ErrDeadlineExceeded
-		}
-		return 0, ctx.Err()
-	}
-	if c.readResult == nil {
-		result := make(chan relayReadResult, 1)
-		c.readResult = result
-		// A local read deadline must not discard bytes consumed by an in-flight
-		// remote read. Keep its one bounded result for the next caller.
-		go func() {
-			data, err := c.client.Message(c.ctx, message.Request{Operation: c.prefix + ".read", Target: c.ticket})
-			var chunk RelayChunk
-			if err == nil {
-				err = message.UnmarshalPayload(data, &chunk)
+	for {
+		if ctx.Err() != nil {
+			if errors.Is(context.Cause(ctx), os.ErrDeadlineExceeded) {
+				return 0, os.ErrDeadlineExceeded
 			}
-			result <- relayReadResult{chunk: chunk, err: err}
-		}()
-	}
-	var received relayReadResult
-	select {
-	case received = <-c.readResult:
-		c.readResult = nil
-	case <-ctx.Done():
-		if errors.Is(context.Cause(ctx), os.ErrDeadlineExceeded) {
-			return 0, os.ErrDeadlineExceeded
+			return 0, ctx.Err()
 		}
-		return 0, ctx.Err()
+		c.startReadLocked()
+		var received relayReadResult
+		select {
+		case received = <-c.readResult:
+			c.readResult = nil
+		case <-ctx.Done():
+			if errors.Is(context.Cause(ctx), os.ErrDeadlineExceeded) {
+				return 0, os.ErrDeadlineExceeded
+			}
+			return 0, ctx.Err()
+		}
+		if received.err != nil {
+			return 0, received.err
+		}
+		chunk := received.chunk
+		if len(chunk.Data) > relayChunkBytes {
+			return 0, domain.Fail(domain.Unavailable, "relay returned an oversized chunk")
+		}
+		if len(chunk.Data) == 0 && !chunk.EOF {
+			continue
+		}
+		c.eof = chunk.EOF
+		n := copy(output, chunk.Data)
+		c.pending = chunk.Data[n:]
+		if c.prefix == "relay" && !c.eof && len(chunk.Data) >= relayPrefetchThreshold && c.ctx.Err() == nil {
+			c.startReadLocked()
+		}
+		if n == 0 && c.eof {
+			return 0, io.EOF
+		}
+		return n, nil
 	}
-	if received.err != nil {
-		return 0, received.err
-	}
-	chunk := received.chunk
-	if len(chunk.Data) > relayChunkBytes {
-		return 0, domain.Fail(domain.Unavailable, "relay returned an oversized chunk")
-	}
-	c.eof = chunk.EOF
-	n := copy(output, chunk.Data)
-	c.pending = chunk.Data[n:]
-	if n == 0 && c.eof {
-		return 0, io.EOF
-	}
-	return n, nil
 }
 
 func (c *messageRelay) Write(input []byte) (int, error) {
