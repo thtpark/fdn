@@ -15,6 +15,14 @@ go run ./tools/protocol --check
 
 Scenario expectations:
 
+- 0.3.78 credit usage recording and Founder controls (`agent-cli agent usage`,
+  `agent usage-report`, `agent usage-query`, `agent usage-reset`) extract
+  provider-reported credits/tokens across Codex, Copilot, Antigravity and Local
+  (0 credits for `local`), fall back to deterministic token-based credit
+  estimates when cloud CLIs omit direct billing fields, enforce self-only usage
+  reporting, expose team-readable current summaries, restrict date-range queries
+  and counter resets to Founder, and retain historical ledger events across
+  resets.
 - 0.3.56 managed local model initialization (`agent-cli local-model init` and
   `local-model status`) checks GPU VRAM or system memory bounds before staging
   the SHA256-verified official Ollama archive and Qwen 3.8 27B weights

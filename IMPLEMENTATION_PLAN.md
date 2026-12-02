@@ -6,6 +6,21 @@ approvals, run models, or publish sensitive data.
 
 ## Product and architecture decisions
 
+### Agent credit usage recording, app display, and Founder date-range query/reset (0.3.78 source)
+
+Workers automatically capture per-invocation credit and token telemetry across
+Codex (`turn.completed`), Copilot (`session.usage_checkpoint`, `assistant.usage`
+and `result.usage`), Antigravity ACP (`usage_update` and `session/prompt`
+`usage`), and Local Ollama (`prompt_eval_count` and `eval_count`, recorded at
+0 cloud credits), queuing durable idempotent reports in local state and
+publishing to SQL14 `agent_usage_events` and `agent_usage_state`.
+Current cumulative credit usage summaries are team-readable on `Agent` records
+and `agent-cli agent usage AGENT_ID`, and displayed in both macOS and iOS apps.
+Founder alone can query historical credit usages by date range (`agent-cli agent
+usage-query --start START --end END [--agent AGENT]`) and reset any agent's
+current displayed usage counter (`agent-cli agent usage-reset AGENT --input FILE`)
+without erasing historical ledger entries.
+
 ### Managed local Qwen 3.8 27B provider and Founder-requested initialization (0.3.56 source)
 
 Workers support `provider:"local"` alongside Codex, Copilot and Antigravity.

@@ -79,6 +79,7 @@ type Agent struct {
 	Screens         []Screen             `json:"screens,omitempty"`
 	Status          *AgentTextStatus     `json:"status,omitempty"`
 	Preferences     *ProviderPreferences `json:"preferences,omitempty"`
+	Usage           *AgentCreditUsage    `json:"usage,omitempty"`
 }
 
 type Project struct {

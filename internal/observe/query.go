@@ -26,15 +26,17 @@ type Query struct {
 	Limit           int    `json:"limit,omitempty"`
 	Offset          int64  `json:"offset,omitempty"`
 	PublicationKind string `json:"publication_kind,omitempty"`
+	Start           string `json:"start,omitempty"`
+	End             string `json:"end,omitempty"`
 }
 
-var kinds = strings.Fields("version help status identity work agents agent environment modelOptions announcementAudience projects project tasks task taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var kinds = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks task taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (q Query) Validate() error {
 	if !slices.Contains(kinds, q.Kind) || q.Limit < 0 || q.Limit > 200 || len(q.Cursor) > 512 || q.Offset < 0 || q.Offset > domain.MaxFileSize {
 		return domain.Fail(domain.Invalid, "unsupported observer query or page budget")
 	}
-	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Peer, q.Product} {
+	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Peer, q.Product, q.Start, q.End} {
 		if len(value) > 512 || strings.ContainsAny(value, "\x00\r\n") || strings.HasPrefix(value, "-") {
 			return domain.Fail(domain.Invalid, "invalid observer query target")
 		}
@@ -57,7 +59,7 @@ func (q Query) SampleInterval() time.Duration {
 		return 5 * time.Second
 	case "work", "knowledge", "knowledgeItem", "knowledgeHistory", "workspaces", "inventory", "preferences", "configuration", "screens", "upgrade", "diagnostics", "messageDiagnostics":
 		return 5 * time.Second
-	case "agents", "agent", "environment", "modelOptions":
+	case "agents", "agent", "environment", "modelOptions", "usage":
 		return 30 * time.Second
 	default:
 		return 0
@@ -83,13 +85,17 @@ func (q Query) Matches(u domain.Update, actor string) bool {
 	case "publication", "publicationVersions":
 		return u.Topic == "publication" && u.SourceID == q.ID
 	case "status", "identity":
-		return u.SourceID == actor && (u.Topic == "agent" || u.Topic == "agent-mode" || u.Topic == "agent-status")
+		return u.SourceID == actor && (u.Topic == "agent" || u.Topic == "agent-mode" || u.Topic == "agent-status" || u.Topic == "agent-usage")
 	case "agents":
-		return u.Topic == "agent" || u.Topic == "agent-mode" || u.Topic == "agent-status"
+		return u.Topic == "agent" || u.Topic == "agent-mode" || u.Topic == "agent-status" || u.Topic == "agent-usage"
 	case "agent", "diagnostics", "environment":
 		return u.SourceID == q.ID
 	case "modelOptions":
 		return u.SourceID == q.ID && u.Topic == "agent-model-options"
+	case "usage":
+		return u.SourceID == q.ID && (u.Topic == "agent-usage" || u.Topic == "agent")
+	case "usageQuery":
+		return u.Topic == "agent-usage" && (q.ID == "" || u.SourceID == q.ID)
 	case "projects":
 		return u.Topic == "project" || u.Topic == "project-creation"
 	case "project":
@@ -192,9 +198,11 @@ func Filters(queries []Query, actor string) (domain.UpdateFilter, domain.UpdateF
 				public.Topics = append(public.Topics, "task")
 			}
 		case "agents":
-			public.Topics = append(public.Topics, "agent", "agent-mode", "agent-status")
-		case "agent", "diagnostics", "modelOptions", "environment":
+			public.Topics = append(public.Topics, "agent", "agent-mode", "agent-status", "agent-usage")
+		case "agent", "diagnostics", "modelOptions", "environment", "usage":
 			public.Sources = append(public.Sources, q.ID)
+		case "usageQuery":
+			public.Topics = append(public.Topics, "agent-usage")
 		case "projects":
 			public.Topics = append(public.Topics, "project", "project-creation")
 		case "project":

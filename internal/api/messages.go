@@ -120,6 +120,8 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"cursor", "limit"}
 	case "GET /v1/attention", "GET /v1/tasks/{id}/entries", "GET /v1/agent-operations":
 		names = []string{"cursor", "limit"}
+	case "GET /v1/usage":
+		names = []string{"start", "end", "agent", "cursor", "limit"}
 	}
 	for _, name := range names {
 		allowed[name] = true

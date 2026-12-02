@@ -120,6 +120,12 @@ func publicAgentStatus(r agentStatusRecord, now int64) *domain.AgentTextStatus {
 
 func (s *Store) projectAgentStatus(ctx context.Context, q queryer, a domain.Agent, now int64) (domain.Agent, error) {
 	a.Status = nil
+	a.Usage = nil
+	usage, usageErr := s.loadAgentUsageOptional(ctx, q, a.ID)
+	if usageErr != nil {
+		return a, usageErr
+	}
+	a.Usage = usage
 	generation, active, err := healthIdentity(ctx, q, a)
 	if err != nil || !active {
 		return a, err

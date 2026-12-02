@@ -5,8 +5,8 @@ Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
 Native message protocol version is **2**; server SQLite migration version is
-**13**; local-worker SQLite remains **1**. Existing SQL5-SQL12 databases advance
-through ordered SQL13 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
+**14**; local-worker SQLite remains **1**. Existing SQL5-SQL13 databases advance
+through ordered SQL14 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
 Deploy the server first. Version 2 requires account-bound public-key admission
 and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from
@@ -21,7 +21,11 @@ delivery tables (`repositories`, `delivery_artifacts`, `software_products`,
 legacy `improvements`/`maintenance_reservations`). SQL13 appends realtime
 Messenger rooms (`direct`, `group` and `project`), room messages (`reply_to_id`,
 mentions, inline media and file attachments, per-member read receipts) and
-per-recipient room response deliveries without rewriting SQL1-SQL12.
+per-recipient room response deliveries without rewriting SQL1-SQL12. SQL14
+appends immutable per-invocation `agent_usage_events` and current per-agent
+`agent_usage_state` counters/reset watermarks without rewriting SQL1-SQL13;
+current usage summaries are team-readable while date-range queries and counter
+resets are Founder-only.
 
 `project_foundation` is built in whenever an active Founder exists and is
 materialized transactionally on first write; name collisions never confer

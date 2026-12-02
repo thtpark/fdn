@@ -153,7 +153,68 @@ func requireArgs(args []string, count int) error {
 
 func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, reset, repair, operation, environment, environment-report, model-options, model-options-report, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
+		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
+	}
+	if args[0] == "usage" {
+		if err := requireArgs(args, 2); err != nil {
+			return nil, err
+		}
+		return api.Call[domain.AgentCreditUsage](ctx, r.client, "GET", api.Path("agents", args[1], "usage"), nil)
+	}
+	if args[0] == "usage-report" {
+		var req domain.UsageReportRequest
+		if err := a.input(args[1:], &req); err != nil {
+			return nil, err
+		}
+		if err := a.metadata(&req.Command); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateUsageReport(req); err != nil {
+			return nil, err
+		}
+		return a.write(ctx, r, api.Path("agents", r.client.Credential.AgentID, "usage"), req, "")
+	}
+	if args[0] == "usage-query" {
+		fs := flag.NewFlagSet("agent usage-query", flag.ContinueOnError)
+		start := fs.String("start", "", "start date (YYYY-MM-DD, RFC3339, or Unix seconds)")
+		end := fs.String("end", "", "end date (YYYY-MM-DD, RFC3339, or Unix seconds)")
+		agentID := fs.String("agent", "", "optional target agent ID")
+		cursor := fs.String("cursor", "", "pagination cursor")
+		limit := fs.Int("limit", 50, "page size (1-200)")
+		if err := parse(fs, args[1:]); err != nil {
+			return nil, err
+		}
+		if *start == "" || *end == "" {
+			return nil, domain.Fail(domain.Invalid, "usage-query requires --start and --end")
+		}
+		if *limit < 1 || *limit > 200 {
+			return nil, domain.Fail(domain.Invalid, "limit must be 1-200")
+		}
+		query := url.Values{"start": {*start}, "end": {*end}, "limit": {strconv.Itoa(*limit)}}
+		if *agentID != "" {
+			query.Set("agent", *agentID)
+		}
+		if *cursor != "" {
+			query.Set("cursor", *cursor)
+		}
+		return api.Call[domain.UsageQueryResult](ctx, r.client, "GET", "/v1/usage?"+query.Encode(), nil)
+	}
+	if args[0] == "usage-reset" {
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		var req domain.UsageResetRequest
+		if err := a.input(tail, &req); err != nil {
+			return nil, err
+		}
+		if err := a.metadata(&req.Command); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateUsageReset(req); err != nil {
+			return nil, err
+		}
+		return a.write(ctx, r, api.Path("agents", id, "usage", "reset"), req, api.Path("agents", id, "usage"))
 	}
 	if args[0] == "add" || args[0] == "add-status" || args[0] == "add-relay" {
 		return a.agentAddition(ctx, r, args)

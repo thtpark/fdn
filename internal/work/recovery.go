@@ -58,6 +58,7 @@ func (e *Engine) flushReports(ctx context.Context) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
+	e.flushUsageReports(ctx)
 	journals, err := e.State.Journals(ctx, true)
 	if err != nil {
 		return false, err
