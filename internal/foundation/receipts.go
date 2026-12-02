@@ -91,7 +91,7 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "assistance-help", ID: v.ID, Value: data}
 	case domain.ReportOutcome:
 		ref = storedResult{Kind: "report", ID: v.Run.ID, TaskID: v.Task.ID, Accepted: v.Accepted, Stale: v.Stale}
-	case domain.Attention, map[string]bool, []domain.Screen, domain.Sharing, domain.ComputerEnvironment, domain.ComputerModelOptions, domain.AnnouncementReceipt, domain.FileProgress, domain.FileDownloadReceipt, domain.UpgradeMaintenance, domain.ProviderPreferences, domain.UpgradeLease, domain.SoftwareInventory, domain.SoftwareConsumer, domain.SoftwareMaintenance, domain.RoomDelivery, domain.RoomReadResult:
+	case domain.Attention, map[string]bool, []domain.Screen, domain.Sharing, domain.ComputerEnvironment, domain.ComputerModelOptions, domain.AnnouncementReceipt, domain.FileProgress, domain.FileDownloadReceipt, domain.UpgradeMaintenance, domain.ProviderPreferences, domain.UpgradeLease, domain.SoftwareInventory, domain.SoftwareConsumer, domain.SoftwareMaintenance, domain.RoomDelivery, domain.RoomReadResult, domain.UsageReportOutcome, domain.AgentCreditUsage:
 		data, err := json.Marshal(v)
 		if err != nil {
 			return nil, err

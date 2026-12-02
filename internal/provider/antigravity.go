@@ -582,6 +582,10 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 	var postToolResponse strings.Builder
 	var fallbackToolMessage string
 	var sawTextToolAttempt bool
+	var usageAcc acpUsageAccumulator
+	var selectedSessionModel string
+	var promptDispatched bool
+	startedAt := time.Now()
 	err = m.exchangeProcess(watchdog.Context(), process.Spec{Path: inv.Path, Args: args, Dir: workspace, Env: environment,
 		Stdout: activityWriter{dst: stdout, onObserve: watchdog.ObserveActivity}, Stderr: stderr, Started: inv.Started}, func(input io.Reader, output io.Writer) error {
 		reader := bufio.NewReaderSize(input, maxACPFrameBytes)
@@ -606,8 +610,10 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 			}
 			return err
 		}
+		selectedSessionModel = inv.Model
 		if inv.Model != "" {
 			selectedModel := resolveAntigravitySessionModel(inv.Model, session)
+			selectedSessionModel = selectedModel
 			if _, err := acpCall(reader, output, nextID, "session/set_model", map[string]string{
 				"sessionId": session.SessionID, "modelId": selectedModel,
 			}, nil); err != nil {
@@ -615,12 +621,28 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 			}
 			nextID++
 		}
+		promptDispatched = true
 		result, err := acpCall(reader, output, nextID, "session/prompt", map[string]any{
 			"sessionId": session.SessionID, "prompt": []map[string]string{{"type": "text", "text": inv.Prompt}},
 		}, func(frame acpFrame) error {
 			watchdog.ObserveActivity()
 			if frame.Method != "session/update" {
 				return nil
+			}
+			var rawUpdateEnvelope struct {
+				Update json.RawMessage `json:"update"`
+			}
+			if json.Unmarshal(frame.Params, &rawUpdateEnvelope) == nil && len(rawUpdateEnvelope.Update) > 0 {
+				var typeCheck struct {
+					Type  string          `json:"sessionUpdate"`
+					Usage json.RawMessage `json:"usage"`
+				}
+				if json.Unmarshal(rawUpdateEnvelope.Update, &typeCheck) == nil && typeCheck.Type == "usage_update" {
+					usageAcc.observeRawUsage(rawUpdateEnvelope.Update)
+					if len(typeCheck.Usage) > 0 {
+						usageAcc.observeRawUsage(typeCheck.Usage)
+					}
+				}
 			}
 			var envelope struct {
 				SessionID string `json:"sessionId"`
@@ -638,6 +660,12 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 			}
 			switch envelope.Update.Type {
 			case "agent_thought_chunk":
+				var thought struct {
+					Text string `json:"text"`
+				}
+				if len(envelope.Update.Content) > 0 && json.Unmarshal(envelope.Update.Content, &thought) == nil {
+					usageAcc.thoughtTextBytes += len(thought.Text)
+				}
 				return nil
 			case "tool_call", "tool_call_update":
 				status := strings.ToLower(strings.TrimSpace(envelope.Update.Status))
@@ -657,6 +685,7 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 					if json.Unmarshal(envelope.Update.RawInput, &rawInput) == nil {
 						if msg := strings.TrimSpace(rawInput.Message); msg != "" && len(msg) <= maxAntigravityReplyBytes {
 							fallbackToolMessage = msg
+							usageAcc.streamedTextBytes += len(msg)
 						}
 					}
 				}
@@ -673,6 +702,7 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 				if content.Type != "text" {
 					return nil
 				}
+				usageAcc.streamedTextBytes += len(content.Text)
 				if postToolResponse.Len()+len(content.Text) > maxAntigravityReplyBytes {
 					return FailProviderStage(StageReplyInvalid, "Antigravity final structured reply exceeds its bound")
 				}
@@ -687,6 +717,13 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 		if err != nil {
 			return err
 		}
+		usageAcc.observeRawUsage(result)
+		var resultWithUsage struct {
+			Usage json.RawMessage `json:"usage"`
+		}
+		if json.Unmarshal(result, &resultWithUsage) == nil && len(resultWithUsage.Usage) > 0 {
+			usageAcc.observeRawUsage(resultWithUsage.Usage)
+		}
 		var finished struct {
 			Reason string `json:"stopReason"`
 		}
@@ -696,15 +733,32 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 		_, err = acpCall(reader, output, nextID, "session/close", map[string]string{"sessionId": session.SessionID}, nil)
 		return err
 	})
+	durationMS := max(0, time.Since(startedAt).Milliseconds())
 	err = watchdog.WrapError(err)
 	_, outErr := stdout.finish()
 	_, diagErr := stderr.finish()
+	emitAntigravityUsage := func(requireActivity bool) {
+		if !promptDispatched {
+			return
+		}
+		if requireActivity && !usageAcc.sawProviderTokens && !usageAcc.sawProviderCost &&
+			usageAcc.streamedTextBytes == 0 && usageAcc.thoughtTextBytes == 0 {
+			return
+		}
+		u := usageAcc.build(selectedSessionModel, len(inv.Prompt), durationMS)
+		reply.ObservedUsage = &u
+		if inv.OnUsage != nil {
+			inv.OnUsage(u)
+		}
+	}
 	if err := errors.Join(err, outErr, diagErr, syncBack()); err != nil {
+		emitAntigravityUsage(true)
 		if domain.AsFault(err).Code == domain.Provider && ProviderFailureStage(err) == "" {
 			err = WithFailureStage(StageProcessFailed, err)
 		}
 		return reply, err
 	}
+	emitAntigravityUsage(false)
 	if !inv.Coding && sawTextToolAttempt && strings.TrimSpace(postToolResponse.String()) == "" && fallbackToolMessage == "" {
 		return reply, FailProviderStage(StageReplyInvalid, "Antigravity text-only call attempted a disabled tool")
 	}

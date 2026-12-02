@@ -51,7 +51,7 @@ func (e *Embedded) Events(ctx context.Context, cursor string, filter domain.Upda
 	return e.source().Events(ctx, cursor, filter, wait)
 }
 
-var embeddedReads = strings.Fields("version help status identity work agents agent environment modelOptions announcementAudience projects project tasks task taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var embeddedReads = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks task taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (e *Embedded) ValidateQuery(q observe.Query) error {
 	if err := q.Validate(); err != nil {
@@ -86,6 +86,7 @@ func (e *Embedded) Snapshot(ctx context.Context, q observe.Query) (json.RawMessa
 var embeddedWrites = []string{
 	"agent status", "agent mode", "agent request-sign-in", "project create", "project change", "task create", "task change",
 	"agent preferences",
+	"agent usage-reset", "agent usage-report",
 	"agent diagnose", "agent reset", "agent repair", "agent restart",
 	"local-model init",
 	"comment add", "comment edit", "worklog add", "message send", "message read", "message receipt",
@@ -111,6 +112,7 @@ func (e *Embedded) Mutate(ctx context.Context, args []string, body json.RawMessa
 	targeted := slices.Contains([]string{
 		"agent mode", "agent request-sign-in", "project change", "task change", "comment add", "comment edit", "worklog add",
 		"agent preferences",
+		"agent usage-reset",
 		"agent diagnose", "agent reset", "agent repair", "agent restart",
 		"local-model init",
 		"message read", "message receipt", "message request-report", "mention acknowledge",
@@ -163,7 +165,7 @@ func (e *Embedded) Mutate(ctx context.Context, args []string, body json.RawMessa
 	}
 	pause := args[0] == "agent" && args[1] == "mode"
 	sharing := args[0] == "share"
-	agentControl := (args[0] == "agent" && slices.Contains([]string{"diagnose", "reset", "repair", "restart", "request-sign-in"}, args[1])) ||
+	agentControl := (args[0] == "agent" && slices.Contains([]string{"diagnose", "reset", "repair", "restart", "request-sign-in", "usage-reset", "usage-report"}, args[1])) ||
 		(args[0] == "local-model" && args[1] == "init")
 	if me.Mode != "manual" && !pause && !sharing && !agentControl {
 		return nil, domain.Fail(domain.Prerequisite, "human publishing requires freshly confirmed manual mode")

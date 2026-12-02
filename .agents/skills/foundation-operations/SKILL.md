@@ -19,7 +19,12 @@ settlement and exact remote failed-result ACK. No automatic restart, resume or
 upgrade retry follows; lost delivery replays only the exact recovery operation.
 
 Use `agent environment AGENT` for safe reported OS/resources and Foundation
-binary versions/source/hashes. Reports identify the actual enrolled computer
+binary versions/source/hashes, and `agent usage AGENT` for team-readable
+cumulative credit/token usage since the last Founder reset. Founder alone may
+query historical credit usages by date range with `agent usage-query --start
+START --end END [--agent AGENT]` or reset an agent's displayed usage counter
+with `agent usage-reset AGENT --input FILE` (which preserves historical ledger
+entries). Reports identify the actual enrolled computer
 and key generation; Founder can see each independently keyed device. Missing
 counts/versions are unknown, not zero or ready. Server receipt age determines
 staleness; a target clock cannot renew it. Worker reports refresh once per minute;

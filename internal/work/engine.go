@@ -880,10 +880,14 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 		return err
 	}
 	go e.guardMode(invocationCtx, cancel, manual, "")
+	startedInvoke := e.Now()
+	var capturedUsage *provider.ObservedUsage
 	reply, err := e.Executor.Invoke(invocationCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: path, Model: j.Model,
 		Prompt: prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(invocationCtx, j.ID, deadline) },
+		OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
 		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(invocationCtx, *j) }})
+	invokeDuration := e.Now().Sub(startedInvoke)
 	if err == nil {
 		if validateErr := reply.Validate(); validateErr != nil {
 			err = provider.WithFailureStage(provider.StageReplyInvalid, validateErr)
@@ -891,6 +895,7 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
+	e.recordInvocationUsage(saveCtx, *j, len(prompt), reply, capturedUsage, err, invocationCtx.Err(), invokeDuration)
 	if err != nil {
 		if !checkCleanup(err) {
 			if invocationCtx.Err() == nil {

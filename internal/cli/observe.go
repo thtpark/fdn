@@ -100,6 +100,14 @@ func (s observationSource) snapshot(ctx context.Context, q observe.Query) (any, 
 		return a.agentCommand(ctx, r, []string{"environment", q.ID})
 	case "modelOptions":
 		return a.agentCommand(ctx, r, []string{"model-options", q.ID})
+	case "usage":
+		return a.agentCommand(ctx, r, []string{"usage", q.ID})
+	case "usageQuery":
+		args := append([]string{"usage-query", "--start", q.Start, "--end", q.End}, page...)
+		if q.ID != "" {
+			args = append(args, "--agent", q.ID)
+		}
+		return a.agentCommand(ctx, r, args)
 	case "announcementAudience":
 		args := []string{"audience", "--scope", q.Scope}
 		if q.Project != "" {

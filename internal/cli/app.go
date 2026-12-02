@@ -43,6 +43,7 @@ var AgentCommands = []string{
 	"device list", "device register", "device revoke",
 	"agent add", "agent add-status", "agent add-relay",
 	"agent preferences", "agent model-options", "agent model-options-report",
+	"agent usage", "agent usage-report", "agent usage-query", "agent usage-reset",
 	"agent environment", "agent environment-report", "announcement audience", "announcement send",
 	"task list", "task show", "task create", "task change", "task history", "task runs", "task run",
 	"comment add", "comment edit", "worklog add", "discussion list", "discussion show", "mention list", "mention acknowledge", "watch", "observe",
@@ -158,6 +159,14 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "agent environment AGENT; reported OS/CPU/memory/storage and Foundation executable versions/source/hashes per current computer/key generation; safe public facts with server receipt freshness, no provider probe or private paths"
 			case "agent environment-report":
 				usage = "agent environment-report; explicitly collect and publish this computer's safe native system facts and version-only Foundation binary observations; original operation retains its exact capture after uncertainty"
+			case "agent usage":
+				usage = "agent usage AGENT; team-readable current cumulative credit and token usage since last Founder reset, including per-provider breakdown and reset provenance"
+			case "agent usage-report":
+				usage = "agent usage-report --input FILE; record an invocation's credit and token usage for this computer's enrolled agent; idempotent per invocation_id and operation_id"
+			case "agent usage-query":
+				usage = "agent usage-query --start START --end END [--agent AGENT --cursor CURSOR --limit 1..200]; Founder-only date-range credit usage totals, per-agent/per-provider breakdowns and paginated ledger events; preserves historical events across resets"
+			case "agent usage-reset":
+				usage = "agent usage-reset AGENT --input FILE; Founder-only reset of an agent's current displayed credit usage counter with a nonsecret reason; preserves historical usage events for date-range queries"
 			case "announcement audience":
 				usage = "announcement audience [--scope global|project --project PROJECT]; Founder/current active-project delegate only; exact recipient IDs and project epoch, no message sending"
 			case "announcement send":

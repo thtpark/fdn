@@ -258,6 +258,32 @@ func (s *Server) routes() {
 		}
 		return s.Store.PublishProviderCatalog(r.Context(), a.ID, q)
 	})
+	read(s, "GET /v1/agents/{id}/usage", func(r *operationRequest, a domain.Agent) (domain.AgentCreditUsage, error) {
+		if err := monitoringRead(r, false); err != nil {
+			return domain.AgentCreditUsage{}, err
+		}
+		return s.Store.AgentUsage(r.Context(), a.ID, r.PathValue("id"))
+	})
+	body(s, "POST /v1/agents/{id}/usage", false, func(r *operationRequest, a domain.Agent, q domain.UsageReportRequest) (domain.UsageReportOutcome, error) {
+		if a.ID != r.PathValue("id") {
+			return domain.UsageReportOutcome{}, domain.Fail(domain.Denied, "agents may only record their own credit usage")
+		}
+		return s.Store.RecordAgentUsage(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	body(s, "POST /v1/agents/{id}/usage/reset", false, func(r *operationRequest, a domain.Agent, q domain.UsageResetRequest) (domain.AgentCreditUsage, error) {
+		return s.Store.ResetAgentUsage(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	read(s, "GET /v1/usage", func(r *operationRequest, a domain.Agent) (domain.UsageQueryResult, error) {
+		if err := usageQueryRead(r); err != nil {
+			return domain.UsageQueryResult{}, err
+		}
+		limit, err := queryLimit(r)
+		if err != nil {
+			return domain.UsageQueryResult{}, err
+		}
+		q := r.URL.Query()
+		return s.Store.QueryUsage(r.Context(), a.ID, q.Get("start"), q.Get("end"), q.Get("agent"), q.Get("cursor"), limit)
+	})
 	body(s, "POST /v1/agents/{id}/status", false, func(r *operationRequest, a domain.Agent, q domain.AgentStatusRequest) (domain.AgentStatusReceipt, error) {
 		return s.Store.PublishAgentStatus(r.Context(), a.ID, r.PathValue("id"), q)
 	})

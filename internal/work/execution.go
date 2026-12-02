@@ -131,12 +131,16 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	go e.guardMode(runCtx, cancel, manual, binding.Ref)
 	stopProgress := e.startCodingProgress(runCtx, task, run, launch, j.ID)
+	startedInvoke := e.Now()
+	var capturedUsage *provider.ObservedUsage
 	reply, invokeErr := e.Executor.Invoke(runCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: health.Path, Model: model,
 		Prompt: prompt, Workspace: workspace, Coding: true, TaskID: task.ID, RunID: run.ID,
 		Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(runCtx, j.ID, deadline) },
+		OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
 		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(runCtx, j) }})
 	stopProgress()
+	invokeDuration := e.Now().Sub(startedInvoke)
 	if invokeErr == nil {
 		if validateErr := reply.Validate(); validateErr != nil {
 			invokeErr = provider.WithFailureStage(provider.StageReplyInvalid, validateErr)
@@ -144,6 +148,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
+	e.recordInvocationUsage(saveCtx, j, len(prompt), reply, capturedUsage, invokeErr, runCtx.Err(), invokeDuration)
 	if checkCleanup(invokeErr) {
 		j.State, j.Problem = "uncertain", "provider process-tree cleanup is unproven; confirm it stopped before recovery"
 		saveErr := e.State.SaveJournal(saveCtx, j)

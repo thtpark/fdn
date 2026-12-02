@@ -165,6 +165,10 @@
     "Status": {
       "id": 16,
       "name": "status"
+    },
+    "Usage": {
+      "id": 18,
+      "name": "usage"
     }
   },
   "AgentAdditionRelayOpen": {
@@ -183,6 +187,44 @@
     "Ticket": {
       "id": 4,
       "name": "ticket"
+    }
+  },
+  "AgentCreditUsage": {
+    "AgentID": {
+      "id": 1,
+      "name": "agent_id"
+    },
+    "ByProvider": {
+      "id": 4,
+      "name": "by_provider"
+    },
+    "LastUsedAt": {
+      "id": 5,
+      "name": "last_used_at"
+    },
+    "ResetAt": {
+      "id": 6,
+      "name": "reset_at"
+    },
+    "ResetBy": {
+      "id": 7,
+      "name": "reset_by"
+    },
+    "ResetReason": {
+      "id": 8,
+      "name": "reset_reason"
+    },
+    "Revision": {
+      "id": 2,
+      "name": "revision"
+    },
+    "Totals": {
+      "id": 3,
+      "name": "totals"
+    },
+    "UpdatedAt": {
+      "id": 9,
+      "name": "updated_at"
     }
   },
   "AgentDiagnostics": {
@@ -495,6 +537,28 @@
     "Observation": {
       "id": 5,
       "name": "observation"
+    }
+  },
+  "AgentPeriodUsage": {
+    "AgentID": {
+      "id": 1,
+      "name": "agent_id"
+    },
+    "AgentName": {
+      "id": 2,
+      "name": "agent_name"
+    },
+    "ByProvider": {
+      "id": 4,
+      "name": "by_provider"
+    },
+    "LastUsedAt": {
+      "id": 5,
+      "name": "last_used_at"
+    },
+    "Totals": {
+      "id": 3,
+      "name": "totals"
     }
   },
   "AgentPreferencesRequest": {
@@ -1439,6 +1503,56 @@
     "URL": {
       "id": 2,
       "name": "url"
+    }
+  },
+  "CreditUsageTotals": {
+    "CacheWriteTokens": {
+      "id": 6,
+      "name": "cache_write_tokens"
+    },
+    "CachedInputTokens": {
+      "id": 5,
+      "name": "cached_input_tokens"
+    },
+    "Credits": {
+      "id": 2,
+      "name": "credits"
+    },
+    "DurationMS": {
+      "id": 12,
+      "name": "duration_ms"
+    },
+    "InputTokens": {
+      "id": 4,
+      "name": "input_tokens"
+    },
+    "Invocations": {
+      "id": 3,
+      "name": "invocations"
+    },
+    "MicroCredits": {
+      "id": 1,
+      "name": "micro_credits"
+    },
+    "NanoAIU": {
+      "id": 11,
+      "name": "nano_aiu"
+    },
+    "OutputTokens": {
+      "id": 7,
+      "name": "output_tokens"
+    },
+    "PremiumRequestsMicro": {
+      "id": 10,
+      "name": "premium_requests_micro"
+    },
+    "ReasoningTokens": {
+      "id": 8,
+      "name": "reasoning_tokens"
+    },
+    "TotalTokens": {
+      "id": 9,
+      "name": "total_tokens"
     }
   },
   "DeliveryArtifact": {
@@ -3567,6 +3681,16 @@
     "OperationID": {
       "id": 1,
       "name": "operation_id"
+    }
+  },
+  "ProviderCreditUsage": {
+    "Provider": {
+      "id": 1,
+      "name": "provider"
+    },
+    "Totals": {
+      "id": 2,
+      "name": "totals"
     }
   },
   "ProviderModelCatalog": {
@@ -6837,6 +6961,272 @@
     "Version": {
       "id": 3,
       "name": "version"
+    }
+  },
+  "UsageEvent": {
+    "AgentID": {
+      "id": 2,
+      "name": "agent_id"
+    },
+    "BindingID": {
+      "id": 3,
+      "name": "binding_id"
+    },
+    "CacheWriteTokens": {
+      "id": 17,
+      "name": "cache_write_tokens"
+    },
+    "CachedInputTokens": {
+      "id": 16,
+      "name": "cached_input_tokens"
+    },
+    "CreditSource": {
+      "id": 12,
+      "name": "credit_source"
+    },
+    "Credits": {
+      "id": 25,
+      "name": "credits"
+    },
+    "DurationMS": {
+      "id": 23,
+      "name": "duration_ms"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "InputTokens": {
+      "id": 15,
+      "name": "input_tokens"
+    },
+    "InvocationID": {
+      "id": 5,
+      "name": "invocation_id"
+    },
+    "Invocations": {
+      "id": 14,
+      "name": "invocations"
+    },
+    "KeyGeneration": {
+      "id": 4,
+      "name": "key_generation"
+    },
+    "MicroCredits": {
+      "id": 24,
+      "name": "micro_credits"
+    },
+    "Model": {
+      "id": 10,
+      "name": "model"
+    },
+    "NanoAIU": {
+      "id": 22,
+      "name": "nano_aiu"
+    },
+    "ObservedAt": {
+      "id": 26,
+      "name": "observed_at"
+    },
+    "Outcome": {
+      "id": 11,
+      "name": "outcome"
+    },
+    "OutputTokens": {
+      "id": 18,
+      "name": "output_tokens"
+    },
+    "Phase": {
+      "id": 8,
+      "name": "phase"
+    },
+    "PremiumRequestsMicro": {
+      "id": 21,
+      "name": "premium_requests_micro"
+    },
+    "Provider": {
+      "id": 9,
+      "name": "provider"
+    },
+    "ReasoningTokens": {
+      "id": 19,
+      "name": "reasoning_tokens"
+    },
+    "RecordedAt": {
+      "id": 27,
+      "name": "recorded_at"
+    },
+    "RunID": {
+      "id": 7,
+      "name": "run_id"
+    },
+    "TaskID": {
+      "id": 6,
+      "name": "task_id"
+    },
+    "TokenSource": {
+      "id": 13,
+      "name": "token_source"
+    },
+    "TotalTokens": {
+      "id": 20,
+      "name": "total_tokens"
+    }
+  },
+  "UsageQueryResult": {
+    "AgentID": {
+      "id": 3,
+      "name": "agent_id"
+    },
+    "ByAgent": {
+      "id": 6,
+      "name": "by_agent"
+    },
+    "ByProvider": {
+      "id": 7,
+      "name": "by_provider"
+    },
+    "EndAt": {
+      "id": 2,
+      "name": "end_at"
+    },
+    "Events": {
+      "id": 8,
+      "name": "events"
+    },
+    "NextCursor": {
+      "id": 9,
+      "name": "next_cursor"
+    },
+    "ServerObservedAt": {
+      "id": 4,
+      "name": "server_observed_at"
+    },
+    "StartAt": {
+      "id": 1,
+      "name": "start_at"
+    },
+    "Totals": {
+      "id": 5,
+      "name": "totals"
+    }
+  },
+  "UsageReportOutcome": {
+    "Event": {
+      "id": 1,
+      "name": "event"
+    },
+    "Usage": {
+      "id": 2,
+      "name": "usage"
+    }
+  },
+  "UsageReportRequest": {
+    "CacheWriteTokens": {
+      "id": 15,
+      "name": "cache_write_tokens"
+    },
+    "CachedInputTokens": {
+      "id": 14,
+      "name": "cached_input_tokens"
+    },
+    "CreditSource": {
+      "id": 10,
+      "name": "credit_source"
+    },
+    "DurationMS": {
+      "id": 21,
+      "name": "duration_ms"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "InputTokens": {
+      "id": 13,
+      "name": "input_tokens"
+    },
+    "InvocationID": {
+      "id": 3,
+      "name": "invocation_id"
+    },
+    "Invocations": {
+      "id": 12,
+      "name": "invocations"
+    },
+    "MicroCredits": {
+      "id": 22,
+      "name": "micro_credits"
+    },
+    "Model": {
+      "id": 8,
+      "name": "model"
+    },
+    "NanoAIU": {
+      "id": 20,
+      "name": "nano_aiu"
+    },
+    "ObservedAt": {
+      "id": 23,
+      "name": "observed_at"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Outcome": {
+      "id": 9,
+      "name": "outcome"
+    },
+    "OutputTokens": {
+      "id": 16,
+      "name": "output_tokens"
+    },
+    "Phase": {
+      "id": 6,
+      "name": "phase"
+    },
+    "PremiumRequestsMicro": {
+      "id": 19,
+      "name": "premium_requests_micro"
+    },
+    "Provider": {
+      "id": 7,
+      "name": "provider"
+    },
+    "ReasoningTokens": {
+      "id": 17,
+      "name": "reasoning_tokens"
+    },
+    "RunID": {
+      "id": 5,
+      "name": "run_id"
+    },
+    "TaskID": {
+      "id": 4,
+      "name": "task_id"
+    },
+    "TokenSource": {
+      "id": 11,
+      "name": "token_source"
+    },
+    "TotalTokens": {
+      "id": 18,
+      "name": "total_tokens"
+    }
+  },
+  "UsageResetRequest": {
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Reason": {
+      "id": 3,
+      "name": "reason"
     }
   },
   "Waiting": {

@@ -277,6 +277,42 @@ func (f *pushFixture) RoundTrip(request *http.Request) (*http.Response, error) {
 		return f.response(domain.ComputerModelOptions{BindingID: f.me.ID, DeviceName: f.me.Name,
 			Generation: 1, ReceivedAt: time.Now().Unix(), Observation: body.Observation}, nil)
 	}
+	if request.Method == http.MethodPost && path == "/v1/agents/"+f.me.ID+"/usage" {
+		var body domain.UsageReportRequest
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateUsageReport(body); err != nil {
+			return nil, err
+		}
+		ev := domain.UsageEvent{
+			ID:           "usage_fixture_" + body.InvocationID,
+			AgentID:      f.me.ID,
+			InvocationID: body.InvocationID,
+			Phase:        body.Phase,
+			Provider:     body.Provider,
+			Model:        body.Model,
+			Outcome:      body.Outcome,
+			CreditSource: body.CreditSource,
+			TokenSource:  body.TokenSource,
+			Invocations:  body.Invocations,
+			InputTokens:  body.InputTokens,
+			OutputTokens: body.OutputTokens,
+			TotalTokens:  body.TotalTokens,
+			MicroCredits: body.MicroCredits,
+			Credits:      domain.FormatMicroCredits(body.MicroCredits),
+			RecordedAt:   time.Now().Unix(),
+		}
+		return f.response(domain.UsageReportOutcome{
+			Event: ev,
+			Usage: domain.AgentCreditUsage{
+				AgentID:    f.me.ID,
+				Revision:   1,
+				Totals:     ev.Totals(),
+				ByProvider: []domain.ProviderCreditUsage{{Provider: body.Provider, Totals: ev.Totals()}},
+			},
+		}, nil)
+	}
 	if request.Method == http.MethodPost && strings.HasPrefix(path, "/v1/messages") {
 		body, err := io.ReadAll(request.Body)
 		if err != nil {
