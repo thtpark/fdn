@@ -11,6 +11,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+const (
+	frameReadStep  = 64 << 10
+	frameWriteStep = 16 << 10
+)
+
 func readEnvelope(conn net.Conn) (*wire.Envelope, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(conn, header[:1]); err != nil {
@@ -28,12 +33,22 @@ func readEnvelope(conn net.Conn) (*wire.Envelope, error) {
 		return nil, invalid("invalid message frame length")
 	}
 	data := make([]byte, size)
-	if _, err := io.ReadFull(conn, data); err != nil {
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			return nil, unavailable("message frame read timed out")
+	for remaining := data; len(remaining) != 0; {
+		if err := conn.SetReadDeadline(time.Now().Add(FrameReadTimeout)); err != nil {
+			return nil, unavailable("message read deadline unavailable")
 		}
-		return nil, invalid("truncated message frame")
+		step := remaining[:min(len(remaining), frameReadStep)]
+		n, err := conn.Read(step)
+		if n > 0 {
+			remaining = remaining[n:]
+		}
+		if err != nil {
+			var timeout net.Error
+			if errors.As(err, &timeout) && timeout.Timeout() {
+				return nil, unavailable("message frame read timed out")
+			}
+			return nil, invalid("truncated message frame")
+		}
 	}
 	envelope := new(wire.Envelope)
 	if err := validateProtobuf(data, envelope.ProtoReflect().Descriptor()); err != nil {
@@ -56,12 +71,13 @@ func writeEnvelope(conn net.Conn, envelope *wire.Envelope, timeout time.Duration
 	if err != nil {
 		return invalid("invalid message envelope")
 	}
-	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-		return unavailable("message write deadline unavailable")
-	}
 	defer conn.SetWriteDeadline(time.Time{})
 	for len(data) != 0 {
-		n, err := conn.Write(data)
+		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+			return unavailable("message write deadline unavailable")
+		}
+		step := data[:min(len(data), frameWriteStep)]
+		n, err := conn.Write(step)
 		if n > 0 {
 			data = data[n:]
 		}

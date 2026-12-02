@@ -67,6 +67,7 @@ type Store struct {
 
 	writer          chan struct{}
 	writerWaiters   atomic.Int64
+	commits         atomic.Uint64
 	closed          chan struct{}
 	updates         updateHub
 	updateFeedID    string
@@ -75,6 +76,10 @@ type Store struct {
 	fileMu          sync.RWMutex
 	writerLock      string
 }
+
+func (s *Store) CommitGeneration() uint64 { return s.commits.Load() }
+
+func (s *Store) NowUnix() int64 { return s.timestamp() }
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	return OpenWithFiles(ctx, path, FileStoreOptions{})

@@ -11,10 +11,10 @@ const (
 	MaxPayloadDepth            = 32
 	MaxCollectionElements      = 4096
 	MaxPayloadNodes            = 65536
-	MaxConcurrentHandlers      = 16
-	MaxPendingCalls            = 64
+	MaxConcurrentHandlers      = 32
+	MaxPendingCalls            = 128
 	MaxPendingPings            = 16
-	MaxQueuedFrames            = 16
+	MaxQueuedFrames            = 32
 	MaxQueuedBytes             = 64 << 20
 	MaxControlFrames           = 64
 	MaxQueryEntries            = 16

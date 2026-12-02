@@ -76,3 +76,111 @@ func (p *additionRelayProxy) close() error {
 	_, err := lease.client.Message(ctx, message.Request{Operation: api.AgentAdditionRelayPrefix + ".close", Target: ticket})
 	return err
 }
+
+type sessionRelayProxy struct {
+	service *Service
+	mu      sync.Mutex
+	tickets map[string]struct{}
+	opening map[string]struct{}
+	closed  bool
+}
+
+func newSessionRelayProxy(service *Service) *sessionRelayProxy {
+	return &sessionRelayProxy{
+		service: service,
+		tickets: make(map[string]struct{}),
+		opening: make(map[string]struct{}),
+	}
+}
+
+func (p *sessionRelayProxy) call(ctx context.Context, request message.Request) ([]byte, bool, error) {
+	switch request.Operation {
+	case "relay.open", "relay.read", "relay.write", "relay.close":
+	default:
+		return nil, false, nil
+	}
+	if request.Operation == "relay.open" {
+		if request.Target != "" {
+			return nil, true, domain.Fail(domain.Invalid, "relay open does not accept a target override")
+		}
+		var input domain.RelayOpen
+		if err := message.UnmarshalPayload(request.Payload, &input); err != nil {
+			return nil, true, err
+		}
+		if !domain.ValidOperation(input.Ticket) {
+			return nil, true, domain.Fail(domain.Invalid, "relay ticket is invalid")
+		}
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, true, domain.Fail(domain.Cancelled, "local relay connection is closing")
+		}
+		_, active := p.tickets[input.Ticket]
+		_, pending := p.opening[input.Ticket]
+		if active || pending {
+			p.mu.Unlock()
+			return nil, true, domain.Fail(domain.Conflict, "relay admission is occupied or at its connection bound")
+		}
+		p.opening[input.Ticket] = struct{}{}
+		p.mu.Unlock()
+
+		result, err := p.service.forwardOwnerMessage(ctx, request)
+		p.mu.Lock()
+		delete(p.opening, input.Ticket)
+		closing := p.closed
+		if err == nil && !closing {
+			p.tickets[input.Ticket] = struct{}{}
+		}
+		p.mu.Unlock()
+		if err == nil && closing {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_, _ = p.service.forwardOwnerMessage(cleanupCtx, message.Request{Operation: "relay.close", Target: input.Ticket})
+			cancel()
+			return nil, true, domain.Fail(domain.Cancelled, "local relay connection is closing")
+		}
+		return result, true, err
+	}
+	if !domain.ValidOperation(request.Target) {
+		return nil, true, domain.Fail(domain.Invalid, "relay ticket is invalid")
+	}
+	if request.Operation == "relay.close" && len(request.Payload) != 0 {
+		return nil, true, domain.Fail(domain.Invalid, "relay close does not accept a body")
+	}
+	p.mu.Lock()
+	_, owned := p.tickets[request.Target]
+	if !owned || (p.closed && request.Operation != "relay.close") {
+		p.mu.Unlock()
+		return nil, true, domain.Fail(domain.Denied, "relay ticket belongs to another local connection")
+	}
+	if request.Operation == "relay.close" {
+		delete(p.tickets, request.Target)
+	}
+	p.mu.Unlock()
+	result, err := p.service.forwardOwnerMessage(ctx, request)
+	return result, true, err
+}
+
+func (p *sessionRelayProxy) close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	p.closed = true
+	tickets := make([]string, 0, len(p.tickets))
+	for ticket := range p.tickets {
+		tickets = append(tickets, ticket)
+		delete(p.tickets, ticket)
+	}
+	p.mu.Unlock()
+	var closeErr error
+	for _, ticket := range tickets {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, err := p.service.forwardOwnerMessage(ctx, message.Request{Operation: "relay.close", Target: ticket})
+		cancel()
+		if err != nil && domain.AsFault(err).Code != domain.Denied && domain.AsFault(err).Code != domain.Unavailable {
+			closeErr = err
+		}
+	}
+	return closeErr
+}

@@ -1315,8 +1315,8 @@ performs one backend VNCAuth submission locally; the already Foundation-authenti
 viewer receives None security only inside that protected channel. Password,
 challenge, response and backend failure text are never sent to the requester.
 Missing/unsupported/rejected authentication is explicit failure, not a password
-retry loop. Native RFB 3.3/3.7/3.8, None/VNCAuth and bounded Raw/CopyRect/Cursor/
-DesktopSize/LastRect are supported; encrypted/unsupported RFB security or encodings
+retry loop. Native RFB 3.3/3.7/3.8, None/VNCAuth and bounded Raw/CopyRect/RRE/
+Hextile/Zlib/ZRLE/Cursor/DesktopSize/LastRect are supported; encrypted/unsupported RFB security or encodings
 fail closed. Viewer keyboard, pointer and clipboard messages are rejected by the
 target boundary until input is granted. Power and remote resizing remain blocked;
 connections are shared and cannot detach another viewer.

@@ -448,8 +448,8 @@ func TestBridgeSharedVNCChecksAuthorityAfterCompleteEvent(t *testing.T) {
 func TestBridgeReadOnlyVNCEncodingFilterAndScreenUpdates(t *testing.T) {
 	f := newVNCFixture(t, BridgeReadOnlyVNC)
 	f.handshake(t, 8, 8, 1, nil)
-	requested := vncFixtureEncodings(7, 16, -309, -308, 1, -239, -223, -224, 0, 0, 6)
-	filtered := vncFixtureEncodings(1, -239, -223, -224, 0)
+	requested := vncFixtureEncodings(7, 16, -309, -308, 5, 2, 1, -239, -223, -224, 0, 0, 6)
+	filtered := vncFixtureEncodings(16, 5, 2, 1, -239, -223, -224, 0, 6)
 	f.transfer(t, f.viewer, f.backend, requested, filtered)
 	f.request(t)
 	frame := vncFixtureFrame(
@@ -471,7 +471,7 @@ func TestBridgeReadOnlyVNCEncodingFilterAndScreenUpdates(t *testing.T) {
 func TestBridgeReadOnlyVNCEncodingFallbackAndEmptyUpdate(t *testing.T) {
 	f := newVNCFixture(t, BridgeReadOnlyVNC)
 	f.handshake(t, 8, 8, 1, nil)
-	for _, requested := range [][]byte{vncFixtureEncodings(), vncFixtureEncodings(7, 16, -309), vncFixtureEncodings(-239, -239)} {
+	for _, requested := range [][]byte{vncFixtureEncodings(), vncFixtureEncodings(7, -260, -309), vncFixtureEncodings(-239, -239)} {
 		want := vncFixtureEncodings(0)
 		if bytes.Equal(requested, vncFixtureEncodings(-239, -239)) {
 			want = vncFixtureEncodings(-239, 0)
@@ -1278,6 +1278,92 @@ func TestBridgeAuthenticatedVNCCancellationJoinsAuthentication(t *testing.T) {
 			if err := f.wait(t); !errors.Is(err, context.Canceled) {
 				t.Fatal("target authentication cancellation lost its context error")
 			}
+		})
+	}
+}
+
+type vncCountingWriter struct {
+	io.ReadWriteCloser
+	writes atomic.Int32
+}
+
+func (w *vncCountingWriter) Write(p []byte) (int, error) {
+	w.writes.Add(1)
+	return w.ReadWriteCloser.Write(p)
+}
+
+func TestBridgeSharedVNCCompressedEncodingsBufferingAndPointerCoalescing(t *testing.T) {
+	var allowed atomic.Bool
+	allowed.Store(true)
+	var viewerWrites, backendWrites *vncCountingWriter
+	f := newVNCFixture(t, func(ctx context.Context, viewer, backend io.ReadWriteCloser) error {
+		viewerWrites = &vncCountingWriter{ReadWriteCloser: viewer}
+		backendWrites = &vncCountingWriter{ReadWriteCloser: backend}
+		return BridgeSharedVNC(ctx, viewerWrites, backendWrites, allowed.Load)
+	})
+	f.handshake(t, 8, 8, 1, vncFixtureInit(32, 32, vncFixtureFormat(32)))
+
+	rrePayload := vncFixtureJoin(
+		[]byte{0, 0, 0, 1},
+		[]byte{10, 20, 30, 40},
+		[]byte{50, 60, 70, 80, 0, 1, 0, 1, 0, 2, 0, 2},
+	)
+	hextilePayload := vncFixtureJoin(
+		[]byte{0x00},
+		[]byte{0x02 | 0x04 | 0x08, 9, 9, 9, 9, 8, 8, 8, 8, 1, 0x00, 0x11},
+		[]byte{0x08 | 0x10, 1, 7, 6, 5, 4, 0x00, 0x00},
+		[]byte{0x01}, bytes.Repeat([]byte{1, 2, 3, 4}, 2*2),
+	)
+	zlibBytes := []byte("synthetic-zlib-compressed-stream")
+	zlibLen := make([]byte, 4)
+	binary.BigEndian.PutUint32(zlibLen, uint32(len(zlibBytes)))
+	zrleBytes := []byte("synthetic-zrle-compressed-tile-stream")
+	zrleLen := make([]byte, 4)
+	binary.BigEndian.PutUint32(zrleLen, uint32(len(zrleBytes)))
+
+	f.request(t)
+	beforeWrites := viewerWrites.writes.Load()
+	compressed := vncFixtureFrame(
+		vncFixtureRect(2, 0, 0, 4, 4, rrePayload),
+		vncFixtureRect(5, 0, 0, 18, 18, hextilePayload),
+		vncFixtureRect(6, 2, 2, 8, 8, vncFixtureJoin(zlibLen, zlibBytes)),
+		vncFixtureRect(16, 4, 4, 16, 16, vncFixtureJoin(zrleLen, zrleBytes)),
+	)
+	f.transfer(t, f.backend, f.viewer, compressed, compressed)
+	if delta := viewerWrites.writes.Load() - beforeWrites; delta != 1 {
+		t.Fatalf("multi-rectangle update emitted %d viewer writes instead of coalescing into 1", delta)
+	}
+
+	beforeBackendWrites := backendWrites.writes.Load()
+	move1 := []byte{5, 0, 0, 10, 0, 20}
+	move2 := []byte{5, 0, 0, 30, 0, 40}
+	move3 := []byte{5, 0, 0, 50, 0, 60}
+	clickDown := []byte{5, 1, 0, 50, 0, 60}
+	clickUp := []byte{5, 0, 0, 50, 0, 60}
+	keyDown := []byte{4, 1, 0, 0, 0, 0, 0, 'x'}
+	inputBurst := vncFixtureJoin(move1, move2, move3, clickDown, clickUp, keyDown)
+	wantInput := vncFixtureJoin(move3, clickDown, clickUp, keyDown)
+	f.transfer(t, f.viewer, f.backend, inputBurst, wantInput)
+	if delta := backendWrites.writes.Load() - beforeBackendWrites; delta != 1 {
+		t.Fatalf("coalesced input burst emitted %d backend writes instead of 1", delta)
+	}
+	f.closeCleanly(t)
+
+	for _, bad := range []struct {
+		name      string
+		rect      []byte
+		truncated bool
+	}{
+		{"rre-subrect-oob", vncFixtureRect(2, 0, 0, 4, 4, vncFixtureJoin([]byte{0, 0, 0, 1, 1, 2, 3, 4}, []byte{5, 6, 7, 8, 0, 3, 0, 0, 0, 2, 0, 1})), false},
+		{"hextile-invalid-flags", vncFixtureRect(5, 0, 0, 4, 4, []byte{0x20}), false},
+		{"zrle-truncated", vncFixtureRect(16, 0, 0, 4, 4, []byte{0, 0, 0, 8, 1, 2, 3}), true},
+		{"zlib-oversize", vncFixtureRect(6, 0, 0, 4, 4, []byte{0x05, 0, 0, 0}), false},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			bf := newVNCFixture(t, BridgeReadOnlyVNC)
+			bf.handshake(t, 8, 8, 1, nil)
+			bf.request(t)
+			bf.failPacket(t, bf.backend, vncFixtureFrame(bad.rect), bad.truncated, domain.Invalid)
 		})
 	}
 }

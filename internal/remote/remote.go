@@ -44,8 +44,9 @@ func Dial(ctx context.Context, client *api.Client, sessionID, side string) (net.
 		}
 		return nil, domain.Fail(domain.Unavailable, "consented relay connection failed; recheck current identity, consent, open action, and expiry")
 	}
-	conn.SetReadLimit(64 << 10)
-	return websocket.NetConn(ctx, conn, websocket.MessageBinary), nil
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+	conn.SetReadLimit(512 << 10)
+	return netConn, nil
 }
 
 func Bridge(ctx context.Context, left, right io.ReadWriteCloser) error {

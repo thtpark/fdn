@@ -128,7 +128,7 @@ The same OS user still owns its files/keys/tools; no secret-isolation or
 physical-attestation claim follows.
 
 Native RFB currently supports 3.3/3.7/3.8, None/VNCAuth and bounded
-Raw/CopyRect/Cursor/DesktopSize/LastRect updates. Encrypted/unsupported RFB
+Raw/CopyRect/RRE/Hextile/Zlib/ZRLE/Cursor/DesktopSize/LastRect updates. Encrypted/unsupported RFB
 security or encodings fail closed. Configure/qualify the actual backend rather
 than bypass filtering. Founder availability means current authorization,
 connectivity and ready native backends, not offline or missing-display access.

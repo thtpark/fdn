@@ -1457,3 +1457,58 @@ func TestBrowserDataBudgetAndUnexpectedRelayEOF(t *testing.T) {
 		t.Fatal("unexpected authenticated relay EOF became silent success")
 	}
 }
+
+type slowRecordingWriter struct {
+	delay  time.Duration
+	mu     sync.Mutex
+	writes [][]byte
+}
+
+func (w *slowRecordingWriter) Write(p []byte) (int, error) {
+	time.Sleep(w.delay)
+	w.mu.Lock()
+	w.writes = append(w.writes, bytes.Clone(p))
+	w.mu.Unlock()
+	return len(p), nil
+}
+
+func TestCopyBatchedBrowserInputCoalescesRapidEvents(t *testing.T) {
+	srcReader, srcWriter := io.Pipe()
+	dst := &slowRecordingWriter{delay: 40 * time.Millisecond}
+	done := make(chan error, 1)
+	go func() {
+		done <- copyBatchedBrowserInput(dst, srcReader)
+	}()
+
+	var want []byte
+	for i := 0; i < 60; i++ {
+		event := []byte{5, 0, 0, byte(i), 0, byte(i + 1)}
+		want = append(want, event...)
+		if _, err := srcWriter.Write(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keyEvent := []byte{4, 1, 0, 0, 0, 0, 0, 'k'}
+	want = append(want, keyEvent...)
+	if _, err := srcWriter.Write(keyEvent); err != nil {
+		t.Fatal(err)
+	}
+	if err := srcWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	dst.mu.Lock()
+	defer dst.mu.Unlock()
+	if len(dst.writes) > 3 {
+		t.Fatalf("expected rapid pointer/key events to batch into <=3 relay writes, got %d", len(dst.writes))
+	}
+	var got []byte
+	for _, chunk := range dst.writes {
+		got = append(got, chunk...)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("batched browser input altered or dropped event bytes")
+	}
+}

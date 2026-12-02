@@ -921,3 +921,45 @@ func TestSessionResponseBoundExceedsRequestBound(t *testing.T) {
 	_, err = client.Call(context.Background(), Request{Operation: "large-request", Payload: make([]byte, MaxRequestBytes+1)})
 	requireCode(t, err, domain.Invalid)
 }
+
+type pacedPipeConn struct {
+	net.Conn
+	delay time.Duration
+}
+
+func (c pacedPipeConn) Read(p []byte) (int, error) {
+	if len(p) > frameWriteStep {
+		p = p[:frameWriteStep]
+	}
+	time.Sleep(c.delay)
+	return c.Conn.Read(p)
+}
+
+func TestSessionLargeFrameSucceedsWhenWriteMakesForwardProgress(t *testing.T) {
+	left, right := net.Pipe()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	payload := mustPayload(t, bytes.Repeat([]byte{9}, 8*frameWriteStep))
+	serverReady := make(chan newResult, 1)
+	go func() {
+		s, err := NewSession(ctx, left, func(_ context.Context, _ Request) ([]byte, error) {
+			return payload, nil
+		})
+		serverReady <- newResult{s, err}
+	}()
+	// 8 steps * 75ms = 600ms > WriteTimeout (400ms), while every step completes in 75ms < 400ms.
+	client, err := NewSession(ctx, pacedPipeConn{Conn: right, delay: 75 * time.Millisecond}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	srv := <-serverReady
+	if srv.err != nil {
+		t.Fatal(srv.err)
+	}
+	defer srv.session.Close()
+	got, err := client.Call(ctx, Request{Operation: "paced-large-frame"})
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("paced multi-step frame failed despite steady forward progress: %v", err)
+	}
+}

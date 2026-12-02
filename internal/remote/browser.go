@@ -488,7 +488,7 @@ func (a *browserAttachment) relay(w http.ResponseWriter, r *http.Request) {
 	}
 	left := &browserBridgeStream{ReadWriteCloser: relay, ctx: a.ctx, ending: ending, remote: true, limit: outputLimit, touch: a.touch, cancel: cancel}
 	right := &browserBridgeStream{ReadWriteCloser: &browserSocket{Conn: local, socket: socket}, ctx: a.ctx, ending: ending, limit: inputLimit, touch: a.touch}
-	result := Bridge(a.ctx, left, right)
+	result := bridgeBrowserRelay(a.ctx, left, right)
 	if !a.sharing {
 		a.finish(result)
 		return
@@ -496,6 +496,141 @@ func (a *browserAttachment) relay(w http.ResponseWriter, r *http.Request) {
 	if _, err := api.Call[domain.Session](a.ctx, a.client, "GET", api.Path("sessions", a.sessionID, "access"), nil); err != nil {
 		a.finish(err)
 	}
+}
+
+func bridgeBrowserRelay(ctx context.Context, relaySide, browserSide io.ReadWriteCloser) error {
+	done := make(chan error, 2)
+	go func() {
+		_, err := io.CopyBuffer(browserSide, relaySide, make([]byte, 128<<10))
+		done <- err
+	}()
+	go func() {
+		done <- copyBatchedBrowserInput(relaySide, browserSide)
+	}()
+	var first error
+	remaining := 2
+	select {
+	case first = <-done:
+		remaining--
+	case <-ctx.Done():
+		first = ctx.Err()
+	}
+	closeErr := errors.Join(relaySide.Close(), browserSide.Close())
+	var second error
+	for range remaining {
+		second = errors.Join(second, <-done)
+	}
+	if errors.Is(first, net.ErrClosed) || errors.Is(first, io.EOF) {
+		first = nil
+	}
+	if errors.Is(second, net.ErrClosed) || errors.Is(second, io.EOF) {
+		second = nil
+	}
+	return errors.Join(first, second, closeErr)
+}
+
+func copyBatchedBrowserInput(dst io.Writer, src io.ReadCloser) error {
+	const maxBatch = 128 << 10
+	const maxQueued = 512 << 10
+	var mu sync.Mutex
+	dataReady := sync.NewCond(&mu)
+	spaceReady := sync.NewCond(&mu)
+	var pending []byte
+	var readErr error
+	readDone := false
+	writeAborted := false
+
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		scratch := make([]byte, browserFrameLimit+1)
+		for {
+			n, err := src.Read(scratch)
+			mu.Lock()
+			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+				readErr = err
+				readDone = true
+				pending = nil
+				dataReady.Signal()
+				mu.Unlock()
+				return
+			}
+			for !writeAborted && len(pending)+n > maxQueued && len(pending) > 0 {
+				spaceReady.Wait()
+			}
+			if writeAborted {
+				if err != nil {
+					readErr = err
+					readDone = true
+				}
+				mu.Unlock()
+				return
+			}
+			if n > 0 {
+				pending = append(pending, scratch[:n]...)
+				dataReady.Signal()
+			}
+			if err != nil {
+				readErr = err
+				readDone = true
+				dataReady.Signal()
+				mu.Unlock()
+				return
+			}
+			mu.Unlock()
+		}
+	}()
+
+	var writeErr error
+	for {
+		mu.Lock()
+		for len(pending) == 0 && !readDone {
+			dataReady.Wait()
+		}
+		if readDone && readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, net.ErrClosed) {
+			err := readErr
+			mu.Unlock()
+			<-readerDone
+			return err
+		}
+		if len(pending) == 0 && readDone {
+			err := readErr
+			mu.Unlock()
+			<-readerDone
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		step := min(len(pending), maxBatch)
+		chunk := make([]byte, step)
+		copy(chunk, pending[:step])
+		pending = append(pending[:0], pending[step:]...)
+		spaceReady.Signal()
+		mu.Unlock()
+
+		n, err := dst.Write(chunk)
+		if err == nil && n != len(chunk) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			mu.Lock()
+			writeAborted = true
+			spaceReady.Broadcast()
+			mu.Unlock()
+			_ = src.Close()
+			writeErr = err
+			break
+		}
+	}
+	<-readerDone
+	mu.Lock()
+	finalReadErr := readErr
+	mu.Unlock()
+	if finalReadErr != nil && !errors.Is(finalReadErr, io.EOF) && !errors.Is(finalReadErr, net.ErrClosed) {
+		return finalReadErr
+	}
+	return writeErr
 }
 
 type browserSocket struct {
@@ -822,7 +957,7 @@ const endpoint = new URL('relay', import.meta.url);
 endpoint.protocol = 'ws:';
 try {
     const sharing = !!(document.documentElement && document.documentElement.dataset && document.documentElement.dataset.sharing === 'true');
-    let accessTimer = null;
+    let accessGeneration = 0;
     let sizeTimer = null;
     let rfb;
     let connected = false;
@@ -998,7 +1133,11 @@ try {
 
     const loadAccess = async (path = 'state', method = 'GET') => {
         const response = await fetch(new URL(path, import.meta.url), { method, credentials: 'same-origin', cache: 'no-store' });
-        if (!response.ok) throw new Error('input authority unavailable');
+        if (!response.ok) {
+            const err = new Error('input authority unavailable');
+            err.denied = response.status === 401 || response.status === 403;
+            throw err;
+        }
         if (method === 'DELETE') return null;
         const access = await response.json();
         if (typeof access.input_allowed !== 'boolean') throw new Error('invalid input state');
@@ -1090,28 +1229,40 @@ try {
             rfb.viewOnly = true;
             rfb.focusOnClick = false;
             syncClipboardControls();
+            let accessFailures = 0;
+            const currentGeneration = ++accessGeneration;
             const refreshAccess = async () => {
+                if (rfb !== current || requesterClosed || accessGeneration !== currentGeneration) return;
+                let nextDelay = 1500;
                 try {
                     const access = await loadAccess();
-                    if (rfb !== current || requesterClosed) return;
+                    if (rfb !== current || requesterClosed || accessGeneration !== currentGeneration) return;
+                    accessFailures = 0;
                     applySharingAccess(access);
-                } catch {
-                    if (rfb !== current || requesterClosed) return;
-                    rfb.viewOnly = true;
-                    rfb.focusOnClick = false;
-                    syncClipboardControls();
-                    status.textContent = 'Input authority unavailable; input is disabled.';
+                    if (inputRequestedState && !inputAllowedState) nextDelay = 400;
+                } catch (err) {
+                    if (rfb !== current || requesterClosed || accessGeneration !== currentGeneration) return;
+                    accessFailures++;
+                    if (accessFailures >= 2 || (err && err.denied)) {
+                        rfb.viewOnly = true;
+                        rfb.focusOnClick = false;
+                        syncClipboardControls();
+                        status.textContent = 'Input authority unavailable; input is disabled.';
+                    } else {
+                        nextDelay = 500;
+                    }
+                }
+                if (rfb === current && !requesterClosed && accessGeneration === currentGeneration) {
+                    setTimeout(refreshAccess, nextDelay);
                 }
             };
             refreshAccess();
-            if (accessTimer !== null) clearInterval(accessTimer);
-            accessTimer = setInterval(refreshAccess, 500);
         }
     });
     rfb.addEventListener('disconnect', event => {
         if (rfb !== current) return;
         connected = false;
-        if (accessTimer !== null) { clearInterval(accessTimer); accessTimer = null; }
+        accessGeneration++;
         if (sizeTimer !== null) { clearInterval(sizeTimer); sizeTimer = null; }
         clearCredentials();
         resetClipboardUI();
@@ -1187,7 +1338,7 @@ try {
     const disconnect = () => {
         requesterClosed = true;
         connected = false;
-        if (accessTimer !== null) { clearInterval(accessTimer); accessTimer = null; }
+        accessGeneration++;
         if (sizeTimer !== null) { clearInterval(sizeTimer); sizeTimer = null; }
         clearCredentials();
         resetClipboardUI();
