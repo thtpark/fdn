@@ -34,13 +34,16 @@ func readEnvelope(conn net.Conn) (*wire.Envelope, error) {
 	}
 	data := make([]byte, size)
 	for remaining := data; len(remaining) != 0; {
-		if err := conn.SetReadDeadline(time.Now().Add(FrameReadTimeout)); err != nil {
-			return nil, unavailable("message read deadline unavailable")
-		}
 		step := remaining[:min(len(remaining), frameReadStep)]
 		n, err := conn.Read(step)
 		if n > 0 {
 			remaining = remaining[n:]
+			if len(remaining) != 0 {
+				if dlErr := conn.SetReadDeadline(time.Now().Add(FrameReadTimeout)); dlErr != nil &&
+					!errors.Is(dlErr, io.ErrClosedPipe) && !errors.Is(dlErr, net.ErrClosed) {
+					return nil, unavailable("message read deadline unavailable")
+				}
+			}
 		}
 		if err != nil {
 			var timeout net.Error
