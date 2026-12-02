@@ -16,7 +16,8 @@ func (s *Service) serveMessagePeer(ctx context.Context, conn net.Conn) (err erro
 		return domain.Fail(domain.Denied, "local identity IPC peer is not the configured tool-runner")
 	}
 	relays := additionRelayProxy{service: s}
-	defer func() { err = errors.Join(err, relays.close()) }()
+	sessionRelays := newSessionRelayProxy(s)
+	defer func() { err = errors.Join(err, relays.close(), sessionRelays.close()) }()
 	session, err := message.NewSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
 		switch request.Operation {
 		case "query.local.status", "query.local.profile":
@@ -35,6 +36,9 @@ func (s *Service) serveMessagePeer(ctx context.Context, conn net.Conn) (err erro
 			return nil, err
 		}
 		if result, handled, err := relays.call(call, request); handled {
+			return result, message.PublicError(err)
+		}
+		if result, handled, err := sessionRelays.call(call, request); handled {
 			return result, message.PublicError(err)
 		}
 		return s.forwardOwnerMessage(call, request)

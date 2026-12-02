@@ -44,8 +44,19 @@ type sharingInputRecord struct {
 type sharedConnection struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
+	changed chan struct{}
 	input   atomic.Bool
 	inputMu sync.RWMutex
+}
+
+func (connection *sharedConnection) notifyChanged() {
+	if connection == nil || connection.changed == nil {
+		return
+	}
+	select {
+	case connection.changed <- struct{}{}:
+	default:
+	}
 }
 
 func (connection *sharedConnection) inputAllowed() bool {
@@ -277,7 +288,7 @@ func (m *Manager) runSharing(ctx context.Context, backend SharingBackend) {
 					} else {
 						streamCtx, cancel = context.WithDeadline(ctx, deadline)
 					}
-					connection := &sharedConnection{cancel: cancel, done: make(chan struct{})}
+					connection := &sharedConnection{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}, 1)}
 					active[session.ID] = connection
 					go func(session domain.Session) {
 						defer close(connection.done)
@@ -308,6 +319,9 @@ func (m *Manager) runSharing(ctx context.Context, backend SharingBackend) {
 			return
 		case <-changed:
 			reconsider = true
+			for _, connection := range active {
+				connection.notifyChanged()
+			}
 		case <-ticker.C:
 		}
 	}
@@ -487,16 +501,30 @@ func (m *Manager) sharingControl(ctx context.Context, backend SharingBackend, c 
 		}
 		result = errors.Join(result, cleanupErr, slot.Close())
 	}()
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+	const idlePoll = 2 * time.Second
+	const waitLockPoll = 250 * time.Millisecond
+	timer := time.NewTimer(idlePoll)
+	defer timer.Stop()
+	transientErrors := 0
+	isTransient := func(err error) bool {
+		code := domain.AsFault(err).Code
+		return code == domain.Unavailable || code == domain.Cancelled
+	}
 	for {
+		nextDelay := idlePoll
 		current, err := api.Call[domain.Session](ctx, m.Client, "GET", api.Path("sessions", session.ID), nil)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
+			if isTransient(err) && transientErrors < 3 {
+				transientErrors++
+				nextDelay = waitLockPoll
+				goto waitNext
+			}
 			return err
 		}
+		transientErrors = 0
 		if !slices.Contains([]string{"consented", "active"}, current.State) || current.InputRequestedBy == "" {
 			if slot != nil {
 				return nil
@@ -507,6 +535,14 @@ func (m *Manager) sharingControl(ctx context.Context, backend SharingBackend, c 
 			}
 			inputLease, readErr := api.Call[domain.Session](ctx, m.Client, "GET", api.Path("sessions", current.InputLeaseID), nil)
 			if readErr != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				if isTransient(readErr) && transientErrors < 3 {
+					transientErrors++
+					nextDelay = waitLockPoll
+					goto waitNext
+				}
 				return readErr
 			}
 			slot, err = secure.Acquire(filepath.Join(c.StateDir, "work.lock"))
@@ -527,6 +563,7 @@ func (m *Manager) sharingControl(ctx context.Context, backend SharingBackend, c 
 					if failure := errors.Join(journalErr, fenceErr, maintenanceErr, closeErr); failure != nil {
 						return failure
 					}
+					nextDelay = waitLockPoll
 				} else {
 					owner, err := inspectProcess(os.Getpid())
 					if err != nil || owner == nil {
@@ -546,15 +583,25 @@ func (m *Manager) sharingControl(ctx context.Context, backend SharingBackend, c 
 						return err
 					}
 				}
-
+			} else {
+				nextDelay = waitLockPoll
 			}
 		} else {
 			connection.input.Store(current.InputGranted && current.InputRequestedBy != "")
 		}
+	waitNext:
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(nextDelay)
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-connection.changed:
+		case <-timer.C:
 		}
 	}
 }

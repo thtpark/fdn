@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/foundation"
 )
+
+const relayPipeBuffer = 512 << 10
 
 type slot struct {
 	target    net.Conn
@@ -68,7 +71,7 @@ func (b *Broker) Open(ctx context.Context, actor, id, side string) (net.Conn, er
 		b.mu.Unlock()
 		return nil, domain.Fail(domain.Conflict, "relay side is already connected")
 	}
-	local, peer := net.Pipe()
+	local, peer := newBufferedConnPair(relayPipeBuffer)
 	if side == "target" {
 		s.target = peer
 	} else {
@@ -130,11 +133,13 @@ func (b *Broker) Serve(w http.ResponseWriter, r *http.Request, actor, id, side s
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(64 << 10)
 	ws := websocket.NetConn(r.Context(), conn, websocket.MessageBinary)
+	conn.SetReadLimit(relayPipeBuffer)
+	buf := make([]byte, 128<<10)
+	bufBack := make([]byte, 128<<10)
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(stream, ws); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(ws, stream); done <- struct{}{} }()
+	go func() { _, _ = io.CopyBuffer(stream, ws, buf); done <- struct{}{} }()
+	go func() { _, _ = io.CopyBuffer(ws, stream, bufBack); done <- struct{}{} }()
 	<-done
 	_ = ws.Close()
 	_ = stream.Close()
@@ -143,8 +148,8 @@ func (b *Broker) Serve(w http.ResponseWriter, r *http.Request, actor, id, side s
 
 func (b *Broker) bridge(id string, s *slot, target, requester net.Conn) {
 	done := make(chan error, 2)
-	go func() { _, err := io.Copy(target, requester); done <- err }()
-	go func() { _, err := io.Copy(requester, target); done <- err }()
+	go func() { _, err := io.CopyBuffer(target, requester, make([]byte, 128<<10)); done <- err }()
+	go func() { _, err := io.CopyBuffer(requester, target, make([]byte, 128<<10)); done <- err }()
 	first := <-done
 	b.retire(id, s)
 	second := <-done
@@ -189,4 +194,259 @@ func (b *Broker) Close() error {
 
 func IsClosed(err error) bool {
 	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe)
+}
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+type pipeDeadline struct {
+	mu     sync.Mutex
+	timer  *time.Timer
+	cancel chan struct{}
+}
+
+func makePipeDeadline() pipeDeadline {
+	return pipeDeadline{cancel: make(chan struct{})}
+}
+
+func (d *pipeDeadline) set(t time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.timer != nil && !d.timer.Stop() {
+		<-d.cancel
+	}
+	d.timer = nil
+	closed := isClosedChan(d.cancel)
+	if t.IsZero() {
+		if closed {
+			d.cancel = make(chan struct{})
+		}
+		return
+	}
+	if dur := time.Until(t); dur > 0 {
+		if closed {
+			d.cancel = make(chan struct{})
+		}
+		d.timer = time.AfterFunc(dur, func() {
+			close(d.cancel)
+		})
+		return
+	}
+	if !closed {
+		close(d.cancel)
+	}
+}
+
+func (d *pipeDeadline) wait() chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.cancel
+}
+
+func isClosedChan(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+type oneWayBuffer struct {
+	mu          sync.Mutex
+	buf         []byte
+	head        int
+	size        int
+	readClosed  bool
+	writeClosed bool
+	readWake    chan struct{}
+	writeWake   chan struct{}
+}
+
+func newOneWayBuffer(capacity int) *oneWayBuffer {
+	return &oneWayBuffer{
+		buf:       make([]byte, capacity),
+		readWake:  make(chan struct{}),
+		writeWake: make(chan struct{}),
+	}
+}
+
+func (b *oneWayBuffer) notifyReadLocked() {
+	close(b.readWake)
+	b.readWake = make(chan struct{})
+}
+
+func (b *oneWayBuffer) notifyWriteLocked() {
+	close(b.writeWake)
+	b.writeWake = make(chan struct{})
+}
+
+func (b *oneWayBuffer) read(p []byte, deadline *pipeDeadline) (int, error) {
+	if len(p) == 0 {
+		b.mu.Lock()
+		closed := b.readClosed
+		b.mu.Unlock()
+		if closed {
+			return 0, net.ErrClosed
+		}
+		return 0, nil
+	}
+	for {
+		b.mu.Lock()
+		if b.readClosed {
+			b.mu.Unlock()
+			return 0, net.ErrClosed
+		}
+		if b.size > 0 {
+			n := min(len(p), b.size)
+			first := min(n, len(b.buf)-b.head)
+			copy(p[:first], b.buf[b.head:b.head+first])
+			if first < n {
+				copy(p[first:n], b.buf[:n-first])
+			}
+			b.head = (b.head + n) % len(b.buf)
+			b.size -= n
+			b.notifyWriteLocked()
+			b.mu.Unlock()
+			return n, nil
+		}
+		if b.writeClosed {
+			b.mu.Unlock()
+			return 0, io.EOF
+		}
+		dl := deadline.wait()
+		if isClosedChan(dl) {
+			b.mu.Unlock()
+			return 0, os.ErrDeadlineExceeded
+		}
+		wake := b.readWake
+		b.mu.Unlock()
+		select {
+		case <-wake:
+		case <-dl:
+			return 0, os.ErrDeadlineExceeded
+		}
+	}
+}
+
+func (b *oneWayBuffer) write(p []byte, deadline *pipeDeadline, ownClosed *sync.Once) (int, error) {
+	_ = ownClosed
+	written := 0
+	for {
+		b.mu.Lock()
+		if b.writeClosed {
+			b.mu.Unlock()
+			return written, net.ErrClosed
+		}
+		if b.readClosed {
+			b.mu.Unlock()
+			return written, io.ErrClosedPipe
+		}
+		dl := deadline.wait()
+		if isClosedChan(dl) {
+			b.mu.Unlock()
+			return written, os.ErrDeadlineExceeded
+		}
+		if len(p) == 0 {
+			b.mu.Unlock()
+			return written, nil
+		}
+		if free := len(b.buf) - b.size; free > 0 {
+			n := min(len(p), free)
+			tail := (b.head + b.size) % len(b.buf)
+			first := min(n, len(b.buf)-tail)
+			copy(b.buf[tail:tail+first], p[:first])
+			if first < n {
+				copy(b.buf[:n-first], p[first:n])
+			}
+			b.size += n
+			written += n
+			p = p[n:]
+			b.notifyReadLocked()
+			if len(p) == 0 {
+				b.mu.Unlock()
+				return written, nil
+			}
+		}
+		wake := b.writeWake
+		b.mu.Unlock()
+		select {
+		case <-wake:
+		case <-dl:
+			return written, os.ErrDeadlineExceeded
+		}
+	}
+}
+
+func (b *oneWayBuffer) closeRead() {
+	b.mu.Lock()
+	if !b.readClosed {
+		b.readClosed = true
+		b.notifyReadLocked()
+		b.notifyWriteLocked()
+	}
+	b.mu.Unlock()
+}
+
+func (b *oneWayBuffer) closeWrite() {
+	b.mu.Lock()
+	if !b.writeClosed {
+		b.writeClosed = true
+		b.notifyReadLocked()
+		b.notifyWriteLocked()
+	}
+	b.mu.Unlock()
+}
+
+type bufferedPipeConn struct {
+	rx            *oneWayBuffer
+	tx            *oneWayBuffer
+	readDeadline  pipeDeadline
+	writeDeadline pipeDeadline
+	closeOnce     sync.Once
+}
+
+func newBufferedConnPair(capacity int) (net.Conn, net.Conn) {
+	aToB := newOneWayBuffer(capacity)
+	bToA := newOneWayBuffer(capacity)
+	left := &bufferedPipeConn{rx: bToA, tx: aToB, readDeadline: makePipeDeadline(), writeDeadline: makePipeDeadline()}
+	right := &bufferedPipeConn{rx: aToB, tx: bToA, readDeadline: makePipeDeadline(), writeDeadline: makePipeDeadline()}
+	return left, right
+}
+
+func (c *bufferedPipeConn) Read(p []byte) (int, error) {
+	return c.rx.read(p, &c.readDeadline)
+}
+
+func (c *bufferedPipeConn) Write(p []byte) (int, error) {
+	return c.tx.write(p, &c.writeDeadline, &c.closeOnce)
+}
+
+func (c *bufferedPipeConn) Close() error {
+	c.closeOnce.Do(func() {
+		c.rx.closeRead()
+		c.tx.closeWrite()
+	})
+	return nil
+}
+
+func (c *bufferedPipeConn) LocalAddr() net.Addr  { return pipeAddr{} }
+func (c *bufferedPipeConn) RemoteAddr() net.Addr { return pipeAddr{} }
+
+func (c *bufferedPipeConn) SetDeadline(t time.Time) error {
+	c.readDeadline.set(t)
+	c.writeDeadline.set(t)
+	return nil
+}
+
+func (c *bufferedPipeConn) SetReadDeadline(t time.Time) error {
+	c.readDeadline.set(t)
+	return nil
+}
+
+func (c *bufferedPipeConn) SetWriteDeadline(t time.Time) error {
+	c.writeDeadline.set(t)
+	return nil
 }
