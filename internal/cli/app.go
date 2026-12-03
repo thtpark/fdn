@@ -45,7 +45,8 @@ var AgentCommands = []string{
 	"agent preferences", "agent model-options", "agent model-options-report",
 	"agent usage", "agent usage-report", "agent usage-query", "agent usage-reset",
 	"agent environment", "agent environment-report", "announcement audience", "announcement send",
-	"task list", "task show", "task create", "task change", "task history", "task runs", "task run",
+	"task list", "task show", "task create", "task change", "task history", "task runs", "task run", "task recurrence", "task occurrences", "task generate",
+	"retention status", "retention prune",
 	"comment add", "comment edit", "worklog add", "discussion list", "discussion show", "mention list", "mention acknowledge", "watch", "observe",
 	"message send", "message show", "message read", "message diagnose", "message inbox", "message list", "message receipt", "message thread", "message thread-page", "message request-report",
 	"room list", "room show", "room create", "room change", "room messages", "room message", "room send", "room read", "room message-read", "room deliveries", "room receipt",
@@ -56,14 +57,14 @@ var AgentCommands = []string{
 	"publication create", "publication change", "publication list", "publication show", "publication versions", "publication version",
 	"workspace bind", "workspace list", "workspace enable", "workspace disable", "screen list", "screen launch",
 	"provider status", "provider install", "provider update", "provider login", "provider link", "provider exec", "local-model init", "local-model status", "preferences show", "preferences set",
-	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "service plan", "service install", "service status",
+	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "work retention", "service plan", "service install", "service status",
 	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status",
 	"upgrade-lease", "message-worker", "software-mailbox",
 	"share show", "share sessions", "share publish", "share terminal", "share select", "share approve", "share revoke", "share request", "share open", "share stream", "share input", "share release-input", "share help",
 	"share status",
 }
 
-var FoundationCommands = []string{"init", "serve", "doctor", "gateway", "accounts serve", "recover-founder", "tls-renew", "backup-key", "backup", "restore", "service plan", "service install", "upgrade-helper", "request-worker", "software-helper", "software-worker"}
+var FoundationCommands = []string{"init", "serve", "doctor", "gateway", "accounts serve", "recover-founder", "tls-renew", "backup-key", "backup", "restore", "retention status", "retention prune", "service plan", "service install", "upgrade-helper", "request-worker", "software-helper", "software-worker"}
 var ServiceCommands = []string{"serve", "status", "upgrade-helper", "restart-helper", "request-worker", "software-helper", "software-worker", "software-recover"}
 var GuideCommands = []string{"guide list", "guide show", "guide install"}
 var AutonomyCommands = []string{"agent show", "agent mode", "agent request-sign-in", "assistance request", "assistance grant", "assistance list", "assistance show", "assistance revoke", "assistance open", "assistance status"}
@@ -140,7 +141,19 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "work recovery-inspect":
 				usage = "work recovery-inspect --input FILE; exact invoking recovery only. Input: task_id, source_run_id, paths and optional expected_absent (1-8 total local paths; relative paths use the bound workspace). Read files/directories or verify expected output absence and retain a private source-bound inspection receipt, including explicit failed checks. Repeat the same operation/input after uncertainty. Does not repeat execution, clear fences or grant authority."
 			case "task change":
-				usage = "task change ID --input FILE; narrow kind, reason, current revision and required generations. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; current project authority may authorize one corrective inspection without clearing execution uncertainty or resetting counts."
+				usage = "task change ID --input FILE; narrow kind, reason, current revision and required generations. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
+			case "task recurrence":
+				usage = "task recurrence TASK_ID; read-only recurrence status, next eligible period, due period, last generated child, schedule/policy revisions and exact blocked reason"
+			case "task occurrences":
+				usage = "task occurrences TASK_ID [--cursor CURSOR --limit 1..200]; paginated occurrence provenance and latency metrics for a repetitive parent"
+			case "task generate":
+				usage = "task generate TASK_ID --input FILE; assigned idle worker in ai mode proposes one atomic occurrence for period_key, spec_generation, schedule_revision and project_epoch"
+			case "retention status":
+				usage = "retention status; Founder or local server operator read-only report of database, WAL, file-store, event, update-feed, audit, occurrence and recovery-evidence growth"
+			case "retention prune":
+				usage = "retention prune --input FILE; Founder or local server operator bounded pruning of aged events, update_feed (advancing floor_sequence) and non-recovery audit rows; preserves occurrence deduplication and recovery evidence"
+			case "work retention":
+				usage = "work retention [--prune --max-age-seconds N --dry-run]; inspect or safely prune superseded settled local journals under work.lock while preserving pending, uncertain, outbox and latest continuation journals"
 			case "file transfer", "file upload":
 				usage = "file upload --path FILE [--media-type MIME --to AGENT --delete-after-download]; file transfer requires --to and defaults to automatic deletion after verified receipt. Private, staged, immutable, 1 GiB maximum, 256 KiB chunks. Retain operation-id and original source for explicit resumable replay; never auto-publish."
 			case "file download":

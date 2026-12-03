@@ -6,6 +6,28 @@ approvals, run models, or publish sensitive data.
 
 ## Product and architecture decisions
 
+### Idle-generated recurring tasks, pinned publication inheritance, and retention/restore reconciliation (0.3.80 source)
+
+SQL15 appends `task_occurrences` (`UNIQUE(parent_id, period_key)`) and
+timestamp-sequence retention indexes without rewriting SQL1-SQL14. Marker-only
+`repetitive` parents without a `recurrence` schedule stay inert. Configured
+recurring parents keep work instructions in ordinary task fields while storing
+explicit `cadence` (`hourly`, `daily`, `weekly`, `monthly`), `interval`, IANA
+`timezone` (with deterministic spring-forward and fall-back DST resolution),
+`first_eligible_at`, `missed_policy` (`skip` by default, or bounded `catch-up`
+1-32), `edit_effect` (`next-period`), and opt-in `inherit_readiness`. Tasks and
+recurring parents can pin immutable `publication_version_ids` and explicit
+owner-granted `input_file_ids`; child generation and execution claims recheck
+live attachment/publication/grant availability without silently using newer
+publication revisions, broadening readership, or installing skills. Assigned
+workers propose one deterministic child per eligible period only while idle in
+`ai` mode, wake locally at the nearest due boundary without polling, record
+scheduling lag versus busy-slot deferral, and replay committed proposals across
+restarts. Restored snapshots fence recurring templates with `reconcile_required`
+until explicit `recurrence-reconcile`, and Founder/local `retention status/prune`
+plus `work retention` bound event/feed/audit/journal growth without erasing
+occurrence deduplication or recovery evidence.
+
 ### Agent credit usage recording, app display, and Founder date-range query/reset (0.3.78 source)
 
 Workers automatically capture per-invocation credit and token telemetry across
@@ -996,17 +1018,26 @@ Source tests are not live migration/deployment or native Linux multi-UID qualifi
 
 ## Phase 7: idle-generated recurring children
 
-- A non-executable `repetitive` parent keeps rules in ordinary instructions.
-- Its assigned worker evaluates due periods while idle; no hidden timer grants
-  execution authority or fills every skipped period without a catch-up rule.
-- One deterministic child identity per parent/period; normal task lifecycle.
-- Inheritance only under explicit current template policy/approval, never
-  arbitrary self-assignment. Named/independent constraints and revocation apply.
-- Define timezone/DST, period identity, edits, duplicate races and missing inputs
-  before coding. Existing parent markers do not implement any of these features.
+Implemented 0.3.80 source: SQL15 appends `task_occurrences` and retention
+indexes, preserving SQL1-SQL14 and localSQL1.
 
-Exit: uniqueness, current inheritance/withdrawal, clarity, missed periods and
-offline/restart contention are verified through direct API and worker tests.
+- A non-executable `repetitive` parent keeps rules in ordinary instructions;
+  marker-only parents (`recurrence` unset) remain inert.
+- Deterministic calendar evaluation (`hourly`, `daily`, `weekly`, `monthly`,
+  explicit IANA timezone, both DST transitions, `skip` default vs bounded
+  `catch-up` 1-32) runs without provider calls; ambiguous parent instructions
+  clarify once during parent setup.
+- Assigned workers propose occurrences only while idle in `ai` mode, waking at
+  the nearest local due boundary and recording busy-slot deferral separately
+  from eligible scheduling latency.
+- One deterministic child identity per `parent_id + period_key`; normal task
+  lifecycle with `completed` distinct from `done`. Pinned `publication_versions`
+  and owner-granted `input_files` recheck live access on generation and claim
+  without pulling newer unapproved revisions, broadening grants or installing
+  skills.
+- Readiness defaults to normal per-child approval and inherits only under
+  explicit `inherit_readiness` with still-current eligible authority, rechecked
+  before claim across pause, withdrawal, reassignment and delegate revocation.
 
 ## Phase 8: retention, operational recovery and release qualification
 
@@ -1016,26 +1047,23 @@ Founder `upgrade check/plan/apply/status`; domain-separated exact upgrade permit
 fresh current-authority native start leases and separately preprovisioned narrow
 native updater policies. Native recording/file fixtures cover cold encrypted
 snapshots, server-first order, preserved identity/fences and uncertain receipts.
+0.3.80 source adds `retention status/prune` (`events`, `update_feed` advancing
+`floor_sequence`, and non-recovery `audit` rows while retaining compact
+`task_occurrences` deduplication identities, `runs` and `operations`), local
+`work retention` for superseded settled journals under `work.lock`, and
+post-restore `reconcile_required` fencing on recurring templates so restored
+snapshots require explicit `recurrence-reconcile` rather than silently rerunning
+periods that may have had external effects.
 See [DEPLOYMENT.md](DEPLOYMENT.md#founder-controlled-native-upgrades).
 This is not a deployed policy/release, privileged host/reboot qualification,
 Windows implementation, artifact signing or a 1,000-host rollout claim.
 
-- Define measured growth/retention for events, audit, operations, runs, journals,
-  retained provider/guide releases and backups; do not erase recovery evidence.
-- Application-consistent full recovery beyond the existing SQLite/trust archive:
-  accounts, SSH policy, identity/provider homes, units, compatible schemas and
-  deliberate resumption.
-- Qualify vendor authentication/expiry, supported native manager/desktop paths,
-  backup restore drills and installation/rollback on exact platform versions.
-- Signing/notarization/attestations require explicit policy, trust and tooling.
-  They are not supplied by a checksum or a green functional test.
-- Qualify operational metrics/alerting, capacity limits and release evidence
-  retention; the implemented worker-health watchdog does not replace native/
-  outside monitoring when Foundation is down.
-
-Exit: independently reproducible/source-bound packages, measured capacity and
-recovery, current platform/provider/security evidence, and explicit unresolved
-risks. Do not treat earlier phases as blanket production certification.
+Remaining production-qualification gates (separate from source fixtures):
+- Full-host operational recovery drills beyond the SQLite/trust archive: OS
+  accounts, SSH policy, identity/provider homes, units and live host reboot.
+- Live vendor authentication/expiry, exact target OS/desktop versions, outside
+  monitoring when Foundation is down, fleet SLO benchmarks and external artifact
+  code signing/notarization/attestation policies.
 
 ## Maintaining the plan
 

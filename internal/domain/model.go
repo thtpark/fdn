@@ -174,6 +174,7 @@ type Approval struct {
 	Attempt          int    `json:"attempt,omitempty"`
 	At               int64  `json:"at"`
 	OperationID      string `json:"operation_id"`
+	Inherited        bool   `json:"inherited,omitempty"`
 }
 
 type Clarity struct {
@@ -211,50 +212,55 @@ type Result struct {
 }
 
 type Task struct {
-	Source               *TaskSource     `json:"source,omitempty"`
-	ResultSource         *TaskSource     `json:"result_source,omitempty"`
-	BuildID              string          `json:"build_id,omitempty"`
-	RelatedTaskID        string          `json:"related_task_id,omitempty"`
-	IncidentID           string          `json:"incident_id,omitempty"`
-	Attachments          []FileReference `json:"attachments,omitempty"`
-	ID                   string          `json:"id"`
-	ProjectID            string          `json:"project_id"`
-	Title                string          `json:"title"`
-	Description          string          `json:"description"`
-	AcceptanceCriteria   string          `json:"acceptance_criteria"`
-	Status               Status          `json:"status"`
-	Priority             int             `json:"priority"`
-	Importance           int             `json:"importance"`
-	AssigneeID           string          `json:"assignee_id,omitempty"`
-	Provider             string          `json:"provider,omitempty"`
-	Model                string          `json:"model,omitempty"`
-	WorkspaceRef         string          `json:"workspace_ref,omitempty"`
-	ParentID             string          `json:"parent_id,omitempty"`
-	Repetitive           bool            `json:"repetitive"`
-	Revision             int64           `json:"revision"`
-	SpecGeneration       int64           `json:"spec_generation"`
-	DiscussionGeneration int64           `json:"discussion_generation"`
-	ResultGeneration     int64           `json:"result_generation"`
-	CreatedBy            string          `json:"created_by"`
-	CreatedAt            int64           `json:"created_at"`
-	UpdatedAt            int64           `json:"updated_at"`
-	ArchivedAt           int64           `json:"archived_at,omitempty"`
-	Policy               ApprovalPolicy  `json:"policy"`
-	RetryPolicy          RetryPolicy     `json:"retry_policy"`
-	Readiness            *Approval       `json:"readiness,omitempty"`
-	Verification         *Approval       `json:"verification,omitempty"`
-	RetryApproval        *Approval       `json:"retry_approval,omitempty"`
-	Clarity              *Clarity        `json:"clarity,omitempty"`
-	Waiting              *Waiting        `json:"waiting,omitempty"`
-	ActiveRun            *ActiveRun      `json:"active_run,omitempty"`
-	LastRunID            string          `json:"last_run_id,omitempty"`
-	RecoveryRunID        string          `json:"recovery_run_id,omitempty"`
-	RecoveryAttempts     int             `json:"recovery_attempts,omitempty"`
-	Attempts             int             `json:"attempts"`
-	Failures             int             `json:"failures"`
-	NextAttemptAt        int64           `json:"next_attempt_at,omitempty"`
-	UnsafeRetry          bool            `json:"unsafe_retry"`
-	Result               *Result         `json:"result,omitempty"`
+	Source               *TaskSource      `json:"source,omitempty"`
+	ResultSource         *TaskSource      `json:"result_source,omitempty"`
+	BuildID              string           `json:"build_id,omitempty"`
+	RelatedTaskID        string           `json:"related_task_id,omitempty"`
+	IncidentID           string           `json:"incident_id,omitempty"`
+	Attachments          []FileReference  `json:"attachments,omitempty"`
+	InputFiles           []FileReference  `json:"input_files,omitempty"`
+	PublicationPins      []PublicationPin `json:"publication_pins,omitempty"`
+	Recurrence           *RecurrenceRule  `json:"recurrence,omitempty"`
+	OccurrenceID         string           `json:"occurrence_id,omitempty"`
+	OccurrencePeriodKey  string           `json:"occurrence_period_key,omitempty"`
+	ID                   string           `json:"id"`
+	ProjectID            string           `json:"project_id"`
+	Title                string           `json:"title"`
+	Description          string           `json:"description"`
+	AcceptanceCriteria   string           `json:"acceptance_criteria"`
+	Status               Status           `json:"status"`
+	Priority             int              `json:"priority"`
+	Importance           int              `json:"importance"`
+	AssigneeID           string           `json:"assignee_id,omitempty"`
+	Provider             string           `json:"provider,omitempty"`
+	Model                string           `json:"model,omitempty"`
+	WorkspaceRef         string           `json:"workspace_ref,omitempty"`
+	ParentID             string           `json:"parent_id,omitempty"`
+	Repetitive           bool             `json:"repetitive"`
+	Revision             int64            `json:"revision"`
+	SpecGeneration       int64            `json:"spec_generation"`
+	DiscussionGeneration int64            `json:"discussion_generation"`
+	ResultGeneration     int64            `json:"result_generation"`
+	CreatedBy            string           `json:"created_by"`
+	CreatedAt            int64            `json:"created_at"`
+	UpdatedAt            int64            `json:"updated_at"`
+	ArchivedAt           int64            `json:"archived_at,omitempty"`
+	Policy               ApprovalPolicy   `json:"policy"`
+	RetryPolicy          RetryPolicy      `json:"retry_policy"`
+	Readiness            *Approval        `json:"readiness,omitempty"`
+	Verification         *Approval        `json:"verification,omitempty"`
+	RetryApproval        *Approval        `json:"retry_approval,omitempty"`
+	Clarity              *Clarity         `json:"clarity,omitempty"`
+	Waiting              *Waiting         `json:"waiting,omitempty"`
+	ActiveRun            *ActiveRun       `json:"active_run,omitempty"`
+	LastRunID            string           `json:"last_run_id,omitempty"`
+	RecoveryRunID        string           `json:"recovery_run_id,omitempty"`
+	RecoveryAttempts     int              `json:"recovery_attempts,omitempty"`
+	Attempts             int              `json:"attempts"`
+	Failures             int              `json:"failures"`
+	NextAttemptAt        int64            `json:"next_attempt_at,omitempty"`
+	UnsafeRetry          bool             `json:"unsafe_retry"`
+	Result               *Result          `json:"result,omitempty"`
 }
 
 type Run struct {

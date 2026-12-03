@@ -64,7 +64,11 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
 8. Before claim/resume, recheck current specification/discussion/epoch,
    assignment, approval, blockers, workspace/tool grant and pinned provider/model.
    Readiness plus nonempty text is not semantic understanding. Repetitive
-   parents cannot execute; recurring children are not implemented.
+   parents never execute: marker-only parents stay inert; configured `recurrence`
+   parents let the assigned worker generate one deterministic ordinary child per
+   due period while idle in `ai` mode (`task recurrence/occurrences/generate`),
+   rechecking pinned `publication_version_ids`, `input_file_ids` grants and
+   `inherit_readiness` on generation and claim without auto-installing skills.
 9. Use `work run` for a bounded manual controller step or the native daemon for
    automatic work. Both use the same prompt, local slot, admission and reports.
    Never launch a second provider, approve your own work without eligible

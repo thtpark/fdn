@@ -118,3 +118,164 @@ func TestThousandTasksContentionPaginationAndThreeHistoryBound(t *testing.T) {
 	}
 	t.Logf("tasks=%d concurrent_writers=%d accepted_edits=%d conflicts=%d retained_histories=%d elapsed=%s", records, writers, accepted.Load(), conflicts.Load(), len(history), time.Since(start).Round(time.Millisecond))
 }
+
+func TestSynchronizedDueBurstCompetingProposalsAndRetentionPruning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	start := time.Now()
+	store, err := foundation.OpenWithFiles(ctx, filepath.Join(t.TempDir(), "state", "foundation.sqlite"), foundation.FileStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var clockMu sync.Mutex
+	fakeNow := time.Date(2026, 12, 1, 8, 55, 0, 0, time.UTC)
+	store.SetClock(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return fakeNow
+	})
+	setNow := func(next time.Time) {
+		clockMu.Lock()
+		fakeNow = next
+		clockMu.Unlock()
+	}
+
+	founder, err := testidentity.Register(ctx, store, "", "stress-rec-Founder", 5100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(ctx, founder.ID, domain.ProjectRequest{Command: op(), Name: "synchronized recurrence workload"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const workersCount = 12
+	const templatesPerWorker = 3
+	const totalTemplates = workersCount * templatesPerWorker
+	workers := make([]domain.Agent, workersCount)
+	for w := range workersCount {
+		agent, regErr := testidentity.Register(ctx, store, founder.ID, fmt.Sprintf("stress-worker-%02d", w), int64(5200+w))
+		if regErr != nil {
+			t.Fatal(regErr)
+		}
+		workers[w] = agent
+	}
+
+	type templateSpec struct {
+		parent domain.Task
+		worker domain.Agent
+	}
+	templates := make([]templateSpec, 0, totalTemplates)
+	rule := domain.RecurrenceRule{
+		Cadence:          domain.CadenceDaily,
+		Interval:         1,
+		Timezone:         "UTC",
+		Hour:             9,
+		Minute:           0,
+		FirstEligibleAt:  fakeNow.Unix(),
+		MissedPolicy:     domain.MissedPolicySkip,
+		InheritReadiness: true,
+	}
+	for i := range totalTemplates {
+		w := workers[i%workersCount]
+		parent, createErr := store.CreateTask(ctx, founder.ID, domain.TaskRequest{
+			Command:            op(),
+			ProjectID:          project.ID,
+			Title:              fmt.Sprintf("recurring %03d", i),
+			Description:        "synchronized boundary specification",
+			AcceptanceCriteria: "single child per due period",
+			Repetitive:         true,
+			Recurrence:         &rule,
+		})
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		parent, err = store.ChangeTask(ctx, founder.ID, parent.ID, domain.TaskChange{
+			Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: parent.Revision},
+			Kind:    "assign", AgentID: w.ID, Provider: "codex", Reason: "assign",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err = store.ChangeTask(ctx, founder.ID, parent.ID, domain.TaskChange{
+			Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: parent.Revision},
+			Kind:    "status", Status: domain.Todo, Reason: "enable",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err = store.ChangeTask(ctx, founder.ID, parent.ID, domain.TaskChange{
+			Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: parent.Revision},
+			Kind:    "approve", SpecGeneration: parent.SpecGeneration, Reason: "approve",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err = store.ChangeTask(ctx, w.ID, parent.ID, domain.TaskChange{
+			Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: parent.Revision},
+			Kind:    "clarity", SpecGeneration: parent.SpecGeneration, AnswerIDs: []string{}, Reason: "clear",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		templates = append(templates, templateSpec{parent: parent, worker: w})
+	}
+
+	// Synchronized 09:00 UTC boundary across all 36 templates with 2 competing proposals per template (72 concurrent requests).
+	setNow(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+	var wg sync.WaitGroup
+	var generated, conflicts atomic.Int64
+	for _, spec := range templates {
+		for range 2 {
+			wg.Go(func() {
+				_, genErr := store.GenerateTaskOccurrence(ctx, spec.worker.ID, spec.parent.ID, domain.TaskOccurrenceRequest{
+					Command:          op(),
+					PeriodKey:        "daily:2026-12-01",
+					SpecGeneration:   spec.parent.SpecGeneration,
+					ScheduleRevision: spec.parent.Recurrence.Revision,
+					ProjectEpoch:     project.Epoch,
+				})
+				if genErr == nil {
+					generated.Add(1)
+					return
+				}
+				if domain.AsFault(genErr).Code == domain.Conflict {
+					conflicts.Add(1)
+					return
+				}
+				t.Error(genErr)
+			})
+		}
+	}
+	wg.Wait()
+	if generated.Load() != totalTemplates || conflicts.Load() != totalTemplates {
+		t.Fatalf("expected %d generated and %d conflicts under synchronized burst, got gen=%d conflict=%d",
+			totalTemplates, totalTemplates, generated.Load(), conflicts.Load())
+	}
+
+	// Advance 30 days and prune aged events/update_feed/audit while keeping all occurrence deduplication identities.
+	setNow(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC))
+	if _, err := store.CreateProject(ctx, founder.ID, domain.ProjectRequest{Command: op(), Name: "recent sentinel"}); err != nil {
+		t.Fatal(err)
+	}
+	pruneOut, err := store.PruneRetention(ctx, founder.ID, domain.RetentionPruneRequest{
+		Command:                 op(),
+		EventsMaxAgeSeconds:     7 * 86400,
+		EventsMinKeep:           1,
+		UpdateFeedMaxAgeSeconds: 7 * 86400,
+		UpdateFeedMinKeep:       1,
+		AuditMaxAgeSeconds:      7 * 86400,
+		AuditMinKeep:            1,
+		Reason:                  "Stress retention prune",
+	})
+	if err != nil || pruneOut.OccurrencesKept != totalTemplates || pruneOut.EventsPruned == 0 || pruneOut.UpdateFeedPruned == 0 {
+		t.Fatalf("unexpected stress retention outcome: %+v err=%v", pruneOut, err)
+	}
+	if err := store.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("templates=%d burst_generated=%d burst_conflicts=%d events_pruned=%d feed_pruned=%d occurrences_kept=%d elapsed=%s",
+		totalTemplates, generated.Load(), conflicts.Load(), pruneOut.EventsPruned, pruneOut.UpdateFeedPruned, pruneOut.OccurrencesKept, time.Since(start).Round(time.Millisecond))
+}

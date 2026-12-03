@@ -197,6 +197,15 @@ func (e *Engine) watch(ctx context.Context, wake chan<- struct{}, ready chan<- s
 			}
 			resync = false
 		}
+		if err != nil && checkpoint.Cursor != "" {
+			fault := domain.AsFault(err)
+			if fault.Code == domain.Conflict && fault.Message == "stale update cursor; retained replay begins after this watermark; resnapshot" {
+				if _, resetErr := e.updateCheckpoint(ctx, func(p *updateCheckpoint) { p.Cursor = "" }); resetErr == nil {
+					resync = true
+					continue
+				}
+			}
+		}
 		if err == nil {
 			unavailableSince = time.Time{}
 			e.clearProblem(ctx, "watch-problem")

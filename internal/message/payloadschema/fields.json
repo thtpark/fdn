@@ -938,6 +938,10 @@
       "id": 6,
       "name": "attempt"
     },
+    "Inherited": {
+      "id": 9,
+      "name": "inherited"
+    },
     "OperationID": {
       "id": 8,
       "name": "operation_id"
@@ -2697,6 +2701,44 @@
       "name": "set_preference"
     }
   },
+  "LocalRetentionReport": {
+    "DatabaseBytes": {
+      "id": 2,
+      "name": "database_bytes"
+    },
+    "DryRun": {
+      "id": 9,
+      "name": "dry_run"
+    },
+    "JournalsPruned": {
+      "id": 8,
+      "name": "journals_pruned"
+    },
+    "ObservedAt": {
+      "id": 1,
+      "name": "observed_at"
+    },
+    "OutboxItems": {
+      "id": 7,
+      "name": "outbox_items"
+    },
+    "PendingJournals": {
+      "id": 4,
+      "name": "pending_journals"
+    },
+    "ProtectedJournals": {
+      "id": 5,
+      "name": "protected_journals"
+    },
+    "PrunableJournals": {
+      "id": 6,
+      "name": "prunable_journals"
+    },
+    "TotalJournals": {
+      "id": 3,
+      "name": "total_journals"
+    }
+  },
   "LocalStatus": {
     "Agent": {
       "id": 1,
@@ -3563,6 +3605,28 @@
       "name": "proof"
     }
   },
+  "PeriodWindow": {
+    "DueAt": {
+      "id": 5,
+      "name": "due_at"
+    },
+    "Label": {
+      "id": 2,
+      "name": "label"
+    },
+    "PeriodKey": {
+      "id": 1,
+      "name": "period_key"
+    },
+    "WindowEnd": {
+      "id": 4,
+      "name": "window_end"
+    },
+    "WindowStart": {
+      "id": 3,
+      "name": "window_start"
+    }
+  },
   "Project": {
     "Archived": {
       "id": 8,
@@ -3901,6 +3965,40 @@
       "name": "title"
     }
   },
+  "PublicationPin": {
+    "Kind": {
+      "id": 3,
+      "name": "kind"
+    },
+    "PublicationID": {
+      "id": 1,
+      "name": "publication_id"
+    },
+    "Revision": {
+      "id": 7,
+      "name": "revision"
+    },
+    "SHA256": {
+      "id": 8,
+      "name": "sha256"
+    },
+    "Scope": {
+      "id": 4,
+      "name": "scope"
+    },
+    "TargetID": {
+      "id": 5,
+      "name": "target_id"
+    },
+    "Title": {
+      "id": 6,
+      "name": "title"
+    },
+    "VersionID": {
+      "id": 2,
+      "name": "version_id"
+    }
+  },
   "PublicationRequest": {
     "AllowProjectEdits": {
       "id": 9,
@@ -3969,6 +4067,180 @@
     "Reason": {
       "id": 3,
       "name": "reason"
+    }
+  },
+  "RecurrenceReconcile": {
+    "EffectiveFromAt": {
+      "id": 1,
+      "name": "effective_from_at"
+    },
+    "SkipPeriodKeys": {
+      "id": 2,
+      "name": "skip_period_keys"
+    }
+  },
+  "RecurrenceRule": {
+    "Cadence": {
+      "id": 1,
+      "name": "cadence"
+    },
+    "EditEffect": {
+      "id": 12,
+      "name": "edit_effect"
+    },
+    "EffectiveFromAt": {
+      "id": 13,
+      "name": "effective_from_at"
+    },
+    "FirstEligibleAt": {
+      "id": 8,
+      "name": "first_eligible_at"
+    },
+    "Hour": {
+      "id": 4,
+      "name": "hour"
+    },
+    "InheritReadiness": {
+      "id": 14,
+      "name": "inherit_readiness"
+    },
+    "Interval": {
+      "id": 2,
+      "name": "interval"
+    },
+    "MaxCatchUp": {
+      "id": 11,
+      "name": "max_catch_up"
+    },
+    "Minute": {
+      "id": 5,
+      "name": "minute"
+    },
+    "MissedPolicy": {
+      "id": 10,
+      "name": "missed_policy"
+    },
+    "MonthDay": {
+      "id": 7,
+      "name": "month_day"
+    },
+    "Paused": {
+      "id": 16,
+      "name": "paused"
+    },
+    "ReconcileRequired": {
+      "id": 18,
+      "name": "reconcile_required"
+    },
+    "ReconciledAt": {
+      "id": 21,
+      "name": "reconciled_at"
+    },
+    "ReconciledBy": {
+      "id": 20,
+      "name": "reconciled_by"
+    },
+    "RequirePriorTerminal": {
+      "id": 15,
+      "name": "require_prior_terminal"
+    },
+    "RestoredAt": {
+      "id": 19,
+      "name": "restored_at"
+    },
+    "Revision": {
+      "id": 17,
+      "name": "revision"
+    },
+    "Timezone": {
+      "id": 3,
+      "name": "timezone"
+    },
+    "UntilAt": {
+      "id": 9,
+      "name": "until_at"
+    },
+    "Weekdays": {
+      "id": 6,
+      "name": "weekdays"
+    }
+  },
+  "RecurrenceStatus": {
+    "BlockedCode": {
+      "id": 4,
+      "name": "blocked_code"
+    },
+    "BlockedReason": {
+      "id": 5,
+      "name": "blocked_reason"
+    },
+    "Configured": {
+      "id": 2,
+      "name": "configured"
+    },
+    "DuePeriod": {
+      "id": 12,
+      "name": "due_period"
+    },
+    "Eligible": {
+      "id": 3,
+      "name": "eligible"
+    },
+    "LastChildStatus": {
+      "id": 18,
+      "name": "last_child_status"
+    },
+    "LastOccurrence": {
+      "id": 17,
+      "name": "last_occurrence"
+    },
+    "NextDueAt": {
+      "id": 15,
+      "name": "next_due_at"
+    },
+    "NextPeriod": {
+      "id": 14,
+      "name": "next_period"
+    },
+    "PendingDueCount": {
+      "id": 13,
+      "name": "pending_due_count"
+    },
+    "Policy": {
+      "id": 9,
+      "name": "policy"
+    },
+    "ProjectEpoch": {
+      "id": 8,
+      "name": "project_epoch"
+    },
+    "ReconcileRequired": {
+      "id": 19,
+      "name": "reconcile_required"
+    },
+    "Rule": {
+      "id": 10,
+      "name": "rule"
+    },
+    "ScheduleRevision": {
+      "id": 7,
+      "name": "schedule_revision"
+    },
+    "ServerObservedAt": {
+      "id": 11,
+      "name": "server_observed_at"
+    },
+    "SpecGeneration": {
+      "id": 6,
+      "name": "spec_generation"
+    },
+    "TaskID": {
+      "id": 1,
+      "name": "task_id"
+    },
+    "TotalGenerated": {
+      "id": 16,
+      "name": "total_generated"
     }
   },
   "RegisterIdentityRequest": {
@@ -4243,6 +4515,170 @@
     "Summary": {
       "id": 3,
       "name": "summary"
+    }
+  },
+  "RetentionClassSummary": {
+    "FloorSequence": {
+      "id": 6,
+      "name": "floor_sequence"
+    },
+    "MaxSequence": {
+      "id": 7,
+      "name": "max_sequence"
+    },
+    "Name": {
+      "id": 1,
+      "name": "name"
+    },
+    "NewestAt": {
+      "id": 5,
+      "name": "newest_at"
+    },
+    "OldestAt": {
+      "id": 4,
+      "name": "oldest_at"
+    },
+    "PayloadBytes": {
+      "id": 3,
+      "name": "payload_bytes"
+    },
+    "Protected": {
+      "id": 9,
+      "name": "protected"
+    },
+    "Prunable": {
+      "id": 8,
+      "name": "prunable"
+    },
+    "RetentionPolicy": {
+      "id": 10,
+      "name": "retention_policy"
+    },
+    "Rows": {
+      "id": 2,
+      "name": "rows"
+    }
+  },
+  "RetentionPruneOutcome": {
+    "After": {
+      "id": 8,
+      "name": "after"
+    },
+    "AuditPruned": {
+      "id": 4,
+      "name": "audit_pruned"
+    },
+    "DryRun": {
+      "id": 1,
+      "name": "dry_run"
+    },
+    "EventsPruned": {
+      "id": 2,
+      "name": "events_pruned"
+    },
+    "NewUpdateFloorSeq": {
+      "id": 5,
+      "name": "new_update_floor_sequence"
+    },
+    "OccurrencesKept": {
+      "id": 6,
+      "name": "occurrences_kept"
+    },
+    "RecoveryFencesKept": {
+      "id": 7,
+      "name": "recovery_fences_kept"
+    },
+    "UpdateFeedPruned": {
+      "id": 3,
+      "name": "update_feed_pruned"
+    }
+  },
+  "RetentionPruneRequest": {
+    "AuditMaxAgeSeconds": {
+      "id": 7,
+      "name": "audit_max_age_seconds"
+    },
+    "AuditMinKeep": {
+      "id": 8,
+      "name": "audit_min_keep"
+    },
+    "DryRun": {
+      "id": 10,
+      "name": "dry_run"
+    },
+    "EventsMaxAgeSeconds": {
+      "id": 3,
+      "name": "events_max_age_seconds"
+    },
+    "EventsMinKeep": {
+      "id": 4,
+      "name": "events_min_keep"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "MaxRowsPerClass": {
+      "id": 9,
+      "name": "max_rows_per_class"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Reason": {
+      "id": 11,
+      "name": "reason"
+    },
+    "UpdateFeedMaxAgeSeconds": {
+      "id": 5,
+      "name": "update_feed_max_age_seconds"
+    },
+    "UpdateFeedMinKeep": {
+      "id": 6,
+      "name": "update_feed_min_keep"
+    }
+  },
+  "RetentionReport": {
+    "Classes": {
+      "id": 6,
+      "name": "classes"
+    },
+    "DatabaseBytes": {
+      "id": 2,
+      "name": "database_bytes"
+    },
+    "FileStoreBytes": {
+      "id": 4,
+      "name": "file_store_bytes"
+    },
+    "FileStoreFiles": {
+      "id": 5,
+      "name": "file_store_files"
+    },
+    "ObservedAt": {
+      "id": 1,
+      "name": "observed_at"
+    },
+    "QuarantinedAuth": {
+      "id": 10,
+      "name": "quarantined_identities"
+    },
+    "ReconcileTasks": {
+      "id": 9,
+      "name": "reconcile_required_tasks"
+    },
+    "UpdateFloorSeq": {
+      "id": 7,
+      "name": "update_floor_sequence"
+    },
+    "UpdateMaxSeq": {
+      "id": 8,
+      "name": "update_max_sequence"
+    },
+    "WALBytes": {
+      "id": 3,
+      "name": "wal_bytes"
     }
   },
   "RetryPolicy": {
@@ -6144,6 +6580,10 @@
       "id": 44,
       "name": "incident_id"
     },
+    "InputFiles": {
+      "id": 45,
+      "name": "input_files"
+    },
     "LastRunID": {
       "id": 31,
       "name": "last_run_id"
@@ -6155,6 +6595,14 @@
     "NextAttemptAt": {
       "id": 34,
       "name": "next_attempt_at"
+    },
+    "OccurrenceID": {
+      "id": 48,
+      "name": "occurrence_id"
+    },
+    "OccurrencePeriodKey": {
+      "id": 49,
+      "name": "occurrence_period_key"
     },
     "ParentID": {
       "id": 13,
@@ -6176,6 +6624,10 @@
       "id": 10,
       "name": "provider"
     },
+    "PublicationPins": {
+      "id": 46,
+      "name": "publication_pins"
+    },
     "Readiness": {
       "id": 25,
       "name": "readiness"
@@ -6187,6 +6639,10 @@
     "RecoveryRunID": {
       "id": 38,
       "name": "recovery_run_id"
+    },
+    "Recurrence": {
+      "id": 47,
+      "name": "recurrence"
     },
     "RelatedTaskID": {
       "id": 43,
@@ -6302,6 +6758,10 @@
       "id": 9,
       "name": "importance"
     },
+    "InputFileIDs": {
+      "id": 29,
+      "name": "input_file_ids"
+    },
     "Kind": {
       "id": 3,
       "name": "kind"
@@ -6326,9 +6786,21 @@
       "id": 12,
       "name": "provider"
     },
+    "PublicationVersionIDs": {
+      "id": 30,
+      "name": "publication_version_ids"
+    },
     "Reason": {
       "id": 4,
       "name": "reason"
+    },
+    "Reconcile": {
+      "id": 32,
+      "name": "reconcile"
+    },
+    "Recurrence": {
+      "id": 31,
+      "name": "recurrence"
     },
     "ResultGeneration": {
       "id": 18,
@@ -6371,6 +6843,114 @@
       "name": "workspace_ref"
     }
   },
+  "TaskOccurrence": {
+    "AssigneeID": {
+      "id": 10,
+      "name": "assignee_id"
+    },
+    "BusyDeferredSec": {
+      "id": 16,
+      "name": "busy_deferred_seconds"
+    },
+    "ChildTaskID": {
+      "id": 5,
+      "name": "child_task_id"
+    },
+    "DueAt": {
+      "id": 13,
+      "name": "due_at"
+    },
+    "EligibleLatencySec": {
+      "id": 17,
+      "name": "eligible_latency_seconds"
+    },
+    "GeneratedAt": {
+      "id": 14,
+      "name": "generated_at"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "InheritedReadiness": {
+      "id": 18,
+      "name": "inherited_readiness"
+    },
+    "Label": {
+      "id": 4,
+      "name": "label"
+    },
+    "ParentID": {
+      "id": 2,
+      "name": "parent_id"
+    },
+    "PeriodKey": {
+      "id": 3,
+      "name": "period_key"
+    },
+    "ProjectEpoch": {
+      "id": 9,
+      "name": "project_epoch"
+    },
+    "ReconciledReason": {
+      "id": 19,
+      "name": "reconciled_reason"
+    },
+    "ScheduleRevision": {
+      "id": 8,
+      "name": "schedule_revision"
+    },
+    "SchedulingLagSec": {
+      "id": 15,
+      "name": "scheduling_lag_seconds"
+    },
+    "SpecGeneration": {
+      "id": 7,
+      "name": "spec_generation"
+    },
+    "Status": {
+      "id": 6,
+      "name": "status"
+    },
+    "WindowEnd": {
+      "id": 12,
+      "name": "window_end"
+    },
+    "WindowStart": {
+      "id": 11,
+      "name": "window_start"
+    }
+  },
+  "TaskOccurrenceRequest": {
+    "BusyDeferredSec": {
+      "id": 7,
+      "name": "busy_deferred_seconds"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "PeriodKey": {
+      "id": 3,
+      "name": "period_key"
+    },
+    "ProjectEpoch": {
+      "id": 6,
+      "name": "project_epoch"
+    },
+    "ScheduleRevision": {
+      "id": 5,
+      "name": "schedule_revision"
+    },
+    "SpecGeneration": {
+      "id": 4,
+      "name": "spec_generation"
+    }
+  },
   "TaskRequest": {
     "AcceptanceCriteria": {
       "id": 6,
@@ -6391,6 +6971,10 @@
     "Importance": {
       "id": 10,
       "name": "importance"
+    },
+    "InputFileIDs": {
+      "id": 16,
+      "name": "input_file_ids"
     },
     "Model": {
       "id": 13,
@@ -6415,6 +6999,14 @@
     "Provider": {
       "id": 12,
       "name": "provider"
+    },
+    "PublicationVersionIDs": {
+      "id": 17,
+      "name": "publication_version_ids"
+    },
+    "Recurrence": {
+      "id": 18,
+      "name": "recurrence"
     },
     "RelatedTaskID": {
       "id": 15,

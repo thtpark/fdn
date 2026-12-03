@@ -47,6 +47,8 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "publication-version", ID: v.VersionID}
 	case domain.Task:
 		ref = storedResult{Kind: "tasks", ID: v.ID}
+	case domain.TaskOccurrence:
+		ref = storedResult{Kind: "task_occurrences", ID: v.ID}
 	case domain.HostedRepository:
 		ref = storedResult{Kind: "repositories", ID: v.ID}
 	case domain.SoftwareProduct:
@@ -91,7 +93,7 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "assistance-help", ID: v.ID, Value: data}
 	case domain.ReportOutcome:
 		ref = storedResult{Kind: "report", ID: v.Run.ID, TaskID: v.Task.ID, Accepted: v.Accepted, Stale: v.Stale}
-	case domain.Attention, map[string]bool, []domain.Screen, domain.Sharing, domain.ComputerEnvironment, domain.ComputerModelOptions, domain.AnnouncementReceipt, domain.FileProgress, domain.FileDownloadReceipt, domain.UpgradeMaintenance, domain.ProviderPreferences, domain.UpgradeLease, domain.SoftwareInventory, domain.SoftwareConsumer, domain.SoftwareMaintenance, domain.RoomDelivery, domain.RoomReadResult, domain.UsageReportOutcome, domain.AgentCreditUsage:
+	case domain.Attention, map[string]bool, []domain.Screen, domain.Sharing, domain.ComputerEnvironment, domain.ComputerModelOptions, domain.AnnouncementReceipt, domain.FileProgress, domain.FileDownloadReceipt, domain.UpgradeMaintenance, domain.ProviderPreferences, domain.UpgradeLease, domain.SoftwareInventory, domain.SoftwareConsumer, domain.SoftwareMaintenance, domain.RoomDelivery, domain.RoomReadResult, domain.UsageReportOutcome, domain.AgentCreditUsage, domain.RetentionPruneOutcome:
 		data, err := json.Marshal(v)
 		if err != nil {
 			return nil, err
@@ -138,6 +140,8 @@ func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []b
 		value, err = get[domain.Publication](ctx, tx, "publication_versions", ref.ID)
 	case "tasks":
 		value, err = get[domain.Task](ctx, tx, ref.Kind, ref.ID)
+	case "task_occurrences":
+		value, err = get[domain.TaskOccurrence](ctx, tx, ref.Kind, ref.ID)
 	case "repositories":
 		repo, readErr := get[domain.HostedRepository](ctx, tx, ref.Kind, ref.ID)
 		err = readErr

@@ -2,7 +2,8 @@
 
 ## Supported baseline
 
-0.3.45 appends server SQL12 for continuous improvement and internal software
+0.3.80 appends server SQL15 (`task_occurrences` and retention indexes) after
+SQL14 usage tables and SQL13 Messenger rooms; 0.3.45 appends server SQL12 for continuous improvement and internal software
 delivery; shipped SQL1-SQL11 remain immutable. The reserved Foundation project
 is built in for the active Founder, never adopted from a name match or Adhoc
 self-readiness, and self-healing, self-improvement and internal tools use

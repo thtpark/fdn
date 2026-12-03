@@ -360,6 +360,11 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
 Read `guide show CAPACITY.md` before a scale claim. Existing evidence is 1,000
 tasks/24 concurrent writers, not 1,000 agents. Do not add infrastructure, weaken
 durability or run paid benchmarks without a measured plan and authorization.
+Use `retention status`, `retention prune --input FILE` (Founder or `fdn-service`)
+and `work retention` to inspect and bound aged `events`, `update_feed`, `audit`
+and superseded settled local journals without erasing `task_occurrences`
+deduplication or recovery evidence; after backup restore, reconcile fenced
+recurring parents explicitly with `task change` kind `recurrence-reconcile`.
 
 Report actual health, current state/blockers, operation/identity references,
 private evidence location without contents, recovery done versus pending, and

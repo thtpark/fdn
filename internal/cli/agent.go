@@ -59,7 +59,7 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 		(group == "local-model" && isLocalOnlyModelCommand(tail)) ||
 		(group == "upgrade" && len(tail) > 0 && tail[0] == "status") ||
 		(group == "mode" && len(tail) > 0 && tail[0] == "show") ||
-		(group == "work" && len(tail) > 0 && tail[0] == "status")
+		(group == "work" && len(tail) > 0 && (tail[0] == "status" || tail[0] == "retention"))
 	r, err := a.load(ctx, !localOnly)
 	if err != nil {
 		return nil, err
@@ -123,6 +123,8 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 		return a.publicationCommand(ctx, r, tail)
 	case "task":
 		return a.taskCommand(ctx, r, tail)
+	case "retention":
+		return a.retentionCommand(ctx, r, tail)
 	case "comment", "worklog", "discussion":
 		return a.discussionCommand(ctx, r, group, tail)
 	case "mention":
@@ -495,7 +497,7 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		}
 		query := url.Values{"project": {*project}, "assignee": {*assignee}, "status": {*status}, "limit": {strconv.Itoa(*limit)}, "cursor": {*cursor}, "include_archived": {strconv.FormatBool(*archived)}}
 		return api.Call[domain.Page[domain.Task]](ctx, r.client, "GET", "/v1/tasks?"+query.Encode(), nil)
-	case "show", "history", "runs", "run":
+	case "show", "history", "runs", "run", "recurrence":
 		if err := requireArgs(args, 2); err != nil {
 			return nil, err
 		}
@@ -509,7 +511,42 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		if args[0] == "run" {
 			path = api.Path("runs", args[1])
 		}
+		if args[0] == "recurrence" {
+			path = api.Path("tasks", args[1], "recurrence")
+		}
 		return api.Call[json.RawMessage](ctx, r.client, "GET", path, nil)
+	case "occurrences":
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		fs := flag.NewFlagSet("task occurrences", flag.ContinueOnError)
+		limit := fs.Int("limit", 50, "page size")
+		cursor := fs.String("cursor", "", "opaque cursor")
+		if err := parse(fs, tail); err != nil {
+			return nil, err
+		}
+		query := url.Values{"limit": {strconv.Itoa(*limit)}}
+		if *cursor != "" {
+			query.Set("cursor", *cursor)
+		}
+		return api.Call[domain.Page[domain.TaskOccurrence]](ctx, r.client, "GET", api.Path("tasks", id, "occurrences")+"?"+query.Encode(), nil)
+	case "generate":
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		var req domain.TaskOccurrenceRequest
+		if err := a.input(tail, &req); err != nil {
+			return nil, err
+		}
+		if err := a.metadata(&req.Command); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateTaskOccurrenceRequest(req); err != nil {
+			return nil, err
+		}
+		return a.write(ctx, r, api.Path("tasks", id, "occurrences"), req, "")
 	case "create":
 		var req domain.TaskRequest
 		if err := a.input(args[1:], &req); err != nil {
@@ -534,6 +571,33 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		return a.write(ctx, r, api.Path("tasks", id, "change"), req, api.Path("tasks", id))
 	default:
 		return nil, domain.Fail(domain.Invalid, "unknown task command")
+	}
+}
+
+func (a *app) retentionCommand(ctx context.Context, r *resources, args []string) (any, error) {
+	if len(args) == 0 {
+		return nil, domain.Fail(domain.Invalid, "retention requires status or prune")
+	}
+	switch args[0] {
+	case "status":
+		if err := requireArgs(args, 1); err != nil {
+			return nil, err
+		}
+		return api.Call[domain.RetentionReport](ctx, r.client, "GET", "/v1/retention", nil)
+	case "prune":
+		var req domain.RetentionPruneRequest
+		if err := a.input(args[1:], &req); err != nil {
+			return nil, err
+		}
+		if err := a.metadata(&req.Command); err != nil {
+			return nil, err
+		}
+		if _, err := req.Normalize(); err != nil {
+			return nil, err
+		}
+		return a.write(ctx, r, "/v1/retention/prune", req, "")
+	default:
+		return nil, domain.Fail(domain.Invalid, "unknown retention command")
 	}
 }
 

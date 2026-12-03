@@ -335,6 +335,7 @@ message Go_Approval {
   Signed attempt = 6;
   Signed at = 7;
   String operation_id = 8;
+  Bool inherited = 9;
 }
 
 message Go_ApprovalPolicy {
@@ -845,6 +846,18 @@ message Go_LocalModelSpec {
   Bool set_preference = 5;
 }
 
+message Go_LocalRetentionReport {
+  Signed observed_at = 1;
+  Signed database_bytes = 2;
+  Signed total_journals = 3;
+  Signed pending_journals = 4;
+  Signed protected_journals = 5;
+  Signed prunable_journals = 6;
+  Signed outbox_items = 7;
+  Signed journals_pruned = 8;
+  Bool dry_run = 9;
+}
+
 message Go_LocalStatus {
   Go_Agent agent = 1;
   Go_AgentIdentity identity = 2;
@@ -1086,6 +1099,14 @@ message Go_OwnerRequest {
   String proof = 3;
 }
 
+message Go_PeriodWindow {
+  String period_key = 1;
+  String label = 2;
+  Signed window_start = 3;
+  Signed window_end = 4;
+  Signed due_at = 5;
+}
+
 message Go_Project {
   String id = 1;
   String name = 2;
@@ -1203,6 +1224,17 @@ message Go_PublicationChange {
   String reason = 8;
 }
 
+message Go_PublicationPin {
+  String publication_id = 1;
+  String version_id = 2;
+  String kind = 3;
+  String scope = 4;
+  String target_id = 5;
+  String title = 6;
+  Signed revision = 7;
+  String sha256 = 8;
+}
+
 message Go_PublicationRequest {
   String operation_id = 1;
   Signed expected_revision = 2;
@@ -1226,6 +1258,57 @@ message Go_RecoverIdentityRequest {
   Signed expected_revision = 2;
   String reason = 3;
   Go_PublicIdentity identity = 4;
+}
+
+message Go_RecurrenceReconcile {
+  Signed effective_from_at = 1;
+  List_String skip_period_keys = 2;
+}
+
+message Go_RecurrenceRule {
+  String cadence = 1;
+  Signed interval = 2;
+  String timezone = 3;
+  Signed hour = 4;
+  Signed minute = 5;
+  List_Signed weekdays = 6;
+  Signed month_day = 7;
+  Signed first_eligible_at = 8;
+  Signed until_at = 9;
+  String missed_policy = 10;
+  Signed max_catch_up = 11;
+  String edit_effect = 12;
+  Signed effective_from_at = 13;
+  Bool inherit_readiness = 14;
+  Bool require_prior_terminal = 15;
+  Bool paused = 16;
+  Signed revision = 17;
+  Bool reconcile_required = 18;
+  Signed restored_at = 19;
+  String reconciled_by = 20;
+  Signed reconciled_at = 21;
+}
+
+message Go_RecurrenceStatus {
+  String task_id = 1;
+  Bool configured = 2;
+  Bool eligible = 3;
+  String blocked_code = 4;
+  String blocked_reason = 5;
+  Signed spec_generation = 6;
+  Signed schedule_revision = 7;
+  Signed project_epoch = 8;
+  Go_ApprovalPolicy policy = 9;
+  Go_RecurrenceRule rule = 10;
+  Signed server_observed_at = 11;
+  Go_PeriodWindow due_period = 12;
+  Signed pending_due_count = 13;
+  Go_PeriodWindow next_period = 14;
+  Signed next_due_at = 15;
+  Signed total_generated = 16;
+  Go_TaskOccurrence last_occurrence = 17;
+  String last_child_status = 18;
+  Bool reconcile_required = 19;
 }
 
 message Go_RegisterIdentityRequest {
@@ -1323,6 +1406,57 @@ message Go_Result {
   Signed spec_generation = 2;
   String summary = 3;
   List_String evidence = 4;
+}
+
+message Go_RetentionClassSummary {
+  String name = 1;
+  Signed rows = 2;
+  Signed payload_bytes = 3;
+  Signed oldest_at = 4;
+  Signed newest_at = 5;
+  Signed floor_sequence = 6;
+  Signed max_sequence = 7;
+  Bool prunable = 8;
+  Signed protected = 9;
+  String retention_policy = 10;
+}
+
+message Go_RetentionPruneOutcome {
+  Bool dry_run = 1;
+  Signed events_pruned = 2;
+  Signed update_feed_pruned = 3;
+  Signed audit_pruned = 4;
+  Signed new_update_floor_sequence = 5;
+  Signed occurrences_kept = 6;
+  Signed recovery_fences_kept = 7;
+  Go_RetentionReport after = 8;
+}
+
+message Go_RetentionPruneRequest {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  Signed events_max_age_seconds = 3;
+  Signed events_min_keep = 4;
+  Signed update_feed_max_age_seconds = 5;
+  Signed update_feed_min_keep = 6;
+  Signed audit_max_age_seconds = 7;
+  Signed audit_min_keep = 8;
+  Signed max_rows_per_class = 9;
+  Bool dry_run = 10;
+  String reason = 11;
+}
+
+message Go_RetentionReport {
+  Signed observed_at = 1;
+  Signed database_bytes = 2;
+  Signed wal_bytes = 3;
+  Signed file_store_bytes = 4;
+  Signed file_store_files = 5;
+  List_Go_RetentionClassSummary classes = 6;
+  Signed update_floor_sequence = 7;
+  Signed update_max_sequence = 8;
+  Signed reconcile_required_tasks = 9;
+  Signed quarantined_identities = 10;
 }
 
 message Go_RetryPolicy {
@@ -1978,6 +2112,11 @@ message Go_Task {
   String build_id = 42;
   String related_task_id = 43;
   String incident_id = 44;
+  List_Go_FileReference input_files = 45;
+  List_Go_PublicationPin publication_pins = 46;
+  Go_RecurrenceRule recurrence = 47;
+  String occurrence_id = 48;
+  String occurrence_period_key = 49;
 }
 
 message Go_TaskChange {
@@ -2009,6 +2148,42 @@ message Go_TaskChange {
   List_String attachment_ids = 26;
   Go_ProviderCatalogBinding catalog = 27;
   Go_TaskSource source = 28;
+  List_String input_file_ids = 29;
+  List_String publication_version_ids = 30;
+  Go_RecurrenceRule recurrence = 31;
+  Go_RecurrenceReconcile reconcile = 32;
+}
+
+message Go_TaskOccurrence {
+  String id = 1;
+  String parent_id = 2;
+  String period_key = 3;
+  String label = 4;
+  String child_task_id = 5;
+  String status = 6;
+  Signed spec_generation = 7;
+  Signed schedule_revision = 8;
+  Signed project_epoch = 9;
+  String assignee_id = 10;
+  Signed window_start = 11;
+  Signed window_end = 12;
+  Signed due_at = 13;
+  Signed generated_at = 14;
+  Signed scheduling_lag_seconds = 15;
+  Signed busy_deferred_seconds = 16;
+  Signed eligible_latency_seconds = 17;
+  Bool inherited_readiness = 18;
+  String reconciled_reason = 19;
+}
+
+message Go_TaskOccurrenceRequest {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String period_key = 3;
+  Signed spec_generation = 4;
+  Signed schedule_revision = 5;
+  Signed project_epoch = 6;
+  Signed busy_deferred_seconds = 7;
 }
 
 message Go_TaskRequest {
@@ -2027,6 +2202,9 @@ message Go_TaskRequest {
   String model = 13;
   Go_TaskSource source = 14;
   String related_task_id = 15;
+  List_String input_file_ids = 16;
+  List_String publication_version_ids = 17;
+  Go_RecurrenceRule recurrence = 18;
 }
 
 message Go_TaskSource {
@@ -2802,6 +2980,11 @@ message List_Go_LocalModelSpec {
   bool present = 2;
 }
 
+message List_Go_LocalRetentionReport {
+  repeated Go_LocalRetentionReport items = 1;
+  bool present = 2;
+}
+
 message List_Go_LocalStatus {
   repeated Go_LocalStatus items = 1;
   bool present = 2;
@@ -2912,6 +3095,11 @@ message List_Go_OwnerRequest {
   bool present = 2;
 }
 
+message List_Go_PeriodWindow {
+  repeated Go_PeriodWindow items = 1;
+  bool present = 2;
+}
+
 message List_Go_Project {
   repeated Go_Project items = 1;
   bool present = 2;
@@ -2977,6 +3165,11 @@ message List_Go_PublicationChange {
   bool present = 2;
 }
 
+message List_Go_PublicationPin {
+  repeated Go_PublicationPin items = 1;
+  bool present = 2;
+}
+
 message List_Go_PublicationRequest {
   repeated Go_PublicationRequest items = 1;
   bool present = 2;
@@ -2989,6 +3182,21 @@ message List_Go_PublicationVersion {
 
 message List_Go_RecoverIdentityRequest {
   repeated Go_RecoverIdentityRequest items = 1;
+  bool present = 2;
+}
+
+message List_Go_RecurrenceReconcile {
+  repeated Go_RecurrenceReconcile items = 1;
+  bool present = 2;
+}
+
+message List_Go_RecurrenceRule {
+  repeated Go_RecurrenceRule items = 1;
+  bool present = 2;
+}
+
+message List_Go_RecurrenceStatus {
+  repeated Go_RecurrenceStatus items = 1;
   bool present = 2;
 }
 
@@ -3044,6 +3252,26 @@ message List_Go_RepositoryRequest {
 
 message List_Go_Result {
   repeated Go_Result items = 1;
+  bool present = 2;
+}
+
+message List_Go_RetentionClassSummary {
+  repeated Go_RetentionClassSummary items = 1;
+  bool present = 2;
+}
+
+message List_Go_RetentionPruneOutcome {
+  repeated Go_RetentionPruneOutcome items = 1;
+  bool present = 2;
+}
+
+message List_Go_RetentionPruneRequest {
+  repeated Go_RetentionPruneRequest items = 1;
+  bool present = 2;
+}
+
+message List_Go_RetentionReport {
+  repeated Go_RetentionReport items = 1;
   bool present = 2;
 }
 
@@ -3349,6 +3577,16 @@ message List_Go_Task {
 
 message List_Go_TaskChange {
   repeated Go_TaskChange items = 1;
+  bool present = 2;
+}
+
+message List_Go_TaskOccurrence {
+  repeated Go_TaskOccurrence items = 1;
+  bool present = 2;
+}
+
+message List_Go_TaskOccurrenceRequest {
+  repeated Go_TaskOccurrenceRequest items = 1;
   bool present = 2;
 }
 
@@ -3957,6 +4195,11 @@ message List_Page_Go_LocalModelSpec {
   bool present = 2;
 }
 
+message List_Page_Go_LocalRetentionReport {
+  repeated Page_Go_LocalRetentionReport items = 1;
+  bool present = 2;
+}
+
 message List_Page_Go_LocalStatus {
   repeated Page_Go_LocalStatus items = 1;
   bool present = 2;
@@ -4067,6 +4310,11 @@ message List_Page_Go_OwnerRequest {
   bool present = 2;
 }
 
+message List_Page_Go_PeriodWindow {
+  repeated Page_Go_PeriodWindow items = 1;
+  bool present = 2;
+}
+
 message List_Page_Go_Project {
   repeated Page_Go_Project items = 1;
   bool present = 2;
@@ -4132,6 +4380,11 @@ message List_Page_Go_PublicationChange {
   bool present = 2;
 }
 
+message List_Page_Go_PublicationPin {
+  repeated Page_Go_PublicationPin items = 1;
+  bool present = 2;
+}
+
 message List_Page_Go_PublicationRequest {
   repeated Page_Go_PublicationRequest items = 1;
   bool present = 2;
@@ -4144,6 +4397,21 @@ message List_Page_Go_PublicationVersion {
 
 message List_Page_Go_RecoverIdentityRequest {
   repeated Page_Go_RecoverIdentityRequest items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_RecurrenceReconcile {
+  repeated Page_Go_RecurrenceReconcile items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_RecurrenceRule {
+  repeated Page_Go_RecurrenceRule items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_RecurrenceStatus {
+  repeated Page_Go_RecurrenceStatus items = 1;
   bool present = 2;
 }
 
@@ -4199,6 +4467,26 @@ message List_Page_Go_RepositoryRequest {
 
 message List_Page_Go_Result {
   repeated Page_Go_Result items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_RetentionClassSummary {
+  repeated Page_Go_RetentionClassSummary items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_RetentionPruneOutcome {
+  repeated Page_Go_RetentionPruneOutcome items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_RetentionPruneRequest {
+  repeated Page_Go_RetentionPruneRequest items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_RetentionReport {
+  repeated Page_Go_RetentionReport items = 1;
   bool present = 2;
 }
 
@@ -4504,6 +4792,16 @@ message List_Page_Go_Task {
 
 message List_Page_Go_TaskChange {
   repeated Page_Go_TaskChange items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_TaskOccurrence {
+  repeated Page_Go_TaskOccurrence items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_TaskOccurrenceRequest {
+  repeated Page_Go_TaskOccurrenceRequest items = 1;
   bool present = 2;
 }
 
@@ -5607,6 +5905,16 @@ message Map_Go_LocalModelSpec_Entry {
   Go_LocalModelSpec value = 2;
 }
 
+message Map_Go_LocalRetentionReport {
+  repeated Map_Go_LocalRetentionReport_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_LocalRetentionReport_Entry {
+  optional string key = 1;
+  Go_LocalRetentionReport value = 2;
+}
+
 message Map_Go_LocalStatus {
   repeated Map_Go_LocalStatus_Entry items = 1;
   bool present = 2;
@@ -5827,6 +6135,16 @@ message Map_Go_OwnerRequest_Entry {
   Go_OwnerRequest value = 2;
 }
 
+message Map_Go_PeriodWindow {
+  repeated Map_Go_PeriodWindow_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_PeriodWindow_Entry {
+  optional string key = 1;
+  Go_PeriodWindow value = 2;
+}
+
 message Map_Go_Project {
   repeated Map_Go_Project_Entry items = 1;
   bool present = 2;
@@ -5952,6 +6270,16 @@ message Map_Go_PublicationChange_Entry {
   Go_PublicationChange value = 2;
 }
 
+message Map_Go_PublicationPin {
+  repeated Map_Go_PublicationPin_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_PublicationPin_Entry {
+  optional string key = 1;
+  Go_PublicationPin value = 2;
+}
+
 message Map_Go_PublicationRequest {
   repeated Map_Go_PublicationRequest_Entry items = 1;
   bool present = 2;
@@ -5985,6 +6313,36 @@ message Map_Go_RecoverIdentityRequest {
 message Map_Go_RecoverIdentityRequest_Entry {
   optional string key = 1;
   Go_RecoverIdentityRequest value = 2;
+}
+
+message Map_Go_RecurrenceReconcile {
+  repeated Map_Go_RecurrenceReconcile_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_RecurrenceReconcile_Entry {
+  optional string key = 1;
+  Go_RecurrenceReconcile value = 2;
+}
+
+message Map_Go_RecurrenceRule {
+  repeated Map_Go_RecurrenceRule_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_RecurrenceRule_Entry {
+  optional string key = 1;
+  Go_RecurrenceRule value = 2;
+}
+
+message Map_Go_RecurrenceStatus {
+  repeated Map_Go_RecurrenceStatus_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_RecurrenceStatus_Entry {
+  optional string key = 1;
+  Go_RecurrenceStatus value = 2;
 }
 
 message Map_Go_RegisterIdentityRequest {
@@ -6095,6 +6453,46 @@ message Map_Go_Result {
 message Map_Go_Result_Entry {
   optional string key = 1;
   Go_Result value = 2;
+}
+
+message Map_Go_RetentionClassSummary {
+  repeated Map_Go_RetentionClassSummary_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_RetentionClassSummary_Entry {
+  optional string key = 1;
+  Go_RetentionClassSummary value = 2;
+}
+
+message Map_Go_RetentionPruneOutcome {
+  repeated Map_Go_RetentionPruneOutcome_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_RetentionPruneOutcome_Entry {
+  optional string key = 1;
+  Go_RetentionPruneOutcome value = 2;
+}
+
+message Map_Go_RetentionPruneRequest {
+  repeated Map_Go_RetentionPruneRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_RetentionPruneRequest_Entry {
+  optional string key = 1;
+  Go_RetentionPruneRequest value = 2;
+}
+
+message Map_Go_RetentionReport {
+  repeated Map_Go_RetentionReport_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_RetentionReport_Entry {
+  optional string key = 1;
+  Go_RetentionReport value = 2;
 }
 
 message Map_Go_RetryPolicy {
@@ -6700,6 +7098,26 @@ message Map_Go_TaskChange {
 message Map_Go_TaskChange_Entry {
   optional string key = 1;
   Go_TaskChange value = 2;
+}
+
+message Map_Go_TaskOccurrence {
+  repeated Map_Go_TaskOccurrence_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_TaskOccurrenceRequest {
+  repeated Map_Go_TaskOccurrenceRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_TaskOccurrenceRequest_Entry {
+  optional string key = 1;
+  Go_TaskOccurrenceRequest value = 2;
+}
+
+message Map_Go_TaskOccurrence_Entry {
+  optional string key = 1;
+  Go_TaskOccurrence value = 2;
 }
 
 message Map_Go_TaskRequest {
@@ -7917,6 +8335,16 @@ message Map_Page_Go_LocalModelSpec_Entry {
   Page_Go_LocalModelSpec value = 2;
 }
 
+message Map_Page_Go_LocalRetentionReport {
+  repeated Map_Page_Go_LocalRetentionReport_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_LocalRetentionReport_Entry {
+  optional string key = 1;
+  Page_Go_LocalRetentionReport value = 2;
+}
+
 message Map_Page_Go_LocalStatus {
   repeated Map_Page_Go_LocalStatus_Entry items = 1;
   bool present = 2;
@@ -8137,6 +8565,16 @@ message Map_Page_Go_OwnerRequest_Entry {
   Page_Go_OwnerRequest value = 2;
 }
 
+message Map_Page_Go_PeriodWindow {
+  repeated Map_Page_Go_PeriodWindow_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_PeriodWindow_Entry {
+  optional string key = 1;
+  Page_Go_PeriodWindow value = 2;
+}
+
 message Map_Page_Go_Project {
   repeated Map_Page_Go_Project_Entry items = 1;
   bool present = 2;
@@ -8262,6 +8700,16 @@ message Map_Page_Go_PublicationChange_Entry {
   Page_Go_PublicationChange value = 2;
 }
 
+message Map_Page_Go_PublicationPin {
+  repeated Map_Page_Go_PublicationPin_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_PublicationPin_Entry {
+  optional string key = 1;
+  Page_Go_PublicationPin value = 2;
+}
+
 message Map_Page_Go_PublicationRequest {
   repeated Map_Page_Go_PublicationRequest_Entry items = 1;
   bool present = 2;
@@ -8295,6 +8743,36 @@ message Map_Page_Go_RecoverIdentityRequest {
 message Map_Page_Go_RecoverIdentityRequest_Entry {
   optional string key = 1;
   Page_Go_RecoverIdentityRequest value = 2;
+}
+
+message Map_Page_Go_RecurrenceReconcile {
+  repeated Map_Page_Go_RecurrenceReconcile_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_RecurrenceReconcile_Entry {
+  optional string key = 1;
+  Page_Go_RecurrenceReconcile value = 2;
+}
+
+message Map_Page_Go_RecurrenceRule {
+  repeated Map_Page_Go_RecurrenceRule_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_RecurrenceRule_Entry {
+  optional string key = 1;
+  Page_Go_RecurrenceRule value = 2;
+}
+
+message Map_Page_Go_RecurrenceStatus {
+  repeated Map_Page_Go_RecurrenceStatus_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_RecurrenceStatus_Entry {
+  optional string key = 1;
+  Page_Go_RecurrenceStatus value = 2;
 }
 
 message Map_Page_Go_RegisterIdentityRequest {
@@ -8405,6 +8883,46 @@ message Map_Page_Go_Result {
 message Map_Page_Go_Result_Entry {
   optional string key = 1;
   Page_Go_Result value = 2;
+}
+
+message Map_Page_Go_RetentionClassSummary {
+  repeated Map_Page_Go_RetentionClassSummary_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_RetentionClassSummary_Entry {
+  optional string key = 1;
+  Page_Go_RetentionClassSummary value = 2;
+}
+
+message Map_Page_Go_RetentionPruneOutcome {
+  repeated Map_Page_Go_RetentionPruneOutcome_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_RetentionPruneOutcome_Entry {
+  optional string key = 1;
+  Page_Go_RetentionPruneOutcome value = 2;
+}
+
+message Map_Page_Go_RetentionPruneRequest {
+  repeated Map_Page_Go_RetentionPruneRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_RetentionPruneRequest_Entry {
+  optional string key = 1;
+  Page_Go_RetentionPruneRequest value = 2;
+}
+
+message Map_Page_Go_RetentionReport {
+  repeated Map_Page_Go_RetentionReport_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_RetentionReport_Entry {
+  optional string key = 1;
+  Page_Go_RetentionReport value = 2;
 }
 
 message Map_Page_Go_RetryPolicy {
@@ -9010,6 +9528,26 @@ message Map_Page_Go_TaskChange {
 message Map_Page_Go_TaskChange_Entry {
   optional string key = 1;
   Page_Go_TaskChange value = 2;
+}
+
+message Map_Page_Go_TaskOccurrence {
+  repeated Map_Page_Go_TaskOccurrence_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_TaskOccurrenceRequest {
+  repeated Map_Page_Go_TaskOccurrenceRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_TaskOccurrenceRequest_Entry {
+  optional string key = 1;
+  Page_Go_TaskOccurrenceRequest value = 2;
+}
+
+message Map_Page_Go_TaskOccurrence_Entry {
+  optional string key = 1;
+  Page_Go_TaskOccurrence value = 2;
 }
 
 message Map_Page_Go_TaskRequest {
@@ -9797,6 +10335,11 @@ message Page_Go_LocalModelSpec {
   String next_cursor = 2;
 }
 
+message Page_Go_LocalRetentionReport {
+  List_Go_LocalRetentionReport items = 1;
+  String next_cursor = 2;
+}
+
 message Page_Go_LocalStatus {
   List_Go_LocalStatus items = 1;
   String next_cursor = 2;
@@ -9907,6 +10450,11 @@ message Page_Go_OwnerRequest {
   String next_cursor = 2;
 }
 
+message Page_Go_PeriodWindow {
+  List_Go_PeriodWindow items = 1;
+  String next_cursor = 2;
+}
+
 message Page_Go_Project {
   List_Go_Project items = 1;
   String next_cursor = 2;
@@ -9972,6 +10520,11 @@ message Page_Go_PublicationChange {
   String next_cursor = 2;
 }
 
+message Page_Go_PublicationPin {
+  List_Go_PublicationPin items = 1;
+  String next_cursor = 2;
+}
+
 message Page_Go_PublicationRequest {
   List_Go_PublicationRequest items = 1;
   String next_cursor = 2;
@@ -9984,6 +10537,21 @@ message Page_Go_PublicationVersion {
 
 message Page_Go_RecoverIdentityRequest {
   List_Go_RecoverIdentityRequest items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_RecurrenceReconcile {
+  List_Go_RecurrenceReconcile items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_RecurrenceRule {
+  List_Go_RecurrenceRule items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_RecurrenceStatus {
+  List_Go_RecurrenceStatus items = 1;
   String next_cursor = 2;
 }
 
@@ -10039,6 +10607,26 @@ message Page_Go_RepositoryRequest {
 
 message Page_Go_Result {
   List_Go_Result items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_RetentionClassSummary {
+  List_Go_RetentionClassSummary items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_RetentionPruneOutcome {
+  List_Go_RetentionPruneOutcome items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_RetentionPruneRequest {
+  List_Go_RetentionPruneRequest items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_RetentionReport {
+  List_Go_RetentionReport items = 1;
   String next_cursor = 2;
 }
 
@@ -10344,6 +10932,16 @@ message Page_Go_Task {
 
 message Page_Go_TaskChange {
   List_Go_TaskChange items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_TaskOccurrence {
+  List_Go_TaskOccurrence items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_TaskOccurrenceRequest {
+  List_Go_TaskOccurrenceRequest items = 1;
   String next_cursor = 2;
 }
 

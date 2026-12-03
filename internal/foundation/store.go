@@ -62,8 +62,9 @@ CREATE INDEX assistance_parties ON assistance_grants(requester_id,target_id,acti
 `
 
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db     *sql.DB
+	dbPath string
+	now    func() time.Time
 
 	writer          chan struct{}
 	writerWaiters   atomic.Int64
@@ -81,6 +82,12 @@ func (s *Store) CommitGeneration() uint64 { return s.commits.Load() }
 
 func (s *Store) NowUnix() int64 { return s.timestamp() }
 
+func (s *Store) SetClock(fn func() time.Time) {
+	if fn != nil {
+		s.now = fn
+	}
+}
+
 func Open(ctx context.Context, path string) (*Store, error) {
 	return OpenWithFiles(ctx, path, FileStoreOptions{})
 }
@@ -91,7 +98,7 @@ type FileStoreOptions struct {
 }
 
 func serverSchemas() []string {
-	return []string{schema, autonomousSchema, identitySecuritySchema, updatesSchema, messageRequestsSchema, notesSchema, devicesSchema, observationSchema, publicationsSchema, fileStoreSchema, sharingSchema, deliverySchema, messengerSchema, usageSchema}
+	return []string{schema, autonomousSchema, identitySecuritySchema, updatesSchema, messageRequestsSchema, notesSchema, devicesSchema, observationSchema, publicationsSchema, fileStoreSchema, sharingSchema, deliverySchema, messengerSchema, usageSchema, recurrenceRetentionSchema}
 }
 
 func OpenWithFiles(ctx context.Context, path string, options FileStoreOptions) (*Store, error) {
@@ -116,7 +123,7 @@ func openDatabase(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &Store{db: db, now: time.Now, writer: make(chan struct{}, 1), closed: make(chan struct{}),
+	store := &Store{db: db, dbPath: path, now: time.Now, writer: make(chan struct{}, 1), closed: make(chan struct{}),
 		writerLock: filepath.Join(filepath.Dir(path), "file-store.lock")}
 	if err := store.loadUpdateFeed(ctx); err != nil {
 		db.Close()

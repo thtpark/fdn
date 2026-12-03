@@ -65,6 +65,34 @@ func (s *Store) QuarantineRestoredIdentities(ctx context.Context) error {
 			return err
 		}
 	}
+	taskRows, err := tx.QueryContext(ctx, "SELECT data FROM tasks WHERE archived=0 AND COALESCE(json_extract(data,'$.repetitive'),0)=1 ORDER BY id")
+	if err != nil {
+		return err
+	}
+	recurringTasks, err := scanJSON[domain.Task](taskRows)
+	if err != nil {
+		return err
+	}
+	now := s.timestamp()
+	for _, t := range recurringTasks {
+		if t.Recurrence == nil || t.Recurrence.ReconcileRequired {
+			continue
+		}
+		t.Recurrence.ReconcileRequired = true
+		t.Recurrence.RestoredAt = now
+		t.Revision++
+		t.UpdatedAt = now
+		data, err := encode(t)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET data=? WHERE id=?", data, t.ID); err != nil {
+			return err
+		}
+		if err := s.audit(ctx, tx, "restore-maintenance", "recurrence.restore-fence:"+t.ID, "accepted"); err != nil {
+			return err
+		}
+	}
 	return s.commit(ctx, tx)
 }
 
