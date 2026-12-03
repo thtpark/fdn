@@ -118,7 +118,7 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"cursor", "limit", "folder", "state", "peer"}
 	case "GET /v1/messages/{id}/thread-page":
 		names = []string{"cursor", "limit"}
-	case "GET /v1/attention", "GET /v1/tasks/{id}/entries", "GET /v1/agent-operations":
+	case "GET /v1/attention", "GET /v1/tasks/{id}/entries", "GET /v1/tasks/{id}/occurrences", "GET /v1/agent-operations":
 		names = []string{"cursor", "limit"}
 	case "GET /v1/usage":
 		names = []string{"start", "end", "agent", "cursor", "limit"}

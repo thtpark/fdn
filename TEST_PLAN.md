@@ -15,6 +15,17 @@ go run ./tools/protocol --check
 
 Scenario expectations:
 
+- 0.3.80 idle-generated recurring tasks, pinned publication inheritance and
+  retention/restore reconciliation (`task recurrence`, `task occurrences`,
+  `task generate`, `retention status`, `retention prune`, `work retention`):
+  verify DST spring-forward and fall-back evaluation, marker-only parent
+  inertness, pinned `publication_version_ids` across publication updates,
+  withdrawn `file_grants` and deleted attachments without broadening readership
+  or auto-installing skills, busy-at-boundary one-slot deferral, lost-response
+  restart replay, competing proposals, `skip` vs bounded `catch-up`, readiness
+  inheritance/withdrawal, post-restore `reconcile_required` fencing and bounded
+  event/feed/audit/journal pruning preserving `task_occurrences` and recovery
+  evidence.
 - 0.3.78 credit usage recording and Founder controls (`agent-cli agent usage`,
   `agent usage-report`, `agent usage-query`, `agent usage-reset`) extract
   provider-reported credits/tokens across Codex, Copilot, Antigravity and Local

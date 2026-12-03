@@ -30,7 +30,10 @@ func contentHash(task domain.Task) string {
 		Title, Description, Criteria, Assignee, Provider, Model string
 		Policy                                                  domain.ApprovalPolicy
 		Retry                                                   domain.RetryPolicy
-	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy})
+		InputFiles                                              []domain.FileReference
+		PublicationPins                                         []domain.PublicationPin
+		Recurrence                                              *domain.RecurrenceRule
+	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence})
 	return domain.Hash(string(data) + improvementContent(task))
 }
 
@@ -39,6 +42,10 @@ func reviewKey(task domain.Task, phase string) string {
 }
 
 func (e *Engine) prepare(ctx context.Context, c config.Worker, task domain.Task, manual bool) (bool, error) {
+	return e.prepareTask(ctx, c, task, manual, true)
+}
+
+func (e *Engine) prepareTask(ctx context.Context, c config.Worker, task domain.Task, manual, allowExecute bool) (bool, error) {
 	launch, err := e.launch(ctx, "scope", &task)
 	if err != nil {
 		return false, err
@@ -77,7 +84,7 @@ func (e *Engine) prepare(ctx context.Context, c config.Worker, task domain.Task,
 		}
 	}
 	if ready || task.Waiting != nil {
-		if ready {
+		if ready && allowExecute {
 			task, _, err = e.workspace(ctx, c, task)
 			if err != nil {
 				return false, err
@@ -90,6 +97,9 @@ func (e *Engine) prepare(ctx context.Context, c config.Worker, task domain.Task,
 			return true, err
 		}
 		if ready {
+			if !allowExecute {
+				return false, nil
+			}
 			return true, e.execute(ctx, c, task, launch, manual)
 		}
 	}
@@ -102,9 +112,11 @@ func (e *Engine) prepare(ctx context.Context, c config.Worker, task domain.Task,
 		prep = preparation{Stage: "scope", ContentHash: contentHash(task)}
 	}
 	if prep.Stage == "signoff" {
-		task, _, err = e.workspace(ctx, c, task)
-		if err != nil {
-			return false, err
+		if allowExecute {
+			task, _, err = e.workspace(ctx, c, task)
+			if err != nil {
+				return false, err
+			}
 		}
 		if prep.SignoffSpec == task.SpecGeneration && prep.SignoffEpoch == project.Epoch {
 			return false, errors.Join(domain.Fail(domain.Prerequisite, "current specification awaits authorized readiness sign-off"), e.blockHealth(ctx, "approval-required"))

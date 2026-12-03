@@ -108,17 +108,41 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			t.Policy.IndependentReadiness, t.Policy.IndependentVerification = true, true
 		}
 		if p.ID == domain.AdhocProjectID {
-			if req.ParentID != "" || req.Repetitive {
+			if req.ParentID != "" || req.Repetitive || req.Recurrence != nil {
 				return t, domain.Fail(domain.Invalid, "Adhoc records must be standalone non-repetitive tasks")
 			}
 			t.AssigneeID, t.Status = a.ID, domain.Todo
 			t.Policy.IndependentVerification = true
 			t.RetryPolicy.MaxRetries = 0
 		}
+		if req.Recurrence != nil {
+			if !req.Repetitive {
+				return t, domain.Fail(domain.Invalid, "recurrence schedule requires repetitive=true")
+			}
+			if req.Recurrence.InheritReadiness {
+				if err := requireAuthority(a, p); err != nil {
+					return t, err
+				}
+			}
+			rule, err := validateRecurrenceInput(req.Recurrence)
+			if err != nil {
+				return t, err
+			}
+			rule.Revision = 1
+			t.Recurrence = &rule
+		}
 		if err := validateContent(t, p.ID == domain.AdhocProjectID || p.ID == domain.FoundationProjectID || t.Source != nil || internalDelivery); err != nil {
 			return t, err
 		}
 		t.Attachments, err = s.resolveAttachments(ctx, tx, a.ID, "", req.AttachmentIDs)
+		if err != nil {
+			return t, err
+		}
+		t.InputFiles, err = s.resolveInputFiles(ctx, tx, a.ID, t.AssigneeID, req.InputFileIDs)
+		if err != nil {
+			return t, err
+		}
+		t.PublicationPins, err = s.resolvePublicationPins(ctx, tx, a.ID, t.AssigneeID, req.PublicationVersionIDs)
 		if err != nil {
 			return t, err
 		}
@@ -175,11 +199,11 @@ func eligibleApprover(a domain.Agent, p domain.Project, t domain.Task, verificat
 	return domain.EligibleApprover(a, p, t, verification)
 }
 
-func (s *Store) validApproval(ctx context.Context, tx *sql.Tx, p domain.Project, t domain.Task, approval *domain.Approval, verify bool) (bool, error) {
+func (s *Store) validApproval(ctx context.Context, q queryer, p domain.Project, t domain.Task, approval *domain.Approval, verify bool) (bool, error) {
 	if approval == nil || approval.SpecGeneration != t.SpecGeneration || approval.ProjectEpoch != p.Epoch {
 		return false, nil
 	}
-	actor, err := activeIdentitySubject(ctx, tx, approval.ActorID)
+	actor, err := activeIdentitySubject(ctx, q, approval.ActorID)
 	if err != nil {
 		var fault *domain.Fault
 		if errors.As(err, &fault) && (fault.Code == domain.NotFound || fault.Code == domain.Denied) {
@@ -187,13 +211,37 @@ func (s *Store) validApproval(ctx context.Context, tx *sql.Tx, p domain.Project,
 		}
 		return false, err
 	}
-	return eligibleApprover(actor, p, t, verify), nil
+	if !eligibleApprover(actor, p, t, verify) {
+		return false, nil
+	}
+	if !verify && approval.Inherited {
+		if t.ParentID == "" {
+			return false, nil
+		}
+		parent, err := get[domain.Task](ctx, q, "tasks", t.ParentID)
+		if err != nil {
+			var fault *domain.Fault
+			if errors.As(err, &fault) && fault.Code == domain.NotFound {
+				return false, nil
+			}
+			return false, err
+		}
+		if parent.ArchivedAt != 0 || !parent.Repetitive || parent.Status != domain.Todo ||
+			parent.Recurrence == nil || parent.Recurrence.Paused || parent.Recurrence.ReconcileRequired ||
+			!parent.Recurrence.InheritReadiness || parent.Readiness == nil || parent.Readiness.Inherited {
+			return false, nil
+		}
+		return s.validApproval(ctx, q, p, parent, parent.Readiness, false)
+	}
+	return true, nil
 }
 
 func validateChange(req domain.TaskChange) error {
 	fields := map[string]string{
-		"edit":   "title description acceptance_criteria priority importance attachment_ids",
-		"status": "status", "assign": "agent_id provider model catalog", "provider": "provider model catalog",
+		"edit":                 "title description acceptance_criteria priority importance attachment_ids input_file_ids publication_version_ids",
+		"recurrence":           "recurrence",
+		"recurrence-reconcile": "reconcile",
+		"status":               "status", "assign": "agent_id provider model catalog", "provider": "provider model catalog",
 		"workspace": "workspace_ref", "policy": "policy", "retry-policy": "retry_policy",
 		"approve": "spec_generation", "verify": "spec_generation result_generation decision",
 		"retry-approve": "spec_generation run_id attempt", "recovery-review": "spec_generation run_id attempt", "withdraw": "",
@@ -250,13 +298,35 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 		if p.ID == domain.AdhocProjectID && (t.CreatedBy != a.ID || t.AssigneeID != a.ID) && !authority(a, p) {
 			return t, domain.Fail(domain.Denied, "only an Adhoc task's creator/assignee or current project authority may change it")
 		}
-		administrative := slices.Contains([]string{"assign", "provider", "retry-approve", "recovery-review", "release", "source"}, req.Kind)
+		administrative := slices.Contains([]string{"assign", "provider", "retry-approve", "recovery-review", "release", "source", "recurrence", "recurrence-reconcile"}, req.Kind)
 		if administrative {
 			if err := requireAuthority(a, p); err != nil {
 				return t, err
 			}
 		}
 		switch req.Kind {
+		case "recurrence":
+			if !t.Repetitive || p.ID == domain.AdhocProjectID {
+				return t, domain.Fail(domain.Invalid, "only repetitive parent tasks accept a recurrence schedule")
+			}
+			if t.Recurrence != nil && t.Recurrence.ReconcileRequired {
+				return t, domain.Fail(domain.Prerequisite, "reconcile restored recurring template with kind recurrence-reconcile before replacing its schedule")
+			}
+			rule, err := validateRecurrenceInput(req.Recurrence)
+			if err != nil {
+				return t, err
+			}
+			var prevRev int64
+			if t.Recurrence != nil {
+				prevRev = t.Recurrence.Revision
+			}
+			rule.Revision = prevRev + 1
+			t.Recurrence = &rule
+			invalidate(&t)
+		case "recurrence-reconcile":
+			if err := s.reconcileRecurringTask(ctx, tx, a, p, &t, req); err != nil {
+				return t, err
+			}
 		case "source":
 			if req.Source == nil {
 				return t, domain.Fail(domain.Invalid, "source requires an exact hosted repository and commit")
@@ -268,7 +338,7 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			t.Policy.IndependentReadiness, t.Policy.IndependentVerification = true, true
 			invalidate(&t)
 		case "edit":
-			if req.Title == nil && req.Description == nil && req.AcceptanceCriteria == nil && req.Priority == nil && req.Importance == nil && req.AttachmentIDs == nil {
+			if req.Title == nil && req.Description == nil && req.AcceptanceCriteria == nil && req.Priority == nil && req.Importance == nil && req.AttachmentIDs == nil && req.InputFileIDs == nil && req.PublicationVersionIDs == nil {
 				return t, domain.Fail(domain.Invalid, "edit must include an editable field")
 			}
 			if (req.Priority != nil || req.Importance != nil) && p.ID != domain.AdhocProjectID {
@@ -276,7 +346,7 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 					return t, err
 				}
 			}
-			specChanged := req.Title != nil || req.Description != nil || req.AcceptanceCriteria != nil || req.AttachmentIDs != nil
+			specChanged := req.Title != nil || req.Description != nil || req.AcceptanceCriteria != nil || req.AttachmentIDs != nil || req.InputFileIDs != nil || req.PublicationVersionIDs != nil
 			if req.Title != nil {
 				t.Title = *req.Title
 			}
@@ -298,6 +368,18 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 					return t, err
 				}
 			}
+			if req.InputFileIDs != nil {
+				t.InputFiles, err = s.resolveInputFiles(ctx, tx, a.ID, t.AssigneeID, *req.InputFileIDs)
+				if err != nil {
+					return t, err
+				}
+			}
+			if req.PublicationVersionIDs != nil {
+				t.PublicationPins, err = s.resolvePublicationPins(ctx, tx, a.ID, t.AssigneeID, *req.PublicationVersionIDs)
+				if err != nil {
+					return t, err
+				}
+			}
 			if err := checkInlineAttachments(t.Description+"\n"+t.AcceptanceCriteria, t.Attachments); err != nil {
 				return t, err
 			}
@@ -311,6 +393,9 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			if req.Kind == "assign" {
 				if req.AgentID != "" {
 					if _, err := activeIdentitySubject(ctx, tx, req.AgentID); err != nil {
+						return t, err
+					}
+					if _, err := s.verifyLiveTaskReferences(ctx, tx, t, req.AgentID); err != nil {
 						return t, err
 					}
 				}
@@ -395,6 +480,9 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				return t, domain.Fail(domain.Prerequisite, "readiness needs instructions, criteria, assignment, and no unresolved blocker/run")
 			}
 			if _, err := activeIdentitySubject(ctx, tx, t.AssigneeID); err != nil {
+				return t, err
+			}
+			if _, err := s.verifyLiveTaskReferences(ctx, tx, t, a.ID, t.AssigneeID); err != nil {
 				return t, err
 			}
 			t.Readiness = &domain.Approval{ActorID: a.ID, SpecGeneration: t.SpecGeneration, ProjectEpoch: p.Epoch, At: s.timestamp(), OperationID: req.OperationID}

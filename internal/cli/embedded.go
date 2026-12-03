@@ -51,7 +51,7 @@ func (e *Embedded) Events(ctx context.Context, cursor string, filter domain.Upda
 	return e.source().Events(ctx, cursor, filter, wait)
 }
 
-var embeddedReads = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks task taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var embeddedReads = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation retention configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (e *Embedded) ValidateQuery(q observe.Query) error {
 	if err := q.Validate(); err != nil {
@@ -87,6 +87,7 @@ var embeddedWrites = []string{
 	"agent status", "agent mode", "agent request-sign-in", "project create", "project change", "task create", "task change",
 	"agent preferences",
 	"agent usage-reset", "agent usage-report",
+	"retention prune",
 	"agent diagnose", "agent reset", "agent repair", "agent restart",
 	"local-model init",
 	"comment add", "comment edit", "worklog add", "message send", "message read", "message receipt",

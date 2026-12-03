@@ -107,6 +107,9 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 			if (t.Provider != "" && t.Provider != req.Provider) || (t.Model != "" && req.Model != "" && t.Model != req.Model) {
 				return domain.Run{}, domain.Fail(domain.Prerequisite, "provider/model preference does not match the approved task; an empty model delegates selection to the provider")
 			}
+			if _, err := s.verifyLiveTaskReferences(ctx, tx, t, a.ID); err != nil {
+				return domain.Run{}, err
+			}
 			if err := s.retryReady(ctx, tx, p, t); err != nil {
 				return domain.Run{}, err
 			}

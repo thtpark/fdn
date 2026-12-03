@@ -5,8 +5,8 @@ Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
 Native message protocol version is **2**; server SQLite migration version is
-**14**; local-worker SQLite remains **1**. Existing SQL5-SQL13 databases advance
-through ordered SQL14 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
+**15**; local-worker SQLite remains **1**. Existing SQL5-SQL14 databases advance
+through ordered SQL15 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
 Deploy the server first. Version 2 requires account-bound public-key admission
 and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from
@@ -25,7 +25,8 @@ per-recipient room response deliveries without rewriting SQL1-SQL12. SQL14
 appends immutable per-invocation `agent_usage_events` and current per-agent
 `agent_usage_state` counters/reset watermarks without rewriting SQL1-SQL13;
 current usage summaries are team-readable while date-range queries and counter
-resets are Founder-only.
+resets are Founder-only. SQL15 appends `task_occurrences` (`UNIQUE(parent_id,
+period_key)`) and retention sequence/time indexes without rewriting SQL1-SQL14.
 
 `project_foundation` is built in whenever an active Founder exists and is
 materialized transactionally on first write; name collisions never confer
@@ -181,6 +182,7 @@ creates a whole-desktop profile or screen authorization.
 | `publications` | Team-readable current file/diary/skill/idea, scope/target metadata, creator/editor, hash/version/revision/archive and optional exact-project delegate edits |
 | `publication_versions` | Immutable complete publication snapshots, unique source/revision and globally distinct version IDs; independent of three-history retention |
 | `tasks` | Authoritative task aggregate; indexed project, assignee, status, priority, archive and active owner |
+| `task_occurrences` | Deterministic recurring `parent_id + period_key` deduplication, child task link (or `skipped-reconcile` marker), template/schedule/epoch provenance and scheduling/busy-deferral latency |
 | `runs` | Immutable execution/verification/recovery claim identity, provider/model, ownership-token hash and stopped/result projection; recovery pins its source execution, discussion/project/actor generations and separate bounded attempt count |
 | `entries` | Creator-owned comment/worklog, body generation/revision, task/reply references, mentions; server-only run/spec/result/decision provenance on verification feedback |
 | `attention` | Recipient/entry/body-generation receipt: pending, handled, deferred or stale |
@@ -1443,8 +1445,16 @@ compatible server, proxies, clients, workers and embedded runtime.
 
 Ordinary fields are title, description, acceptance criteria, priority 1-4 and
 importance 1-3. Defaults are 2/2. Project/creator/parent identity is not freely
-editable. `repetitive` parents are non-executable markers; child generation is
-not implemented.
+editable. `repetitive` parents are non-executable: marker-only parents without
+`recurrence` stay inert, while configured recurring parents let the assigned
+worker generate one deterministic ordinary child per eligible `parent_id +
+period_key` while idle in `ai` mode. Tasks may pin immutable
+`publication_version_ids` (`PublicationPin`) and explicit owner-granted
+`input_file_ids`; generation and execution claims recheck live availability and
+grants without using newer unpinned publication revisions, broadening readership
+or auto-installing skills. Readiness inheritance requires explicit
+`inherit_readiness:true` and currently valid eligible authority (`Approval.inherited`),
+rechecked on claim; `completed` still requires independent `verify` to reach `done`.
 
 | Current status | Ordinary requested next states |
 | --- | --- |
@@ -1781,7 +1791,11 @@ cross-origin access. Credentials are entered only in the human browser and sent
 to RFB, never HTTP endpoints, URLs, logs, shared records or models. A token-bearing
 viewer bootstrap URL is session access material, unlike a public verification URL.
 
-Recurring children and broader retention/full-host recovery remain in
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). SQL9 implements deliberate
+Broader full-host operational recovery and external signing qualification remain in
+[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). SQL15 implements idle-generated
+recurring children, post-restore `reconcile_required` fencing and bounded
+retention accounting/pruning (`events`, `update_feed` advancing `floor_sequence`,
+and non-recovery `audit` rows while preserving `task_occurrences` deduplication,
+`runs` and `operations`). SQL9 implements deliberate
 files, diaries and shared skills/ideas, not automatic private-workspace/provider
 publication, repository synchronization or shared-skill installation.
