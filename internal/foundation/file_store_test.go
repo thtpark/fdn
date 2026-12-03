@@ -282,7 +282,9 @@ func TestSQL10FileMigrationPreservesContentGrantsReceiptsAndRestartEvidence(t *t
 			t.Fatal(err)
 		}
 	}
-	if _, err := image.Exec(`DROP TABLE agent_usage_state; DROP TABLE agent_usage_events;
+	if _, err := image.Exec(`DROP TABLE task_occurrences;
+DROP INDEX events_created_sequence; DROP INDEX update_feed_created_sequence; DROP INDEX audit_created_sequence;
+DROP TABLE agent_usage_state; DROP TABLE agent_usage_events;
 DROP TABLE room_deliveries; DROP TABLE room_messages; DROP TABLE message_rooms;
 DROP TABLE improvements; DROP TABLE repositories; DROP TABLE delivery_artifacts;
 DROP TABLE software_preflights; DROP TABLE software_deployments; DROP TABLE software_consumers;

@@ -430,6 +430,25 @@ func (s *Server) routes() {
 	body(s, "POST /v1/tasks/{id}/change", false, func(r *operationRequest, a domain.Agent, q domain.TaskChange) (domain.Task, error) {
 		return s.Store.ChangeTask(r.Context(), a.ID, r.PathValue("id"), q)
 	})
+	read(s, "GET /v1/tasks/{id}/recurrence", func(r *operationRequest, a domain.Agent) (domain.RecurrenceStatus, error) {
+		return s.Store.RecurrenceStatus(r.Context(), a.ID, r.PathValue("id"))
+	})
+	read(s, "GET /v1/tasks/{id}/occurrences", func(r *operationRequest, a domain.Agent) (domain.Page[domain.TaskOccurrence], error) {
+		limit, err := queryLimit(r)
+		if err != nil {
+			return domain.Page[domain.TaskOccurrence]{}, err
+		}
+		return s.Store.TaskOccurrences(r.Context(), a.ID, r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
+	})
+	body(s, "POST /v1/tasks/{id}/occurrences", false, func(r *operationRequest, a domain.Agent, q domain.TaskOccurrenceRequest) (domain.TaskOccurrence, error) {
+		return s.Store.GenerateTaskOccurrence(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	read(s, "GET /v1/retention", func(r *operationRequest, a domain.Agent) (domain.RetentionReport, error) {
+		return s.Store.RetentionStatus(r.Context(), a.ID)
+	})
+	body(s, "POST /v1/retention/prune", false, func(r *operationRequest, a domain.Agent, q domain.RetentionPruneRequest) (domain.RetentionPruneOutcome, error) {
+		return s.Store.PruneRetention(r.Context(), a.ID, q)
+	})
 	read(s, "GET /v1/history/{id}", func(r *operationRequest, a domain.Agent) ([]domain.History, error) {
 		return s.Store.Histories(r.Context(), a.ID, r.PathValue("id"))
 	})

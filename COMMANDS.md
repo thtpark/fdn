@@ -276,7 +276,9 @@ over another user's files. It never enrolls/authenticates or enables work.
 | `fdn-service tls-renew` | Stop server first; replace leaf/key under existing CA, resume an interrupted exact pair |
 | `fdn-service backup-key` | `--output FILE`; create private age identity and return public recipient |
 | `fdn-service backup` | `--output FILE --recipient age1...`; encrypted consistent SQLite/trust snapshot |
-| `fdn-service restore` | `--input FILE --identity-file FILE --destination NEW_DIR`; verify complete archive, current manifest schema 2 and server SQL5 or newer supported schema; quarantine all restored identity/owner/key epochs before publication, never overwrite or revive old credentials |
+| `fdn-service restore` | `--input FILE --identity-file FILE --destination NEW_DIR`; verify complete archive, current manifest schema 2 and server SQL5 or newer supported schema; quarantine all restored identity/owner/key epochs and fence recurring templates (`reconcile_required`) before publication, never overwrite or revive old credentials |
+| `fdn-service retention status` | Read-only local database/WAL/file-store and per-class retention growth report |
+| `fdn-service retention prune` | `--input FILE`; bounded pruning of aged `events`, `update_feed` (advancing `floor_sequence`) and non-recovery `audit` rows while retaining `task_occurrences`, `runs` and `operations` |
 | `fdn-service service plan` | `--input OPTIONS`; render native Foundation definition without registering |
 | `fdn-service service install` | `--input OPTIONS --apply`; explicit OS-administrator registration/start |
 | `agent-service serve` | Native enrolled worker, guidance installation, one daemon, private state/tunnels/controller/session supervision |
@@ -1040,10 +1042,15 @@ authority or forward caller-supplied identity headers.
 
 | Command | Arguments/input |
 | --- | --- |
-| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional parent_id/repetitive/priority/importance/provider/model; setting provider/model requires current project authority |
+| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
 | `agent-cli task list` | `[--project ID --assignee ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
 | `agent-cli task show` | `TASK`; current protected/ordinary context |
 | `agent-cli task change` | `TASK --input FILE`; typed mutation kinds below, reason required |
+| `agent-cli task recurrence` | `TASK`; read-only recurrence status, next/due period, last generated child, schedule/policy revisions and exact blocked reason |
+| `agent-cli task occurrences` | `TASK [--cursor CURSOR --limit N]`; paginated occurrence provenance and scheduling/busy-deferral latency |
+| `agent-cli task generate` | `TASK --input FILE`; assigned idle worker in `ai` mode proposes one deterministic occurrence (`period_key`, `spec_generation`, `schedule_revision`, `project_epoch`) |
+| `agent-cli retention status` | Founder-only read-only server database, WAL, file-store and per-class growth/retention report |
+| `agent-cli retention prune` | `--input FILE`; Founder-only bounded pruning (`events_max_age_seconds`, `update_feed_max_age_seconds`, `audit_max_age_seconds`, `*_min_keep`, `max_rows_per_class`, `dry_run`, `reason`) preserving `task_occurrences` deduplication and recovery evidence |
 | `agent-cli task history` | `TASK`; latest three retained snapshots with action/reason |
 | `agent-cli task runs` | `TASK`; execution/verification/recovery kinds, source execution, actor/provider and evidence projections, not a claim/approval shortcut |
 | `agent-cli task run` | `RUN`; read one exact shared run and its task reference without claiming, acknowledging or changing work |
@@ -1076,7 +1083,9 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 
 | Kind | Allowed decision fields / gate |
 | --- | --- |
-| `edit` | title, description, acceptance_criteria, priority, importance; execution-affecting change invalidates old approval |
+| `edit` | title, description, acceptance_criteria, priority, importance, attachment_ids, input_file_ids, publication_version_ids; execution-affecting change invalidates old approval |
+| `recurrence` | recurrence object (`cadence` hourly/daily/weekly/monthly, `interval`, IANA `timezone`, `hour`, `minute`, `weekdays`/`month_day`, `first_eligible_at`, optional `until_at`/`effective_from_at`, `missed_policy` skip/catch-up, `max_catch_up` 1-32, `inherit_readiness`, `require_prior_terminal`, `paused`); project authority, repetitive parents only, invalidates readiness |
+| `recurrence-reconcile` | reconcile object (`effective_from_at`, optional `skip_period_keys`); project authority clears post-restore `reconcile_required` fence without rerunning pre-restore external periods |
 | `status` | status; cannot synthesize in-progress/completed/done |
 | `assign` | agent_id, provider, model preferences; project authority; changed worker clears workspace |
 | `provider` | provider, model preferences; explicit provider required for a model; empty selection inherits agent defaults |
@@ -2060,6 +2069,7 @@ Foundation state/configuration. Assignment alone cannot grant tools.
 | `agent-cli work run` | One bounded manual controller step; same prompt/authority/slot as service |
 | `agent-cli work recover` | Exactly one `--journal INVOCATION` or `--session SESSION`, plus `--acknowledge-stopped` after confirming owned processes stopped; an exact rejected text journal authorizes a fresh review, never an execution retry |
 | `agent-cli work recovery-inspect` | `--input FILE`; exact invoking recovery only; bounded local file/directory reads and expected-output absence with a private source-bound inspection receipt |
+| `agent-cli work retention` | `[--prune --max-age-seconds N --dry-run]`; inspect or prune superseded settled (`done`) local journals under `work.lock` while preserving pending, uncertain, outbox and latest continuation journals |
 
 ### Automatic task reconciliation
 

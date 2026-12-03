@@ -82,7 +82,7 @@ func (a *app) foundation(ctx context.Context, args []string) (any, error) {
 		return map[string]any{"restored": err == nil, "state_dir": destinationAbs, "note": "restored identities and owners are quarantined; explicit local root Founder recovery with fresh proved keys is required, followed by fresh Founder reapproval of agents; active runs remain fenced; native account, group and service reconciliation is separate"}, err
 	case "service":
 		return a.nativeService(ctx, args[1:], "foundation")
-	case "doctor", "backup":
+	case "doctor", "backup", "retention":
 		c, err := config.LoadServer(a.configFile)
 		if err != nil {
 			return nil, err
@@ -92,6 +92,29 @@ func (a *app) foundation(ctx context.Context, args []string) (any, error) {
 			return nil, err
 		}
 		defer store.Close()
+		if args[0] == "retention" {
+			if len(args) < 2 {
+				return nil, domain.Fail(domain.Invalid, "retention requires status or prune")
+			}
+			switch args[1] {
+			case "status":
+				if err := requireArgs(args[1:], 1); err != nil {
+					return nil, err
+				}
+				return store.RetentionStatusDirect(ctx)
+			case "prune":
+				var req domain.RetentionPruneRequest
+				if err := a.input(args[2:], &req); err != nil {
+					return nil, err
+				}
+				if err := a.metadata(&req.Command); err != nil {
+					return nil, err
+				}
+				return store.PruneRetentionDirect(ctx, req)
+			default:
+				return nil, domain.Fail(domain.Invalid, "unknown retention command")
+			}
+		}
 		if args[0] == "doctor" {
 			if len(args) != 1 {
 				return nil, domain.Fail(domain.Invalid, "doctor has no leaf flags")

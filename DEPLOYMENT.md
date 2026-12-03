@@ -1558,7 +1558,10 @@ SQL remain rejected. Manifest schema is not SQLite `PRAGMA user_version`.
 **Restore is not identity reactivation.** Before publication it retires sessions
 and quarantines **all** restored identities, invalidating owner/key epochs so
 old tokens, certificates, keys, challenges or leases cannot resurrect access.
-Active/uncertain work remains fenced; histories/IDs and retained mode values are
+Active/uncertain work remains fenced; recurring templates are fenced with
+`reconcile_required:true` until project authority runs `task change` kind
+`recurrence-reconcile` (`effective_from_at` and optional `skip_period_keys`) so
+pre-restore external effects are never silently rerun; histories/IDs and retained mode values are
 not reset. Quarantine is not a `manual`/`ai` mode change. Native reconciliation
 must not provision restored old/empty keys merely because the database reopened.
 

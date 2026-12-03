@@ -255,6 +255,15 @@ func (a *app) localCommand(ctx context.Context, r *resources, group string, args
 				return nil, err
 			}
 			return a.engine(r).Step(work.WithRequestedAction(ctx, a.operation), true)
+		case "retention":
+			fs := flag.NewFlagSet("work retention", flag.ContinueOnError)
+			prune := fs.Bool("prune", false, "prune superseded settled local journals")
+			maxAge := fs.Int64("max-age-seconds", 7*86400, "minimum age in seconds for settled journal pruning")
+			dryRun := fs.Bool("dry-run", false, "report prunable counts without deleting")
+			if err := parse(fs, args[1:]); err != nil {
+				return nil, err
+			}
+			return r.state.Retention(ctx, *prune, *maxAge, *dryRun)
 		case "recover":
 			fs := flag.NewFlagSet("work recover", flag.ContinueOnError)
 			journal := fs.String("journal", "", "interrupted invocation ID")

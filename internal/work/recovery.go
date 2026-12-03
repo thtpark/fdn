@@ -59,6 +59,11 @@ func (e *Engine) flushReports(ctx context.Context) error {
 
 func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 	e.flushUsageReports(ctx)
+	if reconciled, _, recErr := e.reconcileRecurrenceProposal(ctx); recErr != nil {
+		return false, recErr
+	} else if reconciled {
+		return true, nil
+	}
 	journals, err := e.State.Journals(ctx, true)
 	if err != nil {
 		return false, err

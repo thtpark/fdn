@@ -25,7 +25,8 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/software-deployments/*", "/v1/software-requests",
 		"/v1/software-maintenance/*",
 		"/healthz", "/v1/me", "/v1/identity/status", "/v1/identity/devices", "/v1/agents", "/v1/agents/*", "/v1/agents/*/screens", "/v1/agents/*/diagnostics", "/v1/ownership", "/v1/projects", "/v1/projects/*",
-		"/v1/tasks", "/v1/tasks/*", "/v1/tasks/*/entries", "/v1/tasks/*/runs", "/v1/runs/*", "/v1/history/*", "/v1/attention", "/v1/events",
+		"/v1/tasks", "/v1/tasks/*", "/v1/tasks/*/recurrence", "/v1/tasks/*/occurrences", "/v1/tasks/*/entries", "/v1/tasks/*/runs", "/v1/runs/*", "/v1/history/*", "/v1/attention", "/v1/events",
+		"/v1/retention",
 		"/v1/messages", "/v1/messages/*", "/v1/messages/*/diagnostics", "/v1/messages/*/thread",
 		"/v1/rooms", "/v1/rooms/*", "/v1/rooms/*/messages", "/v1/room-messages/*", "/v1/room-deliveries",
 		"/v1/sessions", "/v1/sessions/*", "/v1/sessions/*/relay/requester", "/v1/sessions/*/relay/target",
@@ -48,7 +49,8 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/agents/*/restart",
 		"/v1/identity/register", "/v1/identity/*/recover", "/v1/identity/devices", "/v1/identity/devices/*/revoke",
 		"/v1/heartbeat", "/v1/agents/*/screens", "/v1/agents/*/mode", "/v1/agents/*/revoke", "/v1/agents/*/authentication", "/v1/agents/*/diagnostics", "/v1/agents/*/repairs", "/v1/agents/*/reset", "/v1/agents/*/local-models", "/v1/agents/*/status", "/v1/agent-operations/*/result", "/v1/projects", "/v1/projects/*/change", "/v1/project-creation-grants", "/v1/projects/*/delegates",
-		"/v1/tasks", "/v1/tasks/*/change", "/v1/tasks/*/entries", "/v1/tasks/*/claim", "/v1/tasks/*/report", "/v1/entries/*", "/v1/attention/*",
+		"/v1/tasks", "/v1/tasks/*/change", "/v1/tasks/*/occurrences", "/v1/tasks/*/entries", "/v1/tasks/*/claim", "/v1/tasks/*/report", "/v1/entries/*", "/v1/attention/*",
+		"/v1/retention/prune",
 		"/v1/messages", "/v1/messages/*/receipt", "/v1/messages/*/read", "/v1/messages/*/request",
 		"/v1/rooms", "/v1/rooms/*/change", "/v1/rooms/*/messages", "/v1/rooms/*/read", "/v1/room-messages/*/read", "/v1/room-deliveries/*/receipt",
 		"/v1/sessions", "/v1/sessions/*", "/v1/assistance", "/v1/assistance/requests", "/v1/assistance/*/revoke", "/v1/upgrades/authorize", "/v1/upgrades/lease", "/v1/upgrades/maintenance",
@@ -177,6 +179,21 @@ func ordinaryPath(method string, u *url.URL) bool {
 						return false
 					}
 				}
+			case "/v1/tasks/*/occurrences":
+				if method == http.MethodPost {
+					return u.RawQuery == ""
+				}
+				query, err := url.ParseQuery(u.RawQuery)
+				if err != nil {
+					return false
+				}
+				for name, values := range query {
+					if (name != "limit" && name != "cursor") || len(values) != 1 {
+						return false
+					}
+				}
+			case "/v1/tasks/*/recurrence", "/v1/retention", "/v1/retention/prune":
+				return u.RawQuery == ""
 			case "/v1/agent-operations":
 				query, err := url.ParseQuery(u.RawQuery)
 				if err != nil {
