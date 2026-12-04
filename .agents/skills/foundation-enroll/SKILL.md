@@ -5,6 +5,10 @@ description: "Use when onboarding fresh workers over direct or Foundation-relaye
 
 # Register and recover the correct identity
 
+For bootstrapping a brand-new Foundation server over SSH together with the first
+Founder agent on the current computer, follow
+[foundation-onboard](../../../.agents/skills/foundation-onboard/SKILL.md).
+
 For an explicitly authorized **fresh worker**, Founder may use `agent-cli
 --operation-id OP agent add --host IP --user EXISTING_USER --name NAME` in a
 protected human terminal (or the macOS app's Founder-only Add agent form).

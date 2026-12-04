@@ -23,8 +23,17 @@ native 1,000-agent fleet capacity remains separate qualification.
 ## Documentation and operational skills
 
 Start with [AGENTS.md](AGENTS.md). The portable
-[operational skills](.agents/skills/) cover installation, enrollment, protected
-provider authentication, task work, sharing, recovery and development.
+[operational skills](.agents/skills/) cover first-time onboarding, installation,
+enrollment, protected provider authentication, task work, sharing, recovery and
+development.
+
+New users with SSH + `sudo` access to a Linux server can bootstrap the
+Foundation server and the first Founder agent on their current macOS (`arm64`)
+or Linux (`amd64`/`arm64`) computer using any AI coding agent:
+
+```text
+Read the skills file at https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md and install the Foundation server and Founder agent here
+```
 
 | Reference | Purpose |
 | --- | --- |

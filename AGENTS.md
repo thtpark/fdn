@@ -8,6 +8,7 @@ commands from historical examples.
 
 | Goal | Skill |
 | --- | --- |
+| Onboard (server + Founder) | [foundation-onboard](.agents/skills/foundation-onboard/SKILL.md) |
 | Install/upgrade | [foundation-install](.agents/skills/foundation-install/SKILL.md) |
 | Enroll/recover | [foundation-enroll](.agents/skills/foundation-enroll/SKILL.md) |
 | Provider sign-in | [foundation-provider-auth](.agents/skills/foundation-provider-auth/SKILL.md) |
@@ -16,7 +17,13 @@ commands from historical examples.
 | Share/access | [foundation-sharing](.agents/skills/foundation-sharing/SKILL.md) |
 | Develop/test | [foundation-develop](.agents/skills/foundation-develop/SKILL.md) |
 
-Read only the relevant skill and detailed references. Installed binaries provide
+Read only the relevant skill and detailed references. When reading this file
+remotely before a local checkout or installed binary exists (for example from
+`https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md`),
+resolve relative skill and reference paths against that same directory URL
+(such as `https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/.agents/skills/foundation-onboard/SKILL.md`,
+`DEPLOYMENT.md`, and `COMMANDS.md`) and follow `foundation-onboard` to set up
+the Foundation server over SSH and the local Founder agent. Installed binaries provide
 `agent-cli guide list`, `agent-cli guide show COMMANDS.md`, and
 `fdn-service guide show DEPLOYMENT.md` offline, without enrollment. The installed
 guide includes this file, all skills, and the development references.

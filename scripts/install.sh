@@ -64,7 +64,7 @@ awk '
 for required in THIRD_PARTY_NOTICES bin/agent-cli bin/agent-service bin/agent-identity bin/fdn-service guide/MANIFEST.json guide/AGENTS.md guide/README.md guide/DEVELOPMENT.md guide/DEPLOYMENT.md guide/COMMANDS.md guide/SCHEMA.md guide/IMPROVEMENT.md; do
   grep -Fxq "$required" "$stage/archive-paths" || { printf '%s\n' 'Incomplete binaries or operating guide.' >&2; exit 4; }
 done
-for skill in foundation-install foundation-enroll foundation-provider-auth foundation-work foundation-operations foundation-sharing foundation-develop; do
+for skill in foundation-onboard foundation-install foundation-enroll foundation-provider-auth foundation-work foundation-operations foundation-sharing foundation-develop; do
   grep -Fxq "guide/.agents/skills/$skill/SKILL.md" "$stage/archive-paths" || { printf '%s\n' 'Missing operational skill.' >&2; exit 4; }
 done
 tar -tvzf "$archive" | awk 'substr($0,1,1) != "-" {exit 1}' || { printf '%s\n' 'Only regular release entries are allowed.' >&2; exit 4; }

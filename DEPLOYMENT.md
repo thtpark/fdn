@@ -1,7 +1,10 @@
 # Native deployment and operating runbook
 
 Use the matching [skill](AGENTS.md), [command catalog](COMMANDS.md) and current
-binary help. This guide is complete without a development/legacy checkout.
+binary help. For end-to-end first-time setup of a Linux Foundation server over
+SSH and the initial Founder agent on the current computer, see
+[foundation-onboard](.agents/skills/foundation-onboard/SKILL.md). This guide is
+complete without a development/legacy checkout.
 Installation, enrollment, provider authentication, local tool permission, mode
 and task approval are distinct states.
 

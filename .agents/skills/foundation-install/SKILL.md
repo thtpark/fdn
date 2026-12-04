@@ -5,6 +5,10 @@ description: "Use when installing Foundation, agents, new internal tools or adop
 
 # Install or upgrade Foundation
 
+For first-time setup of a new Foundation server over SSH and the initial Founder
+agent on the current computer, follow
+[foundation-onboard](../../../.agents/skills/foundation-onboard/SKILL.md).
+
 For 0.3.45 internal products, read `guide show IMPROVEMENT.md`.
 `software plan --input TARGETS --output PLAN`, `software apply --input PLAN`
 and `software status --input PLAN` retain exact private native observations,

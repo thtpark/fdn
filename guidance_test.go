@@ -23,8 +23,8 @@ func TestGuideCatalogSkillsLinksAndCurrentCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSkills := []string{"foundation-develop", "foundation-enroll", "foundation-install", "foundation-operations", "foundation-provider-auth", "foundation-sharing", "foundation-work"}
-	if !slices.Equal(catalog.Skills, wantSkills) || len(catalog.Files) != 14 || !domain.ValidHash(catalog.ContentSHA256) {
+	wantSkills := []string{"foundation-develop", "foundation-enroll", "foundation-install", "foundation-onboard", "foundation-operations", "foundation-provider-auth", "foundation-sharing", "foundation-work"}
+	if !slices.Equal(catalog.Skills, wantSkills) || len(catalog.Files) != 15 || !domain.ValidHash(catalog.ContentSHA256) {
 		t.Fatal("incomplete guide catalog", catalog)
 	}
 	link := regexp.MustCompile(`\]\(([^)]+)\)`)
@@ -224,6 +224,7 @@ func TestGuideDocumentsCurrentUserWorkerOwnership(t *testing.T) {
 		"README.md":     {"same user", "Windows native adapters remain unimplemented"},
 		".agents/skills/foundation-install/SKILL.md":       {"existing installing user", "systemctl --user", "Only current single-user service options"},
 		".agents/skills/foundation-enroll/SKILL.md":        {"existing installing user", "local worker uses its existing OS user"},
+		".agents/skills/foundation-onboard/SKILL.md":       {"existing installing user", "without sudo", "local worker uses its existing OS user"},
 		".agents/skills/foundation-work/SKILL.md":          {"existing installing user owns all worker state"},
 		".agents/skills/foundation-provider-auth/SKILL.md": {"same existing installing user", "process separation does not isolate keys"},
 		".agents/skills/foundation-operations/SKILL.md":    {"existing installing user", "only current single-user service options"},
@@ -448,5 +449,39 @@ func TestNativeAndBothDebianRoleGuidePayloadsMatchEmbeddedCatalog(t *testing.T) 
 	}
 	if _, err := distribution.GuideEntries("../escape"); err == nil {
 		t.Fatal("unsafe release guide prefix")
+	}
+}
+
+func TestGuideSupportsGitHubRawOnboardingWorkflow(t *testing.T) {
+	for file, fragments := range map[string][]string{
+		"AGENTS.md": {
+			"https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md",
+			"https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/.agents/skills/foundation-onboard/SKILL.md",
+			"[foundation-onboard](.agents/skills/foundation-onboard/SKILL.md)",
+		},
+		"README.md": {
+			"Read the skills file at https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md and install the Foundation server and Founder agent here",
+		},
+		".agents/skills/foundation-onboard/SKILL.md": {
+			"https://api.github.com/repos/thtpark/fdn/releases/latest",
+			"https://raw.githubusercontent.com/thtpark/fdn/refs/tags/v${VERSION}/scripts/install.sh",
+			"Include /etc/fdn/sshd/sshd.conf",
+			"fdn-service accounts serve --input /etc/fdn/accounts.json",
+			"/etc/fdn/founder-request.json",
+			"\"https://localhost\"",
+			"agent-identity\" service install",
+			"agent-cli\" --timeout 5 connect",
+		},
+	} {
+		data, err := guidance.Read(file)
+		if err != nil {
+			t.Fatal(file, err)
+		}
+		text := strings.Join(strings.Fields(string(data)), " ")
+		for _, fragment := range fragments {
+			if !strings.Contains(text, fragment) {
+				t.Fatal("onboarding guidance omitted required contract", file, fragment)
+			}
+		}
 	}
 }
