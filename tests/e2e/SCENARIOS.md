@@ -63,8 +63,8 @@ inspects the actual protected `reset` outcome, replays the original request and
 verifies non-Founder denial, unchanged identity/configuration/manual mode and
 no provider invocation journals. Tests own all local binaries/processes/state.
 Unknown legacy cleanup, uncertain-work retention and actual owned-session
-cancellation are separately exercised by the unit/loopback integration cases in
-[TEST_PLAN.md](../../TEST_PLAN.md#founder-only-runtime-reset), not certified as
+cancellation are separately exercised by the unit and loopback integration
+cases in `./internal/work` and `./tests/integration`, not certified as
 live native-service or production recovery.
 
 ### RESET-002: Explicit reset cleans the recognized legacy session
@@ -373,8 +373,9 @@ go test -race -count=1 ./cmd/agent-identity ./internal/platform ./internal/ident
   -run '^(TestIdentityNative|TestIdentityServiceLifecycleCLI|TestStoppedRecovery|TestManagedAccountGeneration|TestManagedAccountNeverProvisioned)'
 ```
 
-Additional source-level account/crypto/identity-service/stream tests are listed
-by area in [TEST_PLAN.md](../../TEST_PLAN.md); no test count is inferred here.
+Additional source-level account/crypto/identity-service/stream tests run in
+`bash scripts/test.sh unit` and `bash scripts/test.sh integration`; no test
+count is inferred here.
 
 **Unperformed qualification:** real Linux/macOS multi-UID account creation,
 server-group separation, private-key filesystem access as the runner, installed
@@ -452,7 +453,6 @@ For every new scenario or regression, record:
 Add the failing test before a production fix. Extend deterministic phase/context
 rules and bounded fixture actions instead of adding task-title or repository
 branches to production. Keep cases isolated: no case may rely on another test's
-state or authorize a live write implicitly. Update the index and relevant runner
-coverage in [TEST_PLAN.md](../../TEST_PLAN.md) with the implementation. The
-catalog describes expected behavior; suite results remain source-bound evidence,
-not permanent pass stamps in these tables.
+state or authorize a live write implicitly. Update this scenario index and the relevant package/integration tests with the
+implementation. The catalog describes expected behavior; suite results remain
+source-bound evidence, not permanent pass stamps in these tables.

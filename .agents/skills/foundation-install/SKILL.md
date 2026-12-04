@@ -212,5 +212,5 @@ commands.
     enrollment to foundation-enroll and protected login to foundation-provider-auth.
 
 Use `agent-cli guide show COMMANDS.md` for exact setup/service arguments and
-`guide show TEST_PLAN.md` for fixture versus native evidence limits. No root
+`guide show DEVELOPMENT.md` for fixture versus native evidence limits. No root
 tests, source builds, VM/container setup or paid inference is part of deployment.

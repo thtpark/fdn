@@ -934,7 +934,6 @@ commands still require their explicit configuration. Native service definitions,
 shell login profiles and tool discovery links retain their platform-required
 locations. System Foundation server/account state does not move.
 Explicit current-format paths remain valid and are not rewritten.
-See [explicit configuration and current paths](MIGRATION.md#explicit-configuration-and-current-paths).
 
 `platform.IdentityServiceOptions` uses these exact JSON fields:
 
@@ -952,8 +951,8 @@ No special account marker, named primary group, supplementary membership or
 private 0700 HOME is required. The existing HOME remains unchanged. Configurations
 and private state must already exist as this user; missing/untrusted state is an
 explicit failure. Service options accept only the current single-user fields;
-they never create accounts, move keys or change ownership. See the
-[supported baseline](MIGRATION.md#supported-baseline).
+they never create accounts, move keys or change ownership. Older layouts and
+server databases below SQL5 fail closed unchanged.
 
 | Native OS | Exact definition paths (`NAME`, `HOME` are plan values) |
 | --- | --- |

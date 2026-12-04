@@ -177,7 +177,7 @@ receipt/cleanup. Shared attachments need owner publication; deletion is not
 backup/copy erasure. Published skills never auto-install or grant authority.
 
 Read [DEVELOPMENT.md](DEVELOPMENT.md), [SCHEMA.md](SCHEMA.md), and
-[TEST_PLAN.md](TEST_PLAN.md). Make surgical changes; preserve identity, mode,
+[COMMANDS.md](COMMANDS.md). Make surgical changes; preserve identity, mode,
 knowledge, workspaces, journals and user edits. Test locally with temporary state
 and loopback, without VMs, containers, root, host-service registration or paid
 inference. Never push directly or force-push to `release`: packages need a PR
@@ -192,9 +192,8 @@ private plans, off-host recovery keys, native receipts/backups and all work fenc
 Inspect uncertain installs; never retry or roll back SQL. Restore prior AI only
 for unchanged verified temporary pauses; preserve newer/manual intent and fences.
 
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) future work is not available
-commands. Fixtures/history cannot certify live providers, full-host recovery,
-security or 1,000-agent capacity.
+Unimplemented future work is not available commands. Fixtures/history cannot
+certify live providers, full-host recovery, security or 1,000-agent capacity.
 
 ## Writing and completion report
 
