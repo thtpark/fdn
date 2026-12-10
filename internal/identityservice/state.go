@@ -82,6 +82,7 @@ type pendingActivation struct {
 	AgentID    string                         `json:"agent_id"`
 	DeviceID   string                         `json:"device_id,omitempty"`
 	Generation int64                          `json:"generation"`
+	ExpiresAt  int64                          `json:"expires_at,omitempty"`
 	Request    domain.ActivateIdentityRequest `json:"request"`
 }
 
@@ -339,21 +340,23 @@ func activate(ctx context.Context, c config.IdentityService, p config.Connection
 	}
 	var pending pendingActivation
 	pendingPath := filepath.Join(c.StateDir, activationFile)
+	loadedPending := true
 	if err := config.Read(pendingPath, &pending); errors.Is(err, os.ErrNotExist) {
+		loadedPending = false
 		challenge, err := options.Remote.Challenge(ctx, worker)
 		if err != nil {
 			return saved, tls.Certificate{}, err
 		}
-		if challenge.AgentID != p.Identity.AgentID || challenge.DeviceID != p.Identity.DeviceID || challenge.InstanceID != p.Identity.InstanceID ||
-			challenge.Generation != p.Identity.Generation || challenge.ExpiresAt <= options.Now().Unix() || challenge.Nonce == "" {
-			return saved, tls.Certificate{}, domain.Fail(domain.Denied, "activation challenge does not match pinned identity or has expired")
+		if err := checkChallenge(challenge, p.Identity, options.Now(), "activation challenge"); err != nil {
+			return saved, tls.Certificate{}, err
 		}
 		proof, err := options.Cryptography.SignChallenge(signer, challenge)
 		if err != nil {
 			return saved, tls.Certificate{}, err
 		}
 		pending = pendingActivation{InstanceID: p.Identity.InstanceID, AgentID: p.Identity.AgentID, DeviceID: p.Identity.DeviceID, Generation: p.Identity.Generation,
-			Request: domain.ActivateIdentityRequest{Command: domain.Command{OperationID: domain.NewID("activate")}, Nonce: challenge.Nonce, Proof: proof}}
+			ExpiresAt: challenge.ExpiresAt,
+			Request:   domain.ActivateIdentityRequest{Command: domain.Command{OperationID: domain.NewID("activate")}, Nonce: challenge.Nonce, Proof: proof}}
 		if err := config.Write(pendingPath, pending); err != nil {
 			return saved, tls.Certificate{}, err
 		}
@@ -365,6 +368,17 @@ func activate(ctx context.Context, c config.IdentityService, p config.Connection
 	}
 	issued, err := options.Remote.Activate(ctx, worker, pending.Request)
 	if err != nil {
+		if loadedPending {
+			fault := domain.AsFault(err)
+			expiredLocally := pending.ExpiresAt > 0 && pending.ExpiresAt <= options.Now().Unix()
+			challengeGone := strings.Contains(fault.Message, "identity challenge is stale or expired") ||
+				strings.Contains(fault.Message, "identity challenge is missing or consumed")
+			revokedOrBanned := strings.Contains(fault.Message, "revoked") || strings.Contains(fault.Message, "banned") || strings.Contains(fault.Message, "quarantined")
+			if fault.Code == domain.Denied && !revokedOrBanned && (challengeGone || expiredLocally) {
+				_ = clearActivation(c.StateDir)
+				return saved, tls.Certificate{}, domain.Fail(domain.Unavailable, "retained activation challenge expired before acceptance; reacquiring a fresh challenge")
+			}
+		}
 		return saved, tls.Certificate{}, err
 	}
 	if !sameIdentity(issued.Identity, p.Identity) || issued.Agent.ID != p.Identity.AgentID || issued.Agent.Banned || !issued.Agent.Active ||
