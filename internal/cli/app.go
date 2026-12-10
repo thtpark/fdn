@@ -31,6 +31,7 @@ type app struct {
 	explicitOperation bool
 	expectedRevision  int64
 	nativeOutput      bool
+	warnings          []string
 }
 
 var AgentCommands = []string{
@@ -334,7 +335,11 @@ func commands(role string) []string {
 }
 
 func (a *app) emit(value any, err error) int {
-	envelope := api.Envelope{OK: err == nil, OperationID: a.operation, Warnings: []string{}}
+	warnings := a.warnings
+	if warnings == nil || err != nil {
+		warnings = []string{}
+	}
+	envelope := api.Envelope{OK: err == nil, OperationID: a.operation, Warnings: warnings}
 	if err != nil {
 		envelope.Error = domain.AsFault(err)
 	} else {

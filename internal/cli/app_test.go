@@ -4,13 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	guidance "github.com/thtpark/fdn"
 	"github.com/thtpark/fdn/internal/api"
+	"github.com/thtpark/fdn/internal/apitest"
+	"github.com/thtpark/fdn/internal/config"
+	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/local"
 )
 
@@ -139,5 +145,121 @@ func TestGuideCommandsNeedNoConfigurationNetworkOrEnrollment(t *testing.T) {
 	catalog, err := guidance.Catalog()
 	if err != nil || len(catalog.Skills) != 8 {
 		t.Fatal("wrong skill catalog", err)
+	}
+}
+
+func TestBinaryWorkerCommandsNeverEmitJSONToStdoutWhenTransportFails(t *testing.T) {
+	root, err := os.MkdirTemp(".", ".bin-worker-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	worker := config.DefaultWorker(filepath.Join(root, "state"))
+	worker.IdentitySocket = filepath.Join(root, "i.sock")
+	configFile := filepath.Join(root, "config", "agent.json")
+	if err := config.Write(configFile, worker); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Write(worker.CredentialFile, config.Credential{AgentID: "agent_0123456789abcdef0123456789abcdef"}); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", worker.IdentitySocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &apitest.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(api.Envelope{
+			OK:       false,
+			Error:    domain.Fail(domain.Denied, "identity owner authority was withdrawn or expired"),
+			Warnings: []string{},
+		})
+	})}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() { server.Close(); <-done })
+
+	for _, cmd := range []string{"message-worker", "software-mailbox", "upgrade-lease"} {
+		var in, out, diag bytes.Buffer
+		code := run(context.Background(), "agent", []string{"--config", configFile, cmd}, &in, &out, &diag)
+		if code == 0 {
+			t.Fatalf("expected non-zero exit code for %s when transport denied", cmd)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("%s wrote JSON/bytes to binary protobuf stdout on transport failure: %q", cmd, out.String())
+		}
+		if !strings.Contains(diag.String(), "permission-denied") {
+			t.Fatalf("%s omitted stderr diagnostic: %q", cmd, diag.String())
+		}
+	}
+}
+
+func TestTaskAssignAndApproveWarnWhenAssigneeIsOfflineOrPaused(t *testing.T) {
+	root, err := os.MkdirTemp(".", ".task-warn-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	founderID := "agent_424ae33d8b9b5bfa1c15977bef5465fe"
+	offlineID := "agent_1d6b15bcbd87b7b3953bc81598f1c35c"
+	taskID := "task_c8ce27465b80b5f1857fef74c19f5a17"
+
+	worker := config.DefaultWorker(filepath.Join(root, "state"))
+	worker.IdentitySocket = filepath.Join(root, "i.sock")
+	configFile := filepath.Join(root, "config", "agent.json")
+	if err := config.Write(configFile, worker); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Write(worker.CredentialFile, config.Credential{AgentID: founderID}); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", worker.IdentitySocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &apitest.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
+		writeOK := func(v any) {
+			raw, _ := json.Marshal(v)
+			_ = json.NewEncoder(w).Encode(api.Envelope{OK: true, Data: raw, Warnings: []string{}})
+		}
+		switch r.URL.Path {
+		case "/v1/me":
+			writeOK(domain.Agent{ID: founderID, Name: "Founder", Founder: true, Active: true, Mode: "manual"})
+		case "/v1/tasks/" + taskID:
+			writeOK(domain.Task{ID: taskID, Title: "Website", Status: domain.Todo, Revision: 2, AssigneeID: offlineID})
+		case "/v1/tasks/" + taskID + "/change":
+			writeOK(domain.Task{ID: taskID, Title: "Website", Status: domain.Todo, Revision: 3, AssigneeID: offlineID})
+		case "/v1/agents/" + offlineID:
+			writeOK(domain.Agent{
+				ID: offlineID, Name: "Agent2", Founder: false, Active: true, Mode: "manual",
+				Status: &domain.AgentTextStatus{Text: "Paused", State: "paused", Stale: true},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() { server.Close(); <-done })
+
+	env, code := invoke(t, "agent", []string{"--config", configFile, "task", "change", taskID, "--input", "-"},
+		domain.TaskChange{Kind: "assign", AgentID: offlineID, Reason: "Assign website task"})
+	if code != 0 || !env.OK {
+		t.Fatalf("task change failed: code=%d err=%v", code, env.Error)
+	}
+	if len(env.Warnings) != 2 || !strings.Contains(env.Warnings[0], "manual mode") || !strings.Contains(env.Warnings[1], "stale heartbeats") {
+		t.Fatalf("expected paused + stale warnings, got %+v", env.Warnings)
 	}
 }
