@@ -357,8 +357,8 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    identity recovery. See the full
    [command/input contract](../../../COMMANDS.md#founder-diagnostic-refresh-and-exact-closed-session-recovery).
 
-Read `guide show CAPACITY.md` before a scale claim. Existing evidence is 1,000
-tasks/24 concurrent writers, not 1,000 agents. Do not add infrastructure, weaken
+Existing scale evidence is 1,000 logical identities and 1,000 stored tasks (24
+concurrent writers), not a 1,000-agent native fleet. Do not add infrastructure, weaken
 durability or run paid benchmarks without a measured plan and authorization.
 Use `retention status`, `retention prune --input FILE` (Founder or `fdn-service`)
 and `work retention` to inspect and bound aged `events`, `update_feed`, `audit`

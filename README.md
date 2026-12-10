@@ -1,44 +1,46 @@
 # Foundation in Go
 
-A self-contained Go implementation of Foundation through **Phase 6**, with an
-authoritative SQLite-backed service, a native worker daemon, and one structured
-CLI for people and coding agents. Development and operation need no companion
-checkout. The supported baseline is 0.3.5: API/schema **2**, native protocol
-**2**, server SQL **5** and local SQL **1**. Older formats/layouts are not
-imported or overwritten. Current source advances server SQL to **12**, preserving
-SQL6 notes, SQL7 Founder devices, SQL8 observation indexes and SQL9 publications/
-file metadata, with ACL-backed Foundation storage, durable receiver copies and
-private unified-sharing selection.
-SQL12 adds internal feature/tool intake, the reserved Foundation project,
-bundle-backed hosted source, source-pinned builds/releases, immutable registry
-custody and explicitly authorized software rollout records.
-The software-first security model
-is being integrated; source-bound acceptance and native qualification are
-separate. No hardware adapter or attestation is claimed.
+A self-contained Go implementation of Foundation with an authoritative
+SQLite-backed service, a native worker daemon, and one structured CLI for
+people and coding agents. Development and operation need no companion checkout.
+The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
+server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
+overwritten. Current source (`0.3.81`) advances server SQL to **15**, preserving
+SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
+file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
+selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
+SQL14 credit usage ledgers, and SQL15 recurring `task_occurrences` and retention
+indexes. Source-bound acceptance and native deployment qualification remain
+separate; no hardware adapter or attestation is claimed.
 
 Native coordination uses version-2 protobuf message sessions over pinned SSH
 stdio and inner mTLS, not HTTP or gRPC. The kernel peer UID binds the Foundation
 account; transactional policy still decides what that identity may do. Scoped
 durable push replaces fixed message/task/session/control discovery polling.
-See [CAPACITY.md](CAPACITY.md) for the approved 1,000-logical-identity harness and
-its evidence boundaries; this is not a native fleet/deployment capacity claim.
+Local harnesses exercise 1,000 logical identities and 1,000 stored tasks;
+native 1,000-agent fleet capacity remains separate qualification.
 
 ## Documentation and operational skills
 
 Start with [AGENTS.md](AGENTS.md). The portable
-[operational skills](.agents/skills/) cover installation, enrollment, protected
-provider authentication, task work, recovery and development.
+[operational skills](.agents/skills/) cover first-time onboarding, installation,
+enrollment, protected provider authentication, task work, sharing, recovery and
+development.
+
+New users with SSH + `sudo` access to a Linux server can bootstrap the
+Foundation server and the first Founder agent on their current macOS (`arm64`)
+or Linux (`amd64`/`arm64`) computer using any AI coding agent:
+
+```text
+Read the skills file at https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md and install the Foundation server and Founder agent here
+```
 
 | Reference | Purpose |
 | --- | --- |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Code map, extension seams, compatibility and contribution workflow |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Code map, extension seams, local suites, compatibility and contribution workflow |
 | [COMMANDS.md](COMMANDS.md) | Every implemented CLI leaf, typed inputs, authority and output contracts |
 | [SCHEMA.md](SCHEMA.md) | SQLite/local state, ownership, generations, approval and recovery invariants |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Native install/enroll/auth, discovery, upgrades, backup/restore and TLS |
-| [TEST_PLAN.md](TEST_PLAN.md) | Independent local suites, exact regression expectations and evidence limits |
-| [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) | Delivered phases, preserved product goals and remaining work |
-| [CAPACITY.md](CAPACITY.md) | Current load evidence and the unqualified 1,000-agent target |
-| [MIGRATION.md](MIGRATION.md) | Design continuity, deliberate changes and no automatic legacy import |
 | [IMPROVEMENT.md](IMPROVEMENT.md) | New/existing internal tools, features, hosted Git, delegated maintenance, exact builds/releases and Founder-approved installation |
 
 These references and skills are embedded in binaries and included in every
@@ -48,22 +50,22 @@ Worker initialization/startup safely installs the account's guide/discovery link
 without overwriting unrelated instructions or skills. The shared controller also
 supplies bounded guidance explicitly when provider discovery is disabled.
 
-## What is implemented
+## Capabilities
 
-| Phase | Delivered capability |
+| Area | Delivered capability |
 | --- | --- |
-| 1 | Go module, typed contracts, structured errors, owner-only configuration/state, schema migrations, TLS trust, reproducible release tooling. |
-| 2 | Founder-only signed public-key registration, dedicated per-agent SSH accounts/UIDs, isolated identity service, mutual TLS and owner-generation fences; project-creation grants, revocation, heartbeat, native definitions, encrypted database/trust backup and fresh-directory restore. Security acceptance remains source-bound; native qualification is separate. |
-| 3 | Projects, collaborative tasks, assignment, named/independent approvals, verification/rework, three-history retention/revert with reasons, creator-owned discussions/worklogs, mentions, paginated watches, shared company/project/agent notes, offline private knowledge, capability inventory, explicit workspace authorization. |
-| 4 | Codex/Copilot adapters, private messages, urgent inboxes, staged provider installation/updates, protected login handoff, expiring target-consented tmux/existing-VNC sessions. |
-| 5 | Shared manual/automatic controller and prompt, first capability review, scope/acceptance refinement, actual-answer incorporation, exact-specification signoff requests, preflight, serial claims, supervised processes, pause/checkpoints, durable report outbox, restart reconciliation, unsafe-retry approval/backoff, idle research. |
-| 6 | Deliberate team-readable file/diary/skill/idea publications, immutable versions, staged SHA-256-verified uploads, exact private reader grants, durable download receipts and automatic designated-transfer cleanup; message/task/comment/worklog attachments and native inline images/videos. |
+| Core & trust | Go module, typed contracts, structured errors, owner-only configuration/state, ordered schema migrations, TLS trust, reproducible release tooling. |
+| Identity & security | Founder-only signed public-key registration, additional Founder devices, dedicated per-computer SSH accounts/UIDs, isolated identity service, mutual TLS and owner-generation fences; project-creation grants, revocation, heartbeat, native definitions, encrypted database/trust backup and fresh-directory restore. |
+| Tasks, notes & recurring schedules | Projects, collaborative tasks, assignment, named/independent approvals, verification/rework, idle-generated recurring tasks (`hourly`/`daily`/`weekly`/`monthly`, DST-safe IANA timezones, `skip`/`catch-up`, post-restore `recurrence-reconcile`), bounded event/feed/audit/journal retention, three-history retention/revert, creator-owned discussions/worklogs, mentions, paginated watches, shared company/project/agent notes, offline private knowledge, capability inventory, explicit workspace authorization. |
+| Providers, rooms & sharing | Codex, Copilot, standalone Antigravity CLI, and managed local Ollama (`Qwen 3.8 27B`) adapters, per-agent credit/token usage recording and Founder date-range query/reset, private 1:1 and multi-member Messenger rooms, staged provider installation/updates, protected login handoff, unified terminal/VNC sharing. |
+| Autonomous controller | Shared manual/automatic controller and prompt, first capability review, scope/acceptance refinement, actual-answer incorporation, exact-specification signoff requests, preflight, serial claims, supervised processes, pause/checkpoints, durable report outbox, restart reconciliation, unsafe-retry approval/backoff, idle research. |
+| Files & publications | Deliberate team-readable file/diary/skill/idea publications, immutable versions, staged SHA-256-verified uploads, exact private reader grants, durable download receipts and automatic designated-transfer cleanup; message/task/comment/worklog attachments and native inline images/videos. |
 | Continuous improvement | Self-healing, self-improvement and internal tools start with creating a task describing what will be done and why, approved and prioritized by Founder or appointed delegates under one slot without artificial limits; internal Git contributions and independent integration, approved source-bound builds, signed immutable releases, tool inventory/consumer bindings and exact opt-in Founder rollouts. External PR export is separate. |
 
-Recurring-child generation and full-host disaster-recovery automation from
-Phases 7-8 remain outside this milestone. Repetitive parents are recognized but
-cannot be executed. Shared skills are publications, not automatic installation
-or synchronization of another computer's private knowledge/workspaces.
+Shared skills are publications, not automatic installation or synchronization
+of another computer's private knowledge or workspaces. Full-host OS/hardware
+recovery, live vendor/desktop behavior, and external artifact signing remain
+separate production qualification.
 
 ## Architecture and boundaries
 
@@ -206,8 +208,8 @@ edits, clarification before readiness, separate scope/acceptance review, manual
 stop, failed/mid-run-question results, daemon kill/restart fencing, and explicit
 recovery. Business fixtures use explicit test authentication and separate HOME,
 not native account-isolation proof. Separate security regressions use real Unix
-peer credentials, TLS/mTLS, owner control and pinned SSH stdio/in-process SSH;
-new security acceptance remains pending integrated verification. Policy fixtures
+peer credentials, TLS/mTLS, owner control and pinned SSH stdio/in-process SSH,
+distinct from live multi-UID OS qualification. Policy fixtures
 also cover unauthorized writes, competing claims, consent withdrawal, orphan
 claims and lost acknowledgements without repeated inference.
 
@@ -778,8 +780,7 @@ and certificates cannot regain API access. Root-local fresh Founder recovery
 agents is required. It never changes mode automatically or clears uncertain
 work. OS account inventory/SSH policy, identity/provider HOMEs and native
 services are not restored; full-host/native root/group qualification is separate.
-Keep the private age identity off-host. Final enhanced-restore/all-suite
-verification remains pending.
+Keep the private age identity off-host.
 
 Server certificates last up to a year; the CA lasts ten years. Stop Foundation
 and run `fdn-service --config FILE tls-renew` to replace the leaf/key while
@@ -830,7 +831,7 @@ registering or starting a service, to check the rendered unit syntax.
   Each job compares two independent trimmed, CGO-free binary builds, produces
   a native archive containing `agent-cli`, `agent-service`, `agent-identity` and
   `fdn-service`, metadata/build list, third-party notices, a complete version-matched
-  operational/development guide with all six skills, and `SHA256SUMS`. Archive
+  operational/development guide with all seven skills, and `SHA256SUMS`. Archive
   checksums cover the identity binary along with every payload. Linux also
   produces separate Foundation and Agent Debian packages; the worker package
   includes `agent-cli`, `agent-service` and `agent-identity`. Foundation's Debian

@@ -142,13 +142,21 @@ func (s *Service) ServeWithBoundary(ctx context.Context, boundary Boundary) erro
 func (s *Service) maintainOwner(ctx context.Context, profile config.ConnectionProfile, d privateDevice, signer, owner crypto.Signer, ownerPEM []byte, worker config.Worker) {
 	delay := s.options.RetryInterval
 	for ctx.Err() == nil {
+		stage := "activate"
+		s.mu.RLock()
+		beforeExpiry := s.ownerExpiry
+		s.mu.RUnlock()
 		issued, cert, err := activate(ctx, s.config, profile, d, signer, worker, s.options)
 		if err == nil {
+			stage = "owner"
 			s.mu.Lock()
 			s.status.Agent, s.status.Identity, s.status.Connected = issued.Agent, issued.Identity, true
 			s.mu.Unlock()
 			err = s.runOwner(ctx, profile, worker, cert, owner, ownerPEM)
 		}
+		s.mu.RLock()
+		established := !s.ownerExpiry.Equal(beforeExpiry)
+		s.mu.RUnlock()
 		s.mu.Lock()
 		s.status.Ready = false
 		s.status.Problem = domain.AsFault(err).Code
@@ -166,11 +174,17 @@ func (s *Service) maintainOwner(ctx context.Context, profile config.ConnectionPr
 			delay = s.options.RetryInterval
 			continue
 		}
-		code := domain.AsFault(err).Code
+		if established {
+			delay = s.options.RetryInterval
+		}
+		fault := domain.AsFault(err)
+		code := fault.Code
 		if code == domain.Denied || code == domain.Conflict || code == domain.Invalid || code == domain.Prerequisite {
+			s.options.Log.Error("identity owner maintenance stopped", "stage", stage, "code", code, "message", fault.Message)
 			<-ctx.Done()
 			return
 		}
+		s.options.Log.Warn("identity owner maintenance retrying", "stage", stage, "code", code, "message", fault.Message, "retry_in", delay)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -336,6 +350,16 @@ func (s *Service) runOwner(ctx context.Context, profile config.ConnectionProfile
 				stop()
 				if err != nil {
 					client.Close()
+					select {
+					case streamUpdate := <-updates:
+						if streamUpdate.err != nil && domain.AsFault(streamUpdate.err).Code == domain.Denied {
+							return streamUpdate.err
+						}
+					default:
+					}
+					if domain.AsFault(err).Code == domain.Denied {
+						return domain.Fail(domain.Unavailable, "owner API transport lost active join session during readiness check; reconnecting")
+					}
 					return err
 				}
 			}

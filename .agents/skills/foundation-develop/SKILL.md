@@ -5,8 +5,8 @@ description: "Use when developing Foundation Go code, running isolated source wr
 
 # Develop using this repository only
 
-Read `guide show DEVELOPMENT.md`, `guide show SCHEMA.md`,
-`guide show TEST_PLAN.md` and `guide show IMPLEMENTATION_PLAN.md`.
+Read `guide show DEVELOPMENT.md`, `guide show SCHEMA.md` and
+`guide show COMMANDS.md`.
 The checkout's root documents are canonical; no old source tree is required.
 
 From 0.3.45, read `guide show IMPROVEMENT.md` for internal features and tools.

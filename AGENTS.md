@@ -8,6 +8,7 @@ commands from historical examples.
 
 | Goal | Skill |
 | --- | --- |
+| Onboard (server + Founder) | [foundation-onboard](.agents/skills/foundation-onboard/SKILL.md) |
 | Install/upgrade | [foundation-install](.agents/skills/foundation-install/SKILL.md) |
 | Enroll/recover | [foundation-enroll](.agents/skills/foundation-enroll/SKILL.md) |
 | Provider sign-in | [foundation-provider-auth](.agents/skills/foundation-provider-auth/SKILL.md) |
@@ -16,7 +17,13 @@ commands from historical examples.
 | Share/access | [foundation-sharing](.agents/skills/foundation-sharing/SKILL.md) |
 | Develop/test | [foundation-develop](.agents/skills/foundation-develop/SKILL.md) |
 
-Read only the relevant skill and detailed references. Installed binaries provide
+Read only the relevant skill and detailed references. When reading this file
+remotely before a local checkout or installed binary exists (for example from
+`https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md`),
+resolve relative skill and reference paths against that same directory URL
+(such as `https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/.agents/skills/foundation-onboard/SKILL.md`,
+`DEPLOYMENT.md`, and `COMMANDS.md`) and follow `foundation-onboard` to set up
+the Foundation server over SSH and the local Founder agent. Installed binaries provide
 `agent-cli guide list`, `agent-cli guide show COMMANDS.md`, and
 `fdn-service guide show DEPLOYMENT.md` offline, without enrollment. The installed
 guide includes this file, all skills, and the development references.
@@ -177,7 +184,7 @@ receipt/cleanup. Shared attachments need owner publication; deletion is not
 backup/copy erasure. Published skills never auto-install or grant authority.
 
 Read [DEVELOPMENT.md](DEVELOPMENT.md), [SCHEMA.md](SCHEMA.md), and
-[TEST_PLAN.md](TEST_PLAN.md). Make surgical changes; preserve identity, mode,
+[COMMANDS.md](COMMANDS.md). Make surgical changes; preserve identity, mode,
 knowledge, workspaces, journals and user edits. Test locally with temporary state
 and loopback, without VMs, containers, root, host-service registration or paid
 inference. Never push directly or force-push to `release`: packages need a PR
@@ -192,9 +199,8 @@ private plans, off-host recovery keys, native receipts/backups and all work fenc
 Inspect uncertain installs; never retry or roll back SQL. Restore prior AI only
 for unchanged verified temporary pauses; preserve newer/manual intent and fences.
 
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) future work is not available
-commands. Fixtures/history cannot certify live providers, full-host recovery,
-security or 1,000-agent capacity.
+Unimplemented future work is not available commands. Fixtures/history cannot
+certify live providers, full-host recovery, security or 1,000-agent capacity.
 
 ## Writing and completion report
 

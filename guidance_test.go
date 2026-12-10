@@ -23,8 +23,8 @@ func TestGuideCatalogSkillsLinksAndCurrentCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSkills := []string{"foundation-develop", "foundation-enroll", "foundation-install", "foundation-operations", "foundation-provider-auth", "foundation-sharing", "foundation-work"}
-	if !slices.Equal(catalog.Skills, wantSkills) || len(catalog.Files) != 18 || !domain.ValidHash(catalog.ContentSHA256) {
+	wantSkills := []string{"foundation-develop", "foundation-enroll", "foundation-install", "foundation-onboard", "foundation-operations", "foundation-provider-auth", "foundation-sharing", "foundation-work"}
+	if !slices.Equal(catalog.Skills, wantSkills) || len(catalog.Files) != 15 || !domain.ValidHash(catalog.ContentSHA256) {
 		t.Fatal("incomplete guide catalog", catalog)
 	}
 	link := regexp.MustCompile(`\]\(([^)]+)\)`)
@@ -142,9 +142,6 @@ func TestGuideDocumentsBrowserDownloadsAndFileInvestigation(t *testing.T) {
 			"actual completed", "PPTX", "DOCX", "photos", "source-bound", "untrusted data"},
 		"README.md": {"browser downloads", "PPTX, DOCX", "actual bytes", "Later thread replies", "No browser/Office runtime"},
 		"SCHEMA.md": {"Attachment metadata", "references, not inspected content", "same verified local copy", "No schema, protocol, slot"},
-		"TEST_PLAN.md": {"TestOfficeAndPhotoQuestionsUseActualPrivateBytes",
-			"TestApprovedTaskFileInvestigationUsesPublishedAttachments",
-			"TestBrowserInvestigationReportsUnavailableToolWithoutRetry", "not a live browser download"},
 		".agents/skills/foundation-work/SKILL.md": {"downloading with a web browser",
 			"investigating PPTX/DOCX/PDF", "browser-downloads-and-file-investigation", "metadata and receipts are not contents"},
 	} {
@@ -174,9 +171,6 @@ func TestGuideDocumentsWebsiteSignInBoundaries(t *testing.T) {
 			"not a credential-isolation or automatic-redaction guarantee"},
 		"README.md": {"investigate web pages", "authorized locally available password", "Known credentials are not account authority"},
 		"SCHEMA.md": {"exact current site/account authority", "local non-logging automation", "no credential store"},
-		"TEST_PLAN.md": {"TestWebInvestigationUsesActualPagesAndAuthorizedSignIn",
-			"TestWebsiteSignInBlockersDoNotRetryOrLeakSecrets", "TestWebsiteSignInLostReceiptReplaysWithoutAnotherLogin",
-			"not a browser-engine"},
 		".agents/skills/foundation-work/SKILL.md": {"investigating web pages", "authorized website sign-in",
 			"authorized local credentials, never model-visible secrets"},
 		".agents/skills/foundation-provider-auth/SKILL.md": {"protected **human-only** views",
@@ -203,8 +197,7 @@ func TestGuideDocumentsExplicitLegacyResetCleanup(t *testing.T) {
 	for file, fragments := range map[string][]string{
 		"COMMANDS.md":    {"terminal legacy tmux", "kernel-confirmed pane parentage", "sessions/retired", "operator-required"},
 		"SCHEMA.md":      {"*.legacy-reset.json", "pane-parent relationship", "atomic reset receipt/fence retirement"},
-		"DEVELOPMENT.md": {"legacy tmux endpoints require actual bounded native cleanup", "original inode preserved"},
-		"TEST_PLAN.md":   {"TestNativeFounderResetClearsLegacySession", "Ordinary automatic cleanup still refuses legacy"},
+		"DEVELOPMENT.md": {"legacy tmux endpoints require actual bounded native cleanup", "original inode preserved", "Ordinary automatic recovery and exact repair retain their existing restrictions"},
 		".agents/skills/foundation-operations/SKILL.md": {"old journal alone must not strand reset", "retired evidence"},
 		".agents/skills/foundation-work/SKILL.md":       {"missing old journal alone must not strand reset"},
 		".agents/skills/foundation-develop/SKILL.md":    {"Explicit reset must clean recognized terminal legacy tmux endpoints"},
@@ -231,6 +224,7 @@ func TestGuideDocumentsCurrentUserWorkerOwnership(t *testing.T) {
 		"README.md":     {"same user", "Windows native adapters remain unimplemented"},
 		".agents/skills/foundation-install/SKILL.md":       {"existing installing user", "systemctl --user", "Only current single-user service options"},
 		".agents/skills/foundation-enroll/SKILL.md":        {"existing installing user", "local worker uses its existing OS user"},
+		".agents/skills/foundation-onboard/SKILL.md":       {"existing installing user", "without sudo", "local worker uses its existing OS user"},
 		".agents/skills/foundation-work/SKILL.md":          {"existing installing user owns all worker state"},
 		".agents/skills/foundation-provider-auth/SKILL.md": {"same existing installing user", "process separation does not isolate keys"},
 		".agents/skills/foundation-operations/SKILL.md":    {"existing installing user", "only current single-user service options"},
@@ -255,11 +249,10 @@ func TestGuideDocumentsCurrentUserWorkerOwnership(t *testing.T) {
 
 func TestGuideDocumentsScopedNotesAndStatePreservation(t *testing.T) {
 	for file, fragments := range map[string][]string{
-		"AGENTS.md":    {"note context --project PROJECT_ID", "retained/in-flight journals and retry fences stay unchanged"},
-		"COMMANDS.md":  {"note set", "65,536 UTF-8 bytes", "revoked delegation", "References are not automatically downloaded", "verification uses the reviewer's notes"},
-		"SCHEMA.md":    {"SQL6", "Notes changes do not mutate", "Launch.shared_notes", "private local knowledge"},
-		"MIGRATION.md": {"SQL5 databases upgrade transactionally", "A SQL5 binary cannot open a SQL6 database"},
-		"TEST_PLAN.md": {"TestNativeScopedNotesPersistAndReachBothProviderTaskPrompts", "not live model compliance"},
+		"AGENTS.md":      {"note context --project PROJECT_ID", "retained/in-flight journals and retry fences stay unchanged"},
+		"COMMANDS.md":    {"note set", "65,536 UTF-8 bytes", "revoked delegation", "References are not automatically downloaded", "verification uses the reviewer's notes"},
+		"SCHEMA.md":      {"SQL6", "Notes changes do not mutate", "Launch.shared_notes", "private local knowledge"},
+		"DEVELOPMENT.md": {"SQL5 databases upgrade transactionally", "a SQL5 binary cannot open a SQL6 database"},
 		".agents/skills/foundation-work/SKILL.md":    {"shared company/project/agent notes", "note context --project PROJECT", "private `knowledge` stays separate"},
 		".agents/skills/foundation-install/SKILL.md": {"SQL6 shared company/project/agent notes", "SQL5 binaries cannot read SQL6"},
 	} {
@@ -282,12 +275,11 @@ func TestGuideDocumentsScopedNotesAndStatePreservation(t *testing.T) {
 
 func TestGuideDocumentsAutonomousSessionRecoveryWithoutAuthorityBypass(t *testing.T) {
 	for file, fragments := range map[string][]string{
-		"AGENTS.md":              {"target-owned and automatic", "atomically retire"},
-		"SCHEMA.md":              {"kernel process start identity", "session-cleanup-result:", "30-second server-timed"},
-		"COMMANDS.md":            {"Routine session cleanup is autonomous", "explicit last-resort operator"},
-		"DEPLOYMENT.md":          {"Automatic session recovery before operator escalation", "unknown/legacy ownership"},
-		"DEVELOPMENT.md":         {"Interactive cleanup is target-owned", "replaying inference/login"},
-		"IMPLEMENTATION_PLAN.md": {"Autonomous target-owned interactive recovery", "locked payload schema"},
+		"AGENTS.md":      {"target-owned and automatic", "atomically retire"},
+		"SCHEMA.md":      {"kernel process start identity", "session-cleanup-result:", "30-second server-timed"},
+		"COMMANDS.md":    {"Routine session cleanup is autonomous", "explicit last-resort operator"},
+		"DEPLOYMENT.md":  {"Automatic session recovery before operator escalation", "unknown/legacy ownership"},
+		"DEVELOPMENT.md": {"Interactive cleanup is target-owned", "replaying inference/login", "locked payload schema"},
 		".agents/skills/foundation-operations/SKILL.md": {"Routine interactive cleanup is automatic first", "1-30-second backoff"},
 		".agents/skills/foundation-work/SKILL.md":       {"Routine session cleanup is autonomous", "Eligible ai work then resumes"},
 	} {
@@ -457,5 +449,39 @@ func TestNativeAndBothDebianRoleGuidePayloadsMatchEmbeddedCatalog(t *testing.T) 
 	}
 	if _, err := distribution.GuideEntries("../escape"); err == nil {
 		t.Fatal("unsafe release guide prefix")
+	}
+}
+
+func TestGuideSupportsGitHubRawOnboardingWorkflow(t *testing.T) {
+	for file, fragments := range map[string][]string{
+		"AGENTS.md": {
+			"https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md",
+			"https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/.agents/skills/foundation-onboard/SKILL.md",
+			"[foundation-onboard](.agents/skills/foundation-onboard/SKILL.md)",
+		},
+		"README.md": {
+			"Read the skills file at https://raw.githubusercontent.com/thtpark/fdn/refs/heads/main/AGENTS.md and install the Foundation server and Founder agent here",
+		},
+		".agents/skills/foundation-onboard/SKILL.md": {
+			"https://api.github.com/repos/thtpark/fdn/releases/latest",
+			"https://raw.githubusercontent.com/thtpark/fdn/refs/tags/v${VERSION}/scripts/install.sh",
+			"Include /etc/fdn/sshd/sshd.conf",
+			"fdn-service accounts serve --input /etc/fdn/accounts.json",
+			"/etc/fdn/founder-request.json",
+			"\"https://localhost\"",
+			"agent-identity\" service install",
+			"agent-cli\" --timeout 5 connect",
+		},
+	} {
+		data, err := guidance.Read(file)
+		if err != nil {
+			t.Fatal(file, err)
+		}
+		text := strings.Join(strings.Fields(string(data)), " ")
+		for _, fragment := range fragments {
+			if !strings.Contains(text, fragment) {
+				t.Fatal("onboarding guidance omitted required contract", file, fragment)
+			}
+		}
 	}
 }

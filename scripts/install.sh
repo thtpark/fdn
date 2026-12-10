@@ -61,10 +61,10 @@ awk '
   $0 == "guide/MANIFEST.json" || $0 ~ /^guide\/([a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+\.md$/ {next}
   {exit 1}
 ' "$stage/archive-paths" || { printf '%s\n' 'Unexpected archive paths or duplicate entries.' >&2; exit 4; }
-for required in THIRD_PARTY_NOTICES bin/agent-cli bin/agent-service bin/agent-identity bin/fdn-service guide/MANIFEST.json guide/AGENTS.md guide/README.md guide/DEVELOPMENT.md guide/DEPLOYMENT.md guide/COMMANDS.md guide/SCHEMA.md guide/TEST_PLAN.md guide/IMPLEMENTATION_PLAN.md guide/CAPACITY.md guide/MIGRATION.md; do
+for required in THIRD_PARTY_NOTICES bin/agent-cli bin/agent-service bin/agent-identity bin/fdn-service guide/MANIFEST.json guide/AGENTS.md guide/README.md guide/DEVELOPMENT.md guide/DEPLOYMENT.md guide/COMMANDS.md guide/SCHEMA.md guide/IMPROVEMENT.md; do
   grep -Fxq "$required" "$stage/archive-paths" || { printf '%s\n' 'Incomplete binaries or operating guide.' >&2; exit 4; }
 done
-for skill in foundation-install foundation-enroll foundation-provider-auth foundation-work foundation-operations foundation-develop; do
+for skill in foundation-onboard foundation-install foundation-enroll foundation-provider-auth foundation-work foundation-operations foundation-sharing foundation-develop; do
   grep -Fxq "guide/.agents/skills/$skill/SKILL.md" "$stage/archive-paths" || { printf '%s\n' 'Missing operational skill.' >&2; exit 4; }
 done
 tar -tvzf "$archive" | awk 'substr($0,1,1) != "-" {exit 1}' || { printf '%s\n' 'Only regular release entries are allowed.' >&2; exit 4; }

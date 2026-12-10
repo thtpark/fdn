@@ -8,11 +8,8 @@ toolchain, CouchDB server, VM, or container engine is required.
 1. [AGENTS.md](AGENTS.md): operating and coding boundaries.
 2. [SCHEMA.md](SCHEMA.md): identities, authority, persistence and fencing.
 3. [COMMANDS.md](COMMANDS.md): actual CLI/API contracts and input examples.
-4. [TEST_PLAN.md](TEST_PLAN.md): independent local suites and evidence limits.
-5. [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): delivered scope and backlog.
-6. [CAPACITY.md](CAPACITY.md): measured evidence and the 1,000-agent target.
-7. [DEPLOYMENT.md](DEPLOYMENT.md): native installation, upgrades and recovery.
-8. [MIGRATION.md](MIGRATION.md): preserved design decisions and deliberate changes.
+4. [IMPROVEMENT.md](IMPROVEMENT.md): internal features, tools, hosted Git, builds and releases.
+5. [DEPLOYMENT.md](DEPLOYMENT.md): native installation, upgrades and recovery.
 
 ## Toolchain and feedback loop
 
@@ -137,9 +134,8 @@ inherited overrides or OS credential stores may still provide access. Go's
 existing build/module caches remain shared.
 
 Existing current-layout identity configuration is not overwritten.
-Other locations are neither scanned nor adopted. See
-[explicit configuration and current paths](MIGRATION.md#explicit-configuration-and-current-paths).
-Symlinked or other-user-
+Other locations are neither scanned nor adopted; explicit `--config` paths
+remain respected without rewriting defaults. Symlinked or other-user-
 writable test directories fail before adoption. Keep `.local` out of Git and
 never copy a running production identity into it. Additional Founder computers
 use their own fresh signed `device register` enrollment; replacing Founder's
@@ -388,7 +384,6 @@ fallback, offline help and command discovery. Run them with embedded guidance
 contracts using `go test -race -count=1 . ./internal/cli`. Server/watchdog and
 worker semantics need their owning package tests; CLI fixtures do not prove
 live Agent1 recovery, external outage detection, provider auth or deployment.
-See [TEST_PLAN.md](TEST_PLAN.md#diagnostics-cli-and-guidance-acceptance).
 
 Keep `agent diagnose AGENT` as bodyless cached GET; only explicit `--refresh`
 submits a durable Founder-only operation through the existing CLI proposal path.
@@ -435,11 +430,17 @@ resources untouched. An `operator-required` result is not a successful reset.
 Server, local-worker and guidance formats have separate responsibilities.
 `PRAGMA user_version` tracks each SQLite schema. The current API/schema contract
 version is **2**; native message protocol is **2**, server SQLite migration is
-**11**, local SQLite remains **1**. Existing SQL5 is the server-state floor;
-SQL6 adds notes, SQL7 adds Founder device bindings and SQL8 adds observer/history
-indexes; SQL9 appends shared publications/private files while preserving all
-business records and shipped SQL1-SQL8. SQL10 adds a pinned filesystem content
-store and durable exact-UID ACL reconciliation; shipped SQL1-SQL9 stay unchanged.
+**15**, local SQLite remains **1**, and the locked payload schema is verified
+with `go run ./tools/protocol --check`. Existing SQL5 is the server-state floor;
+SQL5 databases upgrade transactionally, while a SQL5 binary cannot open a SQL6
+database and a SQL6 binary cannot open SQL7. SQL6 adds notes, SQL7 adds Founder
+device bindings and independent live Founder owner generations, and SQL8 adds
+observer/history indexes; SQL9 appends shared publications/private files while
+preserving all business records and shipped SQL1-SQL8. SQL10 adds a pinned
+filesystem content store and durable exact-UID ACL reconciliation; SQL11 adds
+private unified-sharing selection; SQL12 adds internal software/Git/builds;
+SQL13 adds Messenger rooms; SQL14 adds credit usage ledgers; and SQL15 adds
+recurring `task_occurrences` and retention indexes.
 SQL9 migration/backup rehydration must verify durable bytes before BLOB retirement.
 Snapshots hold the process-shared writer lock and re-embed verified file bytes
 only in an isolated archive DB, preserving manifest2 recovery/quarantine.

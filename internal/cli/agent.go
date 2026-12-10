@@ -38,6 +38,7 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 		return a.nativeService(ctx, tail, "agent")
 	}
 	if group == "upgrade-lease" || group == "message-worker" || group == "software-mailbox" {
+		a.nativeOutput = true
 		r, loadErr := a.loadTransport(ctx)
 		if loadErr != nil {
 			return nil, loadErr
@@ -555,7 +556,11 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		if err := a.metadata(&req.Command); err != nil {
 			return nil, err
 		}
-		return a.write(ctx, r, "/v1/tasks", req, "")
+		raw, err := a.write(ctx, r, "/v1/tasks", req, "")
+		if err == nil {
+			a.warnTaskAssigneeState(ctx, r, raw)
+		}
+		return raw, err
 	case "change":
 		id, tail, err := idArgs(args[1:])
 		if err != nil {
@@ -568,9 +573,30 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		if err := a.metadata(&req.Command); err != nil {
 			return nil, err
 		}
-		return a.write(ctx, r, api.Path("tasks", id, "change"), req, api.Path("tasks", id))
+		raw, err := a.write(ctx, r, api.Path("tasks", id, "change"), req, api.Path("tasks", id))
+		if err == nil && (req.Kind == "assign" || req.Kind == "approve") {
+			a.warnTaskAssigneeState(ctx, r, raw)
+		}
+		return raw, err
 	default:
 		return nil, domain.Fail(domain.Invalid, "unknown task command")
+	}
+}
+
+func (a *app) warnTaskAssigneeState(ctx context.Context, r *resources, raw json.RawMessage) {
+	var task domain.Task
+	if err := json.Unmarshal(raw, &task); err != nil || task.AssigneeID == "" || task.ArchivedAt != 0 || task.Status.Terminal() {
+		return
+	}
+	assignee, err := api.Call[domain.Agent](ctx, r.client, "GET", api.Path("agents", task.AssigneeID), nil)
+	if err != nil || assignee.Founder {
+		return
+	}
+	if assignee.Mode == "manual" {
+		a.warnings = append(a.warnings, "assigned agent "+assignee.Name+" ("+assignee.ID+") is paused in manual mode and will not execute tasks automatically until resumed")
+	}
+	if assignee.Status != nil && assignee.Status.Stale {
+		a.warnings = append(a.warnings, "assigned agent "+assignee.Name+" ("+assignee.ID+") has stale heartbeats and appears offline; inspect agent diagnose "+assignee.ID)
 	}
 }
 

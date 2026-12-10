@@ -397,3 +397,39 @@ func TestOwnerSessionReleaseUsesUnavailableWhileRevocationUsesDenied(t *testing.
 		t.Fatalf("expected Denied on explicit owner retirement, got %q (%v)", code, context.Cause(entry2.ctx))
 	}
 }
+
+func TestBinaryJoinExpiredOwnerChallengeReturnsUnavailableWhileWrongNonceReturnsDenied(t *testing.T) {
+	f := newAuthenticationAPIFixture(t)
+	trust := filepath.Join(t.TempDir(), "trust")
+	bundle, err := pki.Generate(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bundle.Write(trust); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.ConfigureIdentity(IdentityOptions{CAFile: filepath.Join(trust, "ca.pem"), CAKeyFile: filepath.Join(trust, "ca-key.pem")}); err != nil {
+		t.Fatal(err)
+	}
+	mac, macKey := binaryFounderDevice(t, f, "Founder Challenge", 4305)
+	owner := openFounderBinaryOwner(t, f, trust, mac, macKey)
+	defer owner.client.Close()
+
+	signer, err := device.ParseSigner(owner.private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badNonceReq, err := device.SignOwner(signer, owner.identity, domain.NewToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPayload, err := message.MarshalPayload(badNonceReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := owner.client.Message(ctx, message.Request{Operation: OwnerProveOperation, Payload: badPayload}); domain.AsFault(err).Code != domain.Denied {
+		t.Fatalf("expected Denied for mismatched owner challenge nonce, got %v", err)
+	}
+}

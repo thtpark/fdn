@@ -64,13 +64,13 @@ func (s *Service) forwardOwnerMessage(call context.Context, request message.Requ
 		}
 		lease, err := s.acquireOwnerLease()
 		if err != nil {
-			return nil, err
+			return nil, message.PublicError(err)
 		}
 		if previous != nil && (previous.authority.Err() != nil ||
 			lease.authority.Done() != previous.authority.Done() ||
 			lease.ownerGeneration != previous.ownerGeneration) {
 			lease.release()
-			return nil, domain.Fail(domain.Denied, "identity owner authority changed during watch renewal")
+			return nil, message.PublicError(domain.Fail(domain.Denied, "identity owner authority changed during watch renewal"))
 		}
 		result, err, renewed := forwardOwnerCall(call, lease, request)
 		if renewed {
@@ -78,7 +78,7 @@ func (s *Service) forwardOwnerMessage(call context.Context, request message.Requ
 			continue
 		}
 		if err != nil && !lease.expires.After(s.options.Now()) {
-			return nil, domain.Fail(domain.Denied, "identity owner certificate expired during the request")
+			return nil, message.PublicError(domain.Fail(domain.Denied, "identity owner certificate expired during the request"))
 		}
 		return result, message.PublicError(err)
 	}

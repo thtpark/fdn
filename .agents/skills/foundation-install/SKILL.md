@@ -5,6 +5,10 @@ description: "Use when installing Foundation, agents, new internal tools or adop
 
 # Install or upgrade Foundation
 
+For first-time setup of a new Foundation server over SSH and the initial Founder
+agent on the current computer, follow
+[foundation-onboard](../../../.agents/skills/foundation-onboard/SKILL.md).
+
 For 0.3.45 internal products, read `guide show IMPROVEMENT.md`.
 `software plan --input TARGETS --output PLAN`, `software apply --input PLAN`
 and `software status --input PLAN` retain exact private native observations,
@@ -212,5 +216,5 @@ commands.
     enrollment to foundation-enroll and protected login to foundation-provider-auth.
 
 Use `agent-cli guide show COMMANDS.md` for exact setup/service arguments and
-`guide show TEST_PLAN.md` for fixture versus native evidence limits. No root
+`guide show DEVELOPMENT.md` for fixture versus native evidence limits. No root
 tests, source builds, VM/container setup or paid inference is part of deployment.

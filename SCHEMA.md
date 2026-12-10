@@ -201,7 +201,9 @@ creates a whole-desktop profile or screen authorization.
 
 The authoritative definitions are in `internal/foundation/store.go` and the DTOs
 in `internal/domain/`. Source records, runs, events and audit receipts are not
-automatically bounded by the three-snapshot rule; see [CAPACITY.md](CAPACITY.md).
+automatically bounded by the three-snapshot rule; use SQL15 `retention
+status/prune` and local `work retention` to bound aged event, feed, audit and
+journal growth.
 
 ### Shared scoped notes and task context
 
@@ -1791,8 +1793,8 @@ cross-origin access. Credentials are entered only in the human browser and sent
 to RFB, never HTTP endpoints, URLs, logs, shared records or models. A token-bearing
 viewer bootstrap URL is session access material, unlike a public verification URL.
 
-Broader full-host operational recovery and external signing qualification remain in
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). SQL15 implements idle-generated
+Broader full-host operational recovery, live-fleet capacity and external
+artifact signing remain separate production qualification. SQL15 implements idle-generated
 recurring children, post-restore `reconcile_required` fencing and bounded
 retention accounting/pruning (`events`, `update_feed` advancing `floor_sequence`,
 and non-recovery `audit` rows while preserving `task_occurrences` deduplication,
