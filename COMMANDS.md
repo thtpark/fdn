@@ -2386,13 +2386,18 @@ Mode `ai` enables serial automatic preparation/execution/verification/replies
 when all gates permit. An independent current project delegate selects completed
 results after its assigned work and reviews them with tools in its own authorized
 `workspace_root/PROJECT` binding. Review decisions and evidence are recorded in
-`task runs` and verifier-owned task comments. In-scope rework returns `todo` with
-a fresh delegate readiness approval; scope changes still invalidate approval.
-Accept is applied only through an exact current verification report. A required
+`task runs` and verifier-owned task comments. Until a completed task is accepted
+(`done`), any new or edited non-assignee task comment (including comments added
+while an execution run is finishing) or `verify` `rework` decision reopens `todo`
+with preserved valid readiness or fresh approver readiness so the assigned agent
+automatically runs feedback preflight and resumes execution; scope changes still
+invalidate approval.
+Accept is applied only through an exact current verification report or `task change`
+kind `verify` decision `accept`. A required
 PR merge must be checked by the reviewer before acceptance; a provider exit or
 PR URL alone is not merge evidence. Failed or uncertain verification retains
 `completed` with waiting kind `verification` and never automatically retries
-external tools. After inspecting effects, project authority can use an exact
+external tools. After inspecting effects, project authority can post feedback or use an exact
 `task change` kind `verify`, decision `accept` or `rework`; recovery/acknowledgement
 alone is not a review retry authorization.
 

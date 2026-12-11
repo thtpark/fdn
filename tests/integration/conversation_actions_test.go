@@ -200,6 +200,22 @@ func TestLaterThreadActionRetrievesContextExecutesRecordedAdhocAndReportsActualR
 	if _, err := engine.Step(ctx, false); err != nil || x.executions != 1 || x.planning != 1 {
 		t.Fatal("finished action was executed or planned again", err, x.executions, x.planning)
 	}
+	engine.Executor = &x.base
+	if _, err := api.Call[domain.Entry](ctx, h.founder, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+		Command: command(), Kind: "comment", Body: "Append a trailing newline to grounded-answer.txt before final acceptance.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := engine.Step(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reworkedAdhoc, err := api.Call[domain.Task](ctx, h.worker, "GET", api.Path("tasks", task.ID), nil)
+	if err != nil || reworkedAdhoc.Status != domain.Completed || reworkedAdhoc.ResultGeneration != 2 || x.base.count("execution") != 1 || x.base.count("attention") != 0 {
+		t.Fatalf("post-completion comment on Adhoc task did not resume execution cleanly: task=%+v execs=%d attention=%d err=%v",
+			reworkedAdhoc, x.base.count("execution"), x.base.count("attention"), err)
+	}
 }
 
 func TestAssignedUnmentionedCommentActionUsesSkillsAndRepliesToThatComment(t *testing.T) {

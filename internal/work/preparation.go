@@ -286,7 +286,10 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		}
 		task := *launch.Task
 		edited := false
-		if (reply.Description != nil && *reply.Description != task.Description) || (reply.AcceptanceCriteria != nil && *reply.AcceptanceCriteria != task.AcceptanceCriteria) {
+		preserveReworkReadiness := launch.Phase == "preflight" && task.Result != nil && task.Waiting == nil &&
+			launch.Project != nil && task.Readiness != nil && task.Readiness.SpecGeneration == task.SpecGeneration &&
+			task.Readiness.ProjectEpoch == launch.Project.Epoch
+		if !preserveReworkReadiness && ((reply.Description != nil && *reply.Description != task.Description) || (reply.AcceptanceCriteria != nil && *reply.AcceptanceCriteria != task.AcceptanceCriteria)) {
 			task, err = e.changePrepared(ctx, task, j.ID+".edit", "edit", "incorporated reviewed clarification into the current task specification", func(r *domain.TaskChange) {
 				r.Description = reply.Description
 				r.AcceptanceCriteria = reply.AcceptanceCriteria

@@ -116,7 +116,11 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		source = task.ResultSource
 	}
 	if source != nil {
-		workspace, err = SourceWorkspace(runCtx, e.Client, *source, binding.Path, task.ID+"-"+fmt.Sprint(task.SpecGeneration))
+		scope := task.ID + "-" + fmt.Sprint(task.SpecGeneration)
+		if verification && task.ResultGeneration > 1 {
+			scope = fmt.Sprintf("%s-result-%d", scope, task.ResultGeneration)
+		}
+		workspace, err = SourceWorkspace(runCtx, e.Client, *source, binding.Path, scope)
 		if err != nil {
 			return errors.Join(err, e.notStarted(ctx, &j, "source preparation could not be verified; existing files were preserved"))
 		}
