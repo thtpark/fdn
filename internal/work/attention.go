@@ -255,7 +255,7 @@ func (e *Engine) acknowledgeReviewFeedback(ctx context.Context, j *local.Journal
 	}
 	pending := map[string]domain.Entry{}
 	for _, entry := range launch.Discussion {
-		if entry.Review == nil || entry.Review.Decision != "rework" || entry.Review.ResultGeneration != task.ResultGeneration || entry.Review.SpecGeneration != task.Result.SpecGeneration || !slices.Contains(entry.Mentions, e.Client.Credential.AgentID) {
+		if entry.Review == nil || (entry.Review.Decision != "rework" && entry.Review.Decision != "feedback") || entry.Review.ResultGeneration != task.ResultGeneration || entry.Review.SpecGeneration != task.Result.SpecGeneration || !domain.RelevantComment(entry, task, e.Client.Credential.AgentID) {
 			continue
 		}
 		var previous proposal
@@ -275,7 +275,7 @@ func (e *Engine) acknowledgeReviewFeedback(ctx context.Context, j *local.Journal
 	for len(pending) != 0 {
 		path := "/v1/attention?limit=200"
 		if cursor != "" {
-			path += "&cursor=" + cursor
+			path += "&cursor=" + url.QueryEscape(cursor)
 		}
 		page, err := api.Call[domain.Page[domain.Attention]](ctx, e.Client, "GET", path, nil)
 		if err != nil {

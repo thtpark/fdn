@@ -95,11 +95,11 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
     never the assignee's private binding. The same fenced slot pins exact
     spec/result/discussion generations and project epoch. Return structured
     accept/rework with actual evidence; the controller publishes and applies
-    authority. In-scope rework needs fresh delegate readiness, returns todo and
-    worker feedback preflight; scope changes need fresh signoff. Consumed typed
-    review-feedback mentions are acknowledged without echoes; ordinary requested
-    mentions remain pending. Manual verification uses `task change` kind verify,
-    exact spec/result generations and accept/rework.
+    authority. Until accepted (`done`), new non-assignee task comments or
+    in-scope rework (`verify` kind accept/rework) reopen `todo` with preserved or
+    fresh approver readiness and worker feedback preflight; scope changes need
+    fresh signoff. Consumed typed review/feedback comments are acknowledged
+    without echoes; ordinary requested mentions remain pending.
 13. For an approved Git task, create or update one PR and report its URL, head
     revision and actual checks. Address delegate feedback on that existing PR.
     A verifier must inspect the current code/head/checks and confirm any merge

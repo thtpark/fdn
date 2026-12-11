@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
+	"errors"
 	"slices"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
@@ -142,7 +144,7 @@ OR (json_extract(data,'$.purpose')='sharing' AND COALESCE(json_extract(data,'$.i
 			run.SourceRunID, run.Attempt = req.SourceRunID, t.RecoveryAttempts+1
 			run.DiscussionGeneration, run.ProjectEpoch, run.AgentRevision = t.DiscussionGeneration, p.Epoch, a.Revision
 		} else {
-			run.ProjectEpoch = p.Epoch
+			run.DiscussionGeneration, run.ProjectEpoch = t.DiscussionGeneration, p.Epoch
 		}
 		data, err := encode(run)
 		if err != nil {
@@ -266,6 +268,9 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 			if afterStop == domain.CancelledStatus {
 				t.Status, t.Waiting = domain.CancelledStatus, nil
 			}
+			if err := s.applyRunFeedback(ctx, tx, project, &t, run, req.OperationID, false); err != nil {
+				return outcome, err
+			}
 		} else {
 			switch req.Outcome {
 			case "completed":
@@ -275,6 +280,9 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 				t.Status, t.Waiting, t.UnsafeRetry = domain.Completed, nil, false
 				t.ResultGeneration++
 				t.Result = &domain.Result{RunID: run.ID, SpecGeneration: run.SpecGeneration, Summary: req.Summary, Evidence: req.Evidence}
+				if err := s.applyRunFeedback(ctx, tx, project, &t, run, req.OperationID, true); err != nil {
+					return outcome, err
+				}
 			case "paused", "stopped":
 				t.Status = domain.Paused
 				t.Waiting = req.Waiting
@@ -284,12 +292,18 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 				} else {
 					t.Waiting.Since = s.timestamp()
 				}
+				if err := s.applyRunFeedback(ctx, tx, project, &t, run, req.OperationID, false); err != nil {
+					return outcome, err
+				}
 			case "failed", "interrupted":
 				t.Failures++
 				t.Status, t.UnsafeRetry = domain.Paused, !req.SafeToRetry || req.Outcome == "interrupted"
 				t.Waiting = &domain.Waiting{Kind: "retry", Reason: req.Summary, Since: s.timestamp()}
 				delay := t.RetryPolicy.BackoffSeconds << max(0, t.Failures-1)
 				t.NextAttemptAt = s.timestamp() + min(delay, 86400)
+				if err := s.applyRunFeedback(ctx, tx, project, &t, run, req.OperationID, false); err != nil {
+					return outcome, err
+				}
 			}
 		}
 		if err := s.saveRun(ctx, tx, run); err != nil {
@@ -303,6 +317,88 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 		}
 		return domain.ReportOutcome{Accepted: !stale, Stale: stale, Task: t, Run: run}, nil
 	})
+}
+
+func (s *Store) applyRunFeedback(ctx context.Context, tx *sql.Tx, project domain.Project, t *domain.Task, run domain.Run, opID string, completed bool) error {
+	if t.DiscussionGeneration == run.DiscussionGeneration {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT data FROM entries WHERE task_id = ? AND kind = 'comment' AND author_id <> ? ORDER BY id", t.ID, run.AgentID)
+	if err != nil {
+		return err
+	}
+	entries, err := scanJSON[domain.Entry](rows)
+	if err != nil {
+		return err
+	}
+	matched := make([]domain.Entry, 0)
+	for _, entry := range entries {
+		if entry.Review != nil && entry.Review.Decision == "feedback" && entry.Review.RunID == run.ID && entry.Review.ResultGeneration == 0 {
+			matched = append(matched, entry)
+		}
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	clearPending := func() error {
+		for _, entry := range matched {
+			entry.Review = nil
+			data, err := encode(entry)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE entries SET data = ? WHERE id = ?", data, entry.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !completed || t.Result == nil || t.ArchivedAt != 0 || project.Archived || t.Repetitive || t.AssigneeID == "" {
+		return clearPending()
+	}
+	if _, err := activeIdentitySubject(ctx, tx, t.AssigneeID); err != nil {
+		var fault *domain.Fault
+		if errors.As(err, &fault) && (fault.Code == domain.Denied || fault.Code == domain.NotFound) {
+			return clearPending()
+		}
+		return err
+	}
+	refreshed := false
+	for _, entry := range matched {
+		author, err := activeIdentitySubject(ctx, tx, entry.AuthorID)
+		if err != nil {
+			continue
+		}
+		if eligibleApprover(author, project, *t, false) &&
+			strings.TrimSpace(t.Description) != "" && strings.TrimSpace(t.AcceptanceCriteria) != "" {
+			if _, err := s.verifyLiveTaskReferences(ctx, tx, *t, author.ID, t.AssigneeID); err == nil {
+				t.Readiness = &domain.Approval{ActorID: author.ID, SpecGeneration: t.SpecGeneration, ProjectEpoch: project.Epoch, At: s.timestamp(), OperationID: opID}
+				t.Attempts, t.Failures, t.NextAttemptAt = 0, 0, 0
+				refreshed = true
+			}
+		}
+	}
+	if !refreshed {
+		valid, err := s.validApproval(ctx, tx, project, *t, t.Readiness, false)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return clearPending()
+		}
+	}
+	for _, entry := range matched {
+		entry.Review = &domain.ReviewReference{RunID: run.ID, SpecGeneration: t.Result.SpecGeneration, ResultGeneration: t.ResultGeneration, Decision: "feedback"}
+		data, err := encode(entry)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE entries SET data = ? WHERE id = ?", data, entry.ID); err != nil {
+			return err
+		}
+	}
+	t.Status = domain.Todo
+	return nil
 }
 
 func (s *Store) Ownership(ctx context.Context, actor string) ([]domain.Task, error) {

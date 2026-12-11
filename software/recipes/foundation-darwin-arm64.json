@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "version": "0.3.81",
+  "version": "0.3.82",
   "platform": "darwin-arm64",
   "timeout_seconds": 300,
   "profile": "archive",

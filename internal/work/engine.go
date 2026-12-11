@@ -492,19 +492,28 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 			return status, err
 		}
 		if managed {
-			acted, actionErr := e.continueManagedTask(ctx, c, task, conversation, manual)
-			if actionErr != nil {
-				fault := domain.AsFault(actionErr)
-				if !slices.Contains([]domain.Code{domain.Prerequisite, domain.Conflict, domain.NotFound, domain.Denied}, fault.Code) {
+			var action conversationAction
+			found, readErr := e.State.Get(ctx, "conversation-action:"+conversation, &action)
+			if readErr != nil {
+				return status, readErr
+			}
+			postCompletionRework := found && action.Version == 1 && action.State == "done" && task.Result != nil &&
+				(task.Status == domain.Todo || (action.Report != nil && task.LastRunID != action.Report.RunID))
+			if !postCompletionRework {
+				acted, actionErr := e.continueManagedTask(ctx, c, task, conversation, manual)
+				if actionErr != nil {
+					fault := domain.AsFault(actionErr)
+					if !slices.Contains([]domain.Code{domain.Prerequisite, domain.Conflict, domain.NotFound, domain.Denied}, fault.Code) {
+						return status, actionErr
+					}
+					status.Blockers = append(status.Blockers, Blocker{TaskID: task.ID, Code: fault.Code, Reason: fault.Message})
+				}
+				if acted {
+					status.State, status.TaskID = "task", task.ID
 					return status, actionErr
 				}
-				status.Blockers = append(status.Blockers, Blocker{TaskID: task.ID, Code: fault.Code, Reason: fault.Message})
+				continue
 			}
-			if acted {
-				status.State, status.TaskID = "task", task.ID
-				return status, actionErr
-			}
-			continue
 		}
 		if task.Status != domain.Todo && task.Status != domain.Paused {
 			continue
