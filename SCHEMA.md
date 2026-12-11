@@ -184,7 +184,7 @@ creates a whole-desktop profile or screen authorization.
 | `tasks` | Authoritative task aggregate; indexed project, assignee, status, priority, archive and active owner |
 | `task_occurrences` | Deterministic recurring `parent_id + period_key` deduplication, child task link (or `skipped-reconcile` marker), template/schedule/epoch provenance and scheduling/busy-deferral latency |
 | `runs` | Immutable execution/verification/recovery claim identity, provider/model, ownership-token hash and stopped/result projection; recovery pins its source execution, discussion/project/actor generations and separate bounded attempt count |
-| `entries` | Creator-owned comment/worklog, body generation/revision, task/reply references, mentions; server-only run/spec/result/decision provenance on verification feedback |
+| `entries` | Creator-owned comment/worklog, body generation/revision, task/reply references, mentions; server-only run/spec/result/decision provenance on verification and pre-acceptance rework feedback |
 | `attention` | Recipient/entry/body-generation receipt: pending, handled, deferred or stale |
 | `messages` | Immutable private payload, explicit recipient `read_at`, independent disposition/revision, urgency and declared origin/kind; protected server-only `agent-operation` controls/results are excluded from ordinary inbox/read/disposition mutation |
 | `sessions` | Private requester/target/project scope, mode/purpose, explicit-open flag, consent state, expiry/revision |

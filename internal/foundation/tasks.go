@@ -515,8 +515,39 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				t.Status, t.Waiting = domain.Done, nil
 				t.Verification = &domain.Approval{ActorID: a.ID, SpecGeneration: t.SpecGeneration, ResultGeneration: t.ResultGeneration, ProjectEpoch: p.Epoch, At: s.timestamp(), OperationID: req.OperationID}
 			case "rework":
+				specGen, resultGen := t.SpecGeneration, t.ResultGeneration
+				body := "Verification of result " + strconv.FormatInt(resultGen, 10) + ", rework: " + req.Reason
+				if t.AssigneeID != "" && t.AssigneeID != a.ID {
+					body += " @{" + t.AssigneeID + "}"
+				}
+				entry := domain.Entry{
+					ID: domain.NewID("comment"), TaskID: t.ID, Kind: "comment", Body: body,
+					Review:   &domain.ReviewReference{SpecGeneration: specGen, ResultGeneration: resultGen, Decision: "rework"},
+					AuthorID: a.ID, Generation: 1, Revision: 1,
+					CreatedAt: s.timestamp(), UpdatedAt: s.timestamp(),
+				}
+				if err := s.saveEntry(ctx, tx, &entry, a.ID, "verification"); err != nil {
+					return t, err
+				}
+				t, err = get[domain.Task](ctx, tx, "tasks", t.ID)
+				if err != nil {
+					return t, err
+				}
 				invalidate(&t)
 				t.Status = domain.Todo
+				if eligibleApprover(a, p, t, false) && t.AssigneeID != "" &&
+					strings.TrimSpace(t.Description) != "" && strings.TrimSpace(t.AcceptanceCriteria) != "" {
+					if _, activeErr := activeIdentitySubject(ctx, tx, t.AssigneeID); activeErr == nil {
+						if _, refErr := s.verifyLiveTaskReferences(ctx, tx, t, a.ID, t.AssigneeID); refErr == nil {
+							t.Readiness = &domain.Approval{ActorID: a.ID, SpecGeneration: t.SpecGeneration, ProjectEpoch: p.Epoch, At: s.timestamp(), OperationID: req.OperationID}
+						}
+					} else {
+						var fault *domain.Fault
+						if !errors.As(activeErr, &fault) || (fault.Code != domain.Denied && fault.Code != domain.NotFound) {
+							return t, activeErr
+						}
+					}
+				}
 			default:
 				return t, domain.Fail(domain.Invalid, "verification decision must be accept or rework")
 			}

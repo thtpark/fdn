@@ -3,6 +3,7 @@ package foundation
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -63,6 +64,10 @@ func (s *Store) saveEntry(ctx context.Context, tx *sql.Tx, entry *domain.Entry, 
 }
 
 func (s *Store) persistEntry(ctx context.Context, tx *sql.Tx, entry *domain.Entry, actor, action string) error {
+	return s.persistEntryWithTask(ctx, tx, entry, nil, actor, action, "discussion")
+}
+
+func (s *Store) persistEntryWithTask(ctx context.Context, tx *sql.Tx, entry *domain.Entry, preparedTask *domain.Task, actor, action, taskAction string) error {
 	data, err := encode(entry)
 	if err != nil {
 		return err
@@ -91,18 +96,104 @@ ON CONFLICT(id) DO UPDATE SET data=excluded.data`, entry.ID, data, entry.TaskID,
 	if err := s.history(ctx, tx, entry.ID, actor, action, entry); err != nil {
 		return err
 	}
-	task, err := get[domain.Task](ctx, tx, "tasks", entry.TaskID)
-	if err != nil {
-		return err
+	var task domain.Task
+	if preparedTask != nil {
+		task = *preparedTask
+	} else {
+		task, err = get[domain.Task](ctx, tx, "tasks", entry.TaskID)
+		if err != nil {
+			return err
+		}
 	}
 	if entry.Kind == "comment" {
 		task.DiscussionGeneration++
 		task.Clarity = nil
-		if err := s.saveTask(ctx, tx, &task, actor, "discussion"); err != nil {
+		if err := s.saveTask(ctx, tx, &task, actor, taskAction); err != nil {
 			return err
 		}
 	}
 	return s.event(ctx, tx, entry.Kind, entry.ID, task.ID, task.ProjectID)
+}
+
+func (s *Store) prepareCommentFeedback(ctx context.Context, tx *sql.Tx, a domain.Agent, opID string, task *domain.Task, entry *domain.Entry) (bool, error) {
+	if entry.Kind != "comment" || task.ArchivedAt != 0 || task.Repetitive || task.AssigneeID == "" || a.ID == task.AssigneeID {
+		return false, nil
+	}
+	project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	if project.Archived {
+		return false, nil
+	}
+	if task.Status == domain.Running && task.ActiveRun != nil && task.ActiveRun.Kind == domain.ExecutionRun {
+		entry.Review = &domain.ReviewReference{RunID: task.ActiveRun.ID, SpecGeneration: task.SpecGeneration, Decision: "feedback"}
+		return false, nil
+	}
+	if task.Result == nil || task.Result.SpecGeneration != task.SpecGeneration || task.ActiveRun != nil {
+		return false, nil
+	}
+	if task.Status != domain.Completed && task.Status != domain.Todo {
+		return false, nil
+	}
+	if task.Waiting != nil {
+		if task.Status != domain.Completed || task.Waiting.Kind != "verification" || !eligibleApprover(a, project, *task, true) {
+			return false, nil
+		}
+	}
+	if _, err := activeIdentitySubject(ctx, tx, task.AssigneeID); err != nil {
+		var fault *domain.Fault
+		if errors.As(err, &fault) && (fault.Code == domain.Denied || fault.Code == domain.NotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	refreshed := false
+	if eligibleApprover(a, project, *task, false) &&
+		strings.TrimSpace(task.Description) != "" && strings.TrimSpace(task.AcceptanceCriteria) != "" {
+		if _, err := s.verifyLiveTaskReferences(ctx, tx, *task, a.ID, task.AssigneeID); err == nil {
+			task.Readiness = &domain.Approval{ActorID: a.ID, SpecGeneration: task.SpecGeneration, ProjectEpoch: project.Epoch, At: s.timestamp(), OperationID: opID}
+			task.Attempts, task.Failures, task.NextAttemptAt = 0, 0, 0
+			refreshed = true
+		}
+	}
+	if !refreshed {
+		valid, err := s.validApproval(ctx, tx, project, *task, task.Readiness, false)
+		if err != nil {
+			return false, err
+		}
+		if !valid {
+			return false, nil
+		}
+	}
+	entry.Review = &domain.ReviewReference{SpecGeneration: task.Result.SpecGeneration, ResultGeneration: task.ResultGeneration, Decision: "feedback"}
+	if task.Status != domain.Completed {
+		return false, nil
+	}
+	task.Status = domain.Todo
+	task.Verification, task.RetryApproval, task.Clarity, task.Waiting = nil, nil, nil, nil
+	task.UnsafeRetry = false
+	task.RecoveryRunID, task.RecoveryAttempts = "", 0
+	return true, nil
+}
+
+func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.Agent, opID string, task *domain.Task, entry *domain.Entry, action string) error {
+	mentions, err := resolveMentions(ctx, tx, entry.Body, entry.AuthorID)
+	if err != nil {
+		return err
+	}
+	entry.Mentions = mentions
+	taskAction := "discussion"
+	if entry.Kind == "comment" {
+		resumed, err := s.prepareCommentFeedback(ctx, tx, a, opID, task, entry)
+		if err != nil {
+			return err
+		}
+		if resumed {
+			taskAction = "discussion-rework"
+		}
+	}
+	return s.persistEntryWithTask(ctx, tx, entry, task, a.ID, action, taskAction)
 }
 
 func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domain.EntryRequest) (domain.Entry, error) {
@@ -115,7 +206,8 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		if err := domain.CheckText(req.Body, "entry body", 65536, !hasFiles); err != nil {
 			return e, err
 		}
-		if _, err := get[domain.Task](ctx, tx, "tasks", taskID); err != nil {
+		task, err := get[domain.Task](ctx, tx, "tasks", taskID)
+		if err != nil {
 			return e, err
 		}
 		if req.ParentID != "" {
@@ -140,7 +232,7 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		if err := checkInlineAttachments(e.Body, e.Attachments); err != nil {
 			return e, err
 		}
-		if err := s.saveEntry(ctx, tx, &e, a.ID, "create"); err != nil {
+		if err := s.saveCommentOrWorklog(ctx, tx, a, req.OperationID, &task, &e, "create"); err != nil {
 			return e, err
 		}
 		return e, nil
@@ -174,10 +266,17 @@ func (s *Store) EditEntry(ctx context.Context, actor, id string, req domain.Entr
 		if err := checkInlineAttachments(req.Body, e.Attachments); err != nil {
 			return e, err
 		}
+		task, err := get[domain.Task](ctx, tx, "tasks", e.TaskID)
+		if err != nil {
+			return e, err
+		}
+		if e.Review != nil && e.Review.Decision == "feedback" {
+			e.Review = nil
+		}
 		e.Body, e.UpdatedAt = req.Body, s.timestamp()
 		e.Generation++
 		e.Revision++
-		if err := s.saveEntry(ctx, tx, &e, a.ID, "edit"); err != nil {
+		if err := s.saveCommentOrWorklog(ctx, tx, a, req.OperationID, &task, &e, "edit"); err != nil {
 			return e, err
 		}
 		return e, nil

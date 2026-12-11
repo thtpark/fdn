@@ -83,10 +83,12 @@ guide includes this file, all skills, and the development references.
   fences stay unchanged. References are not auto-fetched; private knowledge stays local.
 - Replies, acknowledgements, session consent and silence are never task approval.
   `completed` awaits verification; only an eligible independent verifier produces
-  `done` using its own provider/workspace under the fenced slot. Rework records
-  fresh delegate readiness; required PR merges are confirmed before acceptance,
-  and uncertain reviews never auto-rerun external tools. Named approvers narrow
-  existing authority; independence requires a different registered actor.
+  `done` using its own provider/workspace under the fenced slot. Until accepted
+  (`done`), new non-assignee comments/feedback or `verify` `rework` reopen `todo`
+  (preserving valid readiness or recording fresh approver readiness) so the
+  assigned agent automatically resumes working; required PR merges are confirmed
+  before acceptance, and uncertain reviews never auto-rerun external tools. Named
+  approvers narrow existing authority; independence requires a different registered actor.
 - Coordinate operational requests via private durable decision/result threads
   (accept/defer/decline with reason, then actual result; insistence is a linked
   request, never force/approval/budget reset). Protected controls keep narrow

@@ -367,3 +367,245 @@ func TestVerificationLostAcknowledgementDoesNotReinvokeTools(t *testing.T) {
 		t.Fatal("reviewer did not receive its own reusable project workspace", err)
 	}
 }
+
+type feedbackTrackingExecutor struct {
+	mu          sync.Mutex
+	phases      []string
+	discussions [][]string
+	hasResult   []bool
+	hasCont     []bool
+	enteredExec chan struct{}
+	releaseExec chan struct{}
+}
+
+func (x *feedbackTrackingExecutor) Check(_ context.Context, name string) (provider.Health, error) {
+	return provider.Health{Provider: name, Version: "1.2.3", Path: "/synthetic/provider", Authentication: "authenticated", Models: []string{"fixture-model"}}, nil
+}
+
+func (x *feedbackTrackingExecutor) Invoke(ctx context.Context, inv provider.Invocation) (provider.Reply, error) {
+	_, raw, _ := strings.Cut(inv.Prompt, "\nFDN_CONTEXT_JSON\n")
+	var launch work.Launch
+	if err := json.Unmarshal([]byte(raw), &launch); err != nil {
+		return provider.Reply{}, err
+	}
+	if inv.Started != nil {
+		if err := inv.Started(123456); err != nil {
+			return provider.Reply{}, err
+		}
+	}
+	x.mu.Lock()
+	x.phases = append(x.phases, launch.Phase)
+	var bodies []string
+	for _, entry := range launch.Discussion {
+		if entry.Kind == "comment" {
+			bodies = append(bodies, entry.Body)
+		}
+	}
+	if launch.Phase == domain.ExecutionRun {
+		x.discussions = append(x.discussions, bodies)
+		x.hasResult = append(x.hasResult, launch.Task != nil && launch.Task.Result != nil)
+		x.hasCont = append(x.hasCont, launch.Continuation != nil)
+	}
+	entered := x.enteredExec
+	release := x.releaseExec
+	if launch.Phase == domain.ExecutionRun && entered != nil {
+		x.enteredExec = nil
+		x.releaseExec = nil
+	} else {
+		entered, release = nil, nil
+	}
+	x.mu.Unlock()
+
+	if entered != nil {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return provider.Reply{}, ctx.Err()
+		}
+	}
+
+	reply := provider.Reply{Outcome: "clear", Summary: "reviewed current task and feedback", Evidence: []string{}, Questions: []provider.Question{}, AnswerIDs: []string{}}
+	switch launch.Phase {
+	case "onboarding":
+		reply.Outcome = "reviewed"
+	case "preflight":
+		if launch.Task != nil && launch.Task.Result != nil {
+			refined := "refined specification echoing latest feedback"
+			reply.Description = &refined
+		}
+	case domain.ExecutionRun:
+		reply.Outcome = "completed"
+		reply.Summary = "applied latest feedback to website"
+		reply.Evidence = []string{"verified updated website build"}
+	case "message", "attention":
+		reply.Outcome = "responded"
+	}
+	return reply, nil
+}
+
+func (x *feedbackTrackingExecutor) count(phase string) int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	n := 0
+	for _, p := range x.phases {
+		if p == phase {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCommentsAndFeedbackAutomaticallyResumeCompletedTaskUntilAccepted(t *testing.T) {
+	h := newHarness(t)
+	tracker := &feedbackTrackingExecutor{}
+	worker := newEngine(t, h, &executor{})
+	worker.Executor = tracker
+	task := readyForEngine(t, h, worker)
+	delegateProject(t, h, task)
+	task = h.change(t, h.founder, task.ID, "approve", func(r *domain.TaskChange) { r.SpecGeneration = task.SpecGeneration })
+	ctx := context.Background()
+
+	stepUntilIdle := func() domain.Task {
+		t.Helper()
+		for range 6 {
+			st, err := worker.Step(ctx, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.State == "idle" {
+				break
+			}
+		}
+		current, err := api.Call[domain.Task](ctx, h.worker, "GET", api.Path("tasks", task.ID), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+
+	// 1. Initial completion -> status is completed, result_generation=1.
+	current := stepUntilIdle()
+	if current.Status != domain.Completed || current.ResultGeneration != 1 || tracker.count(domain.ExecutionRun) != 1 {
+		t.Fatalf("initial task did not complete cleanly: status=%s result=%d execs=%d", current.Status, current.ResultGeneration, tracker.count(domain.ExecutionRun))
+	}
+
+	// 2. Unmentioned Founder comment on the completed task automatically triggers preflight + execution (result 2) with zero attention/Adhoc side tasks.
+	firstComment, err := api.Call[domain.Entry](ctx, h.founder, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+		Command: command(), Kind: "comment", Body: "Fix the hero CTA button contrast on mobile.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current = stepUntilIdle()
+	if current.Status != domain.Completed || current.ResultGeneration != 2 || tracker.count(domain.ExecutionRun) != 2 || tracker.count("attention") != 0 {
+		t.Fatalf("Founder comment did not automatically resume execution without duplicate attention: status=%s result=%d execs=%d attention=%d",
+			current.Status, current.ResultGeneration, tracker.count(domain.ExecutionRun), tracker.count("attention"))
+	}
+	if !tracker.hasResult[1] || !tracker.hasCont[1] || !strings.Contains(strings.Join(tracker.discussions[1], "\n"), "hero CTA button contrast") {
+		t.Fatalf("resumed execution missed prior result/continuation or new comment: result=%v cont=%v discussion=%v",
+			tracker.hasResult[1], tracker.hasCont[1], tracker.discussions[1])
+	}
+	adhocTasks, err := api.Call[domain.Page[domain.Task]](ctx, h.worker, "GET", "/v1/tasks?project="+domain.AdhocProjectID, nil)
+	if err != nil || len(adhocTasks.Items) != 0 {
+		t.Fatalf("feedback spawned unwanted Adhoc tasks: %+v err=%v", adhocTasks.Items, err)
+	}
+
+	// 3. Batch of Delegate comments + comment edit on completed task automatically triggers preflight + execution (result 3).
+	if _, err := api.Call[domain.Entry](ctx, h.other, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+		Command: command(), Kind: "comment", Body: "Update the docs link in the top navigation.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Call[domain.Entry](ctx, h.founder, "POST", api.Path("entries", firstComment.ID), domain.EntryRequest{
+		Command: domain.Command{OperationID: domain.NewID("edit"), ExpectedRevision: firstComment.Revision},
+		Body:    "Fix the hero CTA button contrast on mobile and tablet.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current = stepUntilIdle()
+	if current.Status != domain.Completed || current.ResultGeneration != 3 || tracker.count(domain.ExecutionRun) != 3 || tracker.count("attention") != 0 {
+		t.Fatalf("Delegate comment + Founder edit did not automatically resume to result 3: status=%s result=%d execs=%d attention=%d",
+			current.Status, current.ResultGeneration, tracker.count(domain.ExecutionRun), tracker.count("attention"))
+	}
+
+	// 4. Comment arriving while an ExecutionRun is actively running reopens the task on completion so worker immediately addresses it too.
+	if _, err := api.Call[domain.Entry](ctx, h.other, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+		Command: command(), Kind: "comment", Body: "Add a sitemap.xml route.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Run preflight step first so the next Step enters ExecutionRun.
+	if _, err := worker.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	tracker.mu.Lock()
+	tracker.enteredExec, tracker.releaseExec = entered, release
+	tracker.mu.Unlock()
+	doneStep := make(chan error, 1)
+	go func() {
+		_, stepErr := worker.Step(ctx, false)
+		doneStep <- stepErr
+	}()
+	<-entered
+	if _, err := api.Call[domain.Entry](ctx, h.founder, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+		Command: command(), Kind: "comment", Body: "While you are in there, also add robots.txt.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-doneStep; err != nil {
+		t.Fatal(err)
+	}
+	midTask, err := api.Call[domain.Task](ctx, h.worker, "GET", api.Path("tasks", task.ID), nil)
+	if err != nil || midTask.Status != domain.Todo || midTask.ResultGeneration != 4 {
+		t.Fatalf("mid-execution comment did not immediately reopen task after result 4: %+v err=%v", midTask, err)
+	}
+	current = stepUntilIdle()
+	if current.Status != domain.Completed || current.ResultGeneration != 5 || tracker.count(domain.ExecutionRun) != 5 || tracker.count("attention") != 0 {
+		t.Fatalf("worker did not automatically resume for mid-execution comment: status=%s result=%d execs=%d attention=%d",
+			current.Status, current.ResultGeneration, tracker.count(domain.ExecutionRun), tracker.count("attention"))
+	}
+	if !strings.Contains(strings.Join(tracker.discussions[4], "\n"), "robots.txt") {
+		t.Fatalf("follow-up execution omitted mid-run comment: %v", tracker.discussions[4])
+	}
+
+	// 5. Manual task change kind=verify decision=rework publishes reason to discussion and automatically resumes worker to result 6.
+	current = h.change(t, h.other, task.ID, "verify", func(r *domain.TaskChange) {
+		r.SpecGeneration = current.SpecGeneration
+		r.ResultGeneration = current.ResultGeneration
+		r.Decision = "rework"
+		r.Reason = "Minify the production CSS bundle"
+	})
+	if current.Status != domain.Todo || current.Readiness == nil {
+		t.Fatalf("manual verify rework did not prepare ready todo state: %+v", current)
+	}
+	current = stepUntilIdle()
+	if current.Status != domain.Completed || current.ResultGeneration != 6 || tracker.count(domain.ExecutionRun) != 6 || tracker.count("attention") != 0 {
+		t.Fatalf("manual verify rework did not automatically execute to result 6: status=%s result=%d execs=%d attention=%d",
+			current.Status, current.ResultGeneration, tracker.count(domain.ExecutionRun), tracker.count("attention"))
+	}
+	if !strings.Contains(strings.Join(tracker.discussions[5], "\n"), "Minify the production CSS bundle") {
+		t.Fatalf("manual verify rework reason missing from execution discussion: %v", tracker.discussions[5])
+	}
+
+	// 6. Once accepted (done), new comments do not reopen or re-execute the task.
+	current = h.change(t, h.other, task.ID, "verify", func(r *domain.TaskChange) {
+		r.SpecGeneration = current.SpecGeneration
+		r.ResultGeneration = current.ResultGeneration
+		r.Decision = "accept"
+	})
+	if current.Status != domain.Done {
+		t.Fatalf("expected accepted done status, got %s", current.Status)
+	}
+	if _, err := api.Call[domain.Entry](ctx, h.founder, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{
+		Command: command(), Kind: "comment", Body: "Shipped and live.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	afterDone := stepUntilIdle()
+	if afterDone.Status != domain.Done || tracker.count(domain.ExecutionRun) != 6 {
+		t.Fatalf("comment after acceptance reopened or re-executed done task: status=%s execs=%d", afterDone.Status, tracker.count(domain.ExecutionRun))
+	}
+}
