@@ -5,7 +5,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.82`) advances server SQL to **15**, preserving
+overwritten. Current source (`0.3.83`) advances server SQL to **15**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -859,4 +859,10 @@ extraction, rejects unlisted archives and unsafe entries, preserves immutable
 releases, and switches one activation link. Stop all affected services/work
 first. Configuration, identities, knowledge, workspaces, and outboxes are never
 replaced. Upgrades/rollback activation and subsequent service startup are
-explicit operator actions, not automatic privileged maintenance.
+explicit operator actions, not automatic privileged maintenance. After cutover
+verification, `agent-cli cleanup [--dry-run] [--keep-releases N]` removes
+superseded local `<prefix>/lib/fdn` release directories, settled cold-backup/
+deployment archives, and `Foundation.previous.app` (with optional `--dev`,
+`--xcode`, or `--all` for local build/TestFlight/session/Xcode caches) while
+preserving active binaries, runtime/identity state, locks, keys, and JSON
+receipts.

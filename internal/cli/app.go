@@ -58,7 +58,7 @@ var AgentCommands = []string{
 	"publication create", "publication change", "publication list", "publication show", "publication versions", "publication version",
 	"workspace bind", "workspace list", "workspace enable", "workspace disable", "screen list", "screen launch",
 	"provider status", "provider install", "provider update", "provider login", "provider link", "provider exec", "local-model init", "local-model status", "preferences show", "preferences set",
-	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "work retention", "service plan", "service install", "service status",
+	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "work retention", "cleanup", "service plan", "service install", "service status",
 	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status",
 	"upgrade-lease", "message-worker", "software-mailbox",
 	"share show", "share sessions", "share publish", "share terminal", "share select", "share approve", "share revoke", "share request", "share open", "share stream", "share input", "share release-input", "share help",
@@ -155,6 +155,8 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "retention prune --input FILE; Founder or local server operator bounded pruning of aged events, update_feed (advancing floor_sequence) and non-recovery audit rows; preserves occurrence deduplication and recovery evidence"
 			case "work retention":
 				usage = "work retention [--prune --max-age-seconds N --dry-run]; inspect or safely prune superseded settled local journals under work.lock while preserving pending, uncertain, outbox and latest continuation journals"
+			case "cleanup":
+				usage = "cleanup [--dry-run] [--keep-releases 0..64] [--prefix DIR] [--updater-policy FILE] [--workspace DIR ...] [--dev] [--xcode] [--all]; remove superseded local Foundation release directories, settled cold-backup/deployment archives, and Foundation.previous.app while preserving active releases, runtime/identity state, locks, keys and JSON receipts; --dev adds stale Go caches, workspace .build/TestFlight outputs and historical session backup/build bundles; --xcode clears ~/Library/Developer/Xcode/{Archives,DerivedData}"
 			case "file transfer", "file upload":
 				usage = "file upload --path FILE [--media-type MIME --to AGENT --delete-after-download]; file transfer requires --to and defaults to automatic deletion after verified receipt. Private, staged, immutable, 1 GiB maximum, 256 KiB chunks. Retain operation-id and original source for explicit resumable replay; never auto-publish."
 			case "file download":
@@ -265,9 +267,9 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 	longRunning := tail[0] == "observe" || tail[0] == "serve" || tail[0] == "gateway" || tail[0] == "upgrade-helper" || tail[0] == "restart-helper" || tail[0] == "request-worker" || tail[0] == "software-helper" || tail[0] == "software-worker" || tail[0] == "software-recover" ||
 		(tail[0] == "upgrade" && len(tail) > 1 && tail[1] == "apply") ||
 		(tail[0] == "accounts" && len(tail) > 1 && tail[1] == "serve") || (tail[0] == "watch" && !slices.Contains(tail, "--once"))
-	if len(tail) > 1 && ((tail[0] == "provider" && tail[1] == "exec") || (tail[0] == "assistance" && tail[1] == "open") ||
+	if tail[0] == "cleanup" || (len(tail) > 1 && ((tail[0] == "provider" && tail[1] == "exec") || (tail[0] == "assistance" && tail[1] == "open") ||
 		(tail[0] == "local-model" && tail[1] == "init" && isLocalOnlyModelCommand(tail[1:])) ||
-		(tail[0] == "share" && (tail[1] == "open" || tail[1] == "stream")) || (tail[0] == "session" && tail[1] == "open")) {
+		(tail[0] == "share" && (tail[1] == "open" || tail[1] == "stream")) || (tail[0] == "session" && tail[1] == "open"))) {
 		longRunning = true
 		flags.Visit(func(option *flag.Flag) {
 			if option.Name == "timeout" {

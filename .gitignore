@@ -36,3 +36,5 @@ go.work.sum
 /dist/
 /.fdn/
 .local/
+.DS_Store
+
