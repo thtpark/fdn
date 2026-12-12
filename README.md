@@ -859,4 +859,10 @@ extraction, rejects unlisted archives and unsafe entries, preserves immutable
 releases, and switches one activation link. Stop all affected services/work
 first. Configuration, identities, knowledge, workspaces, and outboxes are never
 replaced. Upgrades/rollback activation and subsequent service startup are
-explicit operator actions, not automatic privileged maintenance.
+explicit operator actions, not automatic privileged maintenance. After cutover
+verification, `agent-cli cleanup [--dry-run] [--keep-releases N]` removes
+superseded local `<prefix>/lib/fdn` release directories, settled cold-backup/
+deployment archives, and `Foundation.previous.app` (with optional `--dev`,
+`--xcode`, or `--all` for local build/TestFlight/session/Xcode caches) while
+preserving active binaries, runtime/identity state, locks, keys, and JSON
+receipts.

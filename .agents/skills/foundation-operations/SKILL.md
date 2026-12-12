@@ -360,11 +360,14 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
 Existing scale evidence is 1,000 logical identities and 1,000 stored tasks (24
 concurrent writers), not a 1,000-agent native fleet. Do not add infrastructure, weaken
 durability or run paid benchmarks without a measured plan and authorization.
-Use `retention status`, `retention prune --input FILE` (Founder or `fdn-service`)
-and `work retention` to inspect and bound aged `events`, `update_feed`, `audit`
-and superseded settled local journals without erasing `task_occurrences`
-deduplication or recovery evidence; after backup restore, reconcile fenced
-recurring parents explicitly with `task change` kind `recurrence-reconcile`.
+Use `retention status`, `retention prune --input FILE` (Founder or `fdn-service`),
+`work retention` and `cleanup [--dry-run] [--keep-releases N]` (with optional
+`--dev`/`--xcode`/`--all`) to inspect and bound aged `events`, `update_feed`,
+`audit`, superseded settled local journals, and superseded local release/backup
+build files without erasing `task_occurrences` deduplication, active runtime
+state, locks, keys or JSON recovery/upgrade receipts; after backup restore,
+reconcile fenced recurring parents explicitly with `task change` kind
+`recurrence-reconcile`.
 
 Report actual health, current state/blockers, operation/identity references,
 private evidence location without contents, recovery done versus pending, and
