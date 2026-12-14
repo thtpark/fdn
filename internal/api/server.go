@@ -421,6 +421,18 @@ func (s *Server) routes() {
 		q := r.URL.Query()
 		return s.Store.Tasks(r.Context(), a.ID, domain.ListQuery{ProjectID: q.Get("project"), AssigneeID: q.Get("assignee"), Status: domain.Status(q.Get("status")), IncludeArchived: archived, Limit: limit, Cursor: q.Get("cursor")})
 	})
+	read(s, "GET /v1/task-summary", func(r *operationRequest, a domain.Agent) (domain.TaskSummary, error) {
+		archived := false
+		if raw := r.URL.Query().Get("include_archived"); raw != "" {
+			var err error
+			archived, err = strconv.ParseBool(raw)
+			if err != nil {
+				return domain.TaskSummary{}, domain.Fail(domain.Invalid, "invalid include_archived boolean")
+			}
+		}
+		q := r.URL.Query()
+		return s.Store.TaskSummary(r.Context(), a.ID, domain.ListQuery{ProjectID: q.Get("project"), AssigneeID: q.Get("assignee"), IncludeArchived: archived})
+	})
 	read(s, "GET /v1/tasks/{id}", func(r *operationRequest, a domain.Agent) (domain.Task, error) {
 		return s.Store.Task(r.Context(), a.ID, r.PathValue("id"))
 	})

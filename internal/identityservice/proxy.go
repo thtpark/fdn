@@ -25,7 +25,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/software-deployments/*", "/v1/software-requests",
 		"/v1/software-maintenance/*",
 		"/healthz", "/v1/me", "/v1/identity/status", "/v1/identity/devices", "/v1/agents", "/v1/agents/*", "/v1/agents/*/screens", "/v1/agents/*/diagnostics", "/v1/ownership", "/v1/projects", "/v1/projects/*",
-		"/v1/tasks", "/v1/tasks/*", "/v1/tasks/*/recurrence", "/v1/tasks/*/occurrences", "/v1/tasks/*/entries", "/v1/tasks/*/runs", "/v1/runs/*", "/v1/history/*", "/v1/attention", "/v1/events",
+		"/v1/tasks", "/v1/task-summary", "/v1/tasks/*", "/v1/tasks/*/recurrence", "/v1/tasks/*/occurrences", "/v1/tasks/*/entries", "/v1/tasks/*/runs", "/v1/runs/*", "/v1/history/*", "/v1/attention", "/v1/events",
 		"/v1/retention",
 		"/v1/messages", "/v1/messages/*", "/v1/messages/*/diagnostics", "/v1/messages/*/thread",
 		"/v1/rooms", "/v1/rooms/*", "/v1/rooms/*/messages", "/v1/room-messages/*", "/v1/room-deliveries",
@@ -176,6 +176,16 @@ func ordinaryPath(method string, u *url.URL) bool {
 					allowed := method == http.MethodGet && ((pattern == "/v1/notes" && (name == "scope" || name == "target")) ||
 						(pattern == "/v1/note-context" && name == "project"))
 					if !allowed || len(values) != 1 {
+						return false
+					}
+				}
+			case "/v1/task-summary":
+				query, err := url.ParseQuery(u.RawQuery)
+				if err != nil {
+					return false
+				}
+				for name, values := range query {
+					if (name != "project" && name != "assignee" && name != "include_archived") || len(values) != 1 {
 						return false
 					}
 				}

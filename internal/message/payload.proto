@@ -2214,6 +2214,21 @@ message Go_TaskSource {
   String product_id = 4;
 }
 
+message Go_TaskSummary {
+  String project_id = 1;
+  String assignee_id = 2;
+  Bool include_archived = 3;
+  Signed total = 4;
+  Signed backlog = 5;
+  Signed todo = 6;
+  Signed in_progress = 7;
+  Signed awaiting_verification = 8;
+  Signed done = 9;
+  Signed closed = 10;
+  Map_Signed by_status = 11;
+  Signed server_observed_at = 12;
+}
+
 message Go_Terminal {
   String id = 1;
   String name = 2;
@@ -3600,6 +3615,11 @@ message List_Go_TaskSource {
   bool present = 2;
 }
 
+message List_Go_TaskSummary {
+  repeated Go_TaskSummary items = 1;
+  bool present = 2;
+}
+
 message List_Go_Terminal {
   repeated Go_Terminal items = 1;
   bool present = 2;
@@ -4812,6 +4832,11 @@ message List_Page_Go_TaskRequest {
 
 message List_Page_Go_TaskSource {
   repeated Page_Go_TaskSource items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_TaskSummary {
+  repeated Page_Go_TaskSummary items = 1;
   bool present = 2;
 }
 
@@ -7138,6 +7163,16 @@ message Map_Go_TaskSource {
 message Map_Go_TaskSource_Entry {
   optional string key = 1;
   Go_TaskSource value = 2;
+}
+
+message Map_Go_TaskSummary {
+  repeated Map_Go_TaskSummary_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_TaskSummary_Entry {
+  optional string key = 1;
+  Go_TaskSummary value = 2;
 }
 
 message Map_Go_Task_Entry {
@@ -9570,6 +9605,16 @@ message Map_Page_Go_TaskSource_Entry {
   Page_Go_TaskSource value = 2;
 }
 
+message Map_Page_Go_TaskSummary {
+  repeated Map_Page_Go_TaskSummary_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_TaskSummary_Entry {
+  optional string key = 1;
+  Page_Go_TaskSummary value = 2;
+}
+
 message Map_Page_Go_Task_Entry {
   optional string key = 1;
   Page_Go_Task value = 2;
@@ -10952,6 +10997,11 @@ message Page_Go_TaskRequest {
 
 message Page_Go_TaskSource {
   List_Go_TaskSource items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_TaskSummary {
+  List_Go_TaskSummary items = 1;
   String next_cursor = 2;
 }
 

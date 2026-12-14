@@ -30,7 +30,7 @@ type Query struct {
 	End             string `json:"end,omitempty"`
 }
 
-var kinds = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var kinds = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (q Query) Validate() error {
 	if !slices.Contains(kinds, q.Kind) || q.Limit < 0 || q.Limit > 200 || len(q.Cursor) > 512 || q.Offset < 0 || q.Offset > domain.MaxFileSize {
@@ -100,7 +100,7 @@ func (q Query) Matches(u domain.Update, actor string) bool {
 		return u.Topic == "project" || u.Topic == "project-creation"
 	case "project":
 		return u.SourceID == q.ID && u.Topic == "project"
-	case "tasks":
+	case "tasks", "taskSummary":
 		return u.Topic == "task" && (q.Project == "" || q.Project == u.ProjectID)
 	case "task", "taskHistory", "taskRecurrence", "taskOccurrences":
 		return u.TaskID == q.ID && slices.Contains([]string{"task", "run", "comment", "worklog", "attention"}, u.Topic)
@@ -195,7 +195,7 @@ func Filters(queries []Query, actor string) (domain.UpdateFilter, domain.UpdateF
 			allPublic = true
 		case "entry", "run":
 			public.Sources = append(public.Sources, q.ID)
-		case "tasks":
+		case "tasks", "taskSummary":
 			if q.Project != "" {
 				public.Projects = append(public.Projects, q.Project)
 			} else {
