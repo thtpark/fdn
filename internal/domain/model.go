@@ -211,6 +211,21 @@ type Result struct {
 	Evidence       []string `json:"evidence"`
 }
 
+type TaskSummary struct {
+	ProjectID            string         `json:"project_id,omitempty"`
+	AssigneeID           string         `json:"assignee_id,omitempty"`
+	IncludeArchived      bool           `json:"include_archived,omitempty"`
+	Total                int            `json:"total"`
+	Backlog              int            `json:"backlog"`
+	Todo                 int            `json:"todo"`
+	InProgress           int            `json:"in_progress"`
+	AwaitingVerification int            `json:"awaiting_verification"`
+	Done                 int            `json:"done"`
+	Closed               int            `json:"closed"`
+	ByStatus             map[string]int `json:"by_status"`
+	ServerObservedAt     int64          `json:"server_observed_at"`
+}
+
 type Task struct {
 	Source               *TaskSource      `json:"source,omitempty"`
 	ResultSource         *TaskSource      `json:"result_source,omitempty"`

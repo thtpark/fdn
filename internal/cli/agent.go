@@ -500,6 +500,29 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		}
 		query := url.Values{"project": {*project}, "assignee": {*assignee}, "status": {*status}, "limit": {strconv.Itoa(*limit)}, "cursor": {*cursor}, "include_archived": {strconv.FormatBool(*archived)}}
 		return api.Call[domain.Page[domain.Task]](ctx, r.client, "GET", "/v1/tasks?"+query.Encode(), nil)
+	case "summary":
+		fs := flag.NewFlagSet("task summary", flag.ContinueOnError)
+		project := fs.String("project", "", "project filter")
+		assignee := fs.String("assignee", "", "assignee filter")
+		archived := fs.Bool("include-archived", false, "include archived tasks")
+		if err := parse(fs, args[1:]); err != nil {
+			return nil, err
+		}
+		query := url.Values{}
+		if *project != "" {
+			query.Set("project", *project)
+		}
+		if *assignee != "" {
+			query.Set("assignee", *assignee)
+		}
+		if *archived {
+			query.Set("include_archived", "true")
+		}
+		path := "/v1/task-summary"
+		if encoded := query.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
+		return api.Call[domain.TaskSummary](ctx, r.client, "GET", path, nil)
 	case "show", "history", "runs", "run", "recurrence":
 		if err := requireArgs(args, 2); err != nil {
 			return nil, err

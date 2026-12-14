@@ -46,7 +46,7 @@ var AgentCommands = []string{
 	"agent preferences", "agent model-options", "agent model-options-report",
 	"agent usage", "agent usage-report", "agent usage-query", "agent usage-reset",
 	"agent environment", "agent environment-report", "announcement audience", "announcement send",
-	"task list", "task show", "task create", "task change", "task history", "task runs", "task run", "task recurrence", "task occurrences", "task generate",
+	"task list", "task summary", "task show", "task create", "task change", "task history", "task runs", "task run", "task recurrence", "task occurrences", "task generate",
 	"retention status", "retention prune",
 	"comment add", "comment edit", "worklog add", "discussion list", "discussion show", "mention list", "mention acknowledge", "watch", "observe",
 	"message send", "message show", "message read", "message diagnose", "message inbox", "message list", "message receipt", "message thread", "message thread-page", "message request-report",
@@ -247,6 +247,8 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "local-model init [AGENT_ID] [--agent AGENT_ID] [--model qwen3.8:27b] [--quantized] [--quantization auto|q4_K_M|q8_0|bf16] [--set-preference] [--reason REASON] [--input FILE]; initialize Qwen 3.8 27B locally on this computer or, when Founder specifies AGENT_ID, queue a 60-minute local-model-init AgentOperation so the target downloads verified runtime/weights, checks memory constraints, publishes model-options and optionally sets its preference"
 			case "local-model status":
 				usage = "local-model status [AGENT_ID|OPERATION_ID]; inspect local runtime/memory/initialized models on this computer, an agent's published local model-options and preferences, or a local-model-init AgentOperation"
+			case "task summary":
+				usage = "task summary [--project ID --assignee ID --include-archived]; read-only server counts across all matching tasks grouped by status and Kanban lane, independent of page limits"
 			case "comment add", "comment edit", "worklog add":
 				usage = key + " ID --input FILE; body mentions accept @{NAME} (case-insensitive active agent name) or @{AGENT_ID}; names must be unambiguous, recipients are stored as agent IDs, and self/duplicate mentions are excluded; only comments create attention; edits require the creator and current revision"
 			case "mention list":

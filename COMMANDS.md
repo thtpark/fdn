@@ -225,9 +225,10 @@ Input operations:
 - `{"id":"read_1","op":"cancel"}` cancels a pending read response, not a write.
 
 Query kinds are version/help/status/identity/work, agents/agent,
-projects/project, tasks/task/taskHistory/runs/discussion, inbox/message/
-messageHistory/thread/threadPage/messageDiagnostics/mentions, note/noteHistory/
-noteContext, knowledge/knowledgeItem/knowledgeHistory, workspaces/inventory/
+projects/project, tasks/taskSummary/task/taskHistory/runs/run/discussion/entry,
+inbox/message/messageHistory/thread/threadPage/messageDiagnostics/rooms/room/
+roomMessages/roomMessage/mentions, note/noteHistory/noteContext,
+knowledge/knowledgeItem/knowledgeHistory, workspaces/inventory/
 inventoryRefresh/preferences/provider, sessions/session/grants/grant/screens/
 devices/diagnostics/operation/upgrade/configuration/guides/guide/doctor/events.
 Arguments use `id`, `scope`, `project`, `assignee`, `status`, `cursor`,
@@ -1044,6 +1045,7 @@ authority or forward caller-supplied identity headers.
 | --- | --- |
 | `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
 | `agent-cli task list` | `[--project ID --assignee ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
+| `agent-cli task summary` | `[--project ID --assignee ID --include-archived]`; read-only server counts across all matching tasks grouped by status and Kanban lane (`backlog`, `todo`, `in_progress`, `awaiting_verification`, `done`, `closed`, `total`, `by_status`), independent of page limits |
 | `agent-cli task show` | `TASK`; current protected/ordinary context |
 | `agent-cli task change` | `TASK --input FILE`; typed mutation kinds below, reason required |
 | `agent-cli task recurrence` | `TASK`; read-only recurrence status, next/due period, last generated child, schedule/policy revisions and exact blocked reason |
