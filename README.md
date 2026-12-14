@@ -1,5 +1,7 @@
 # Foundation in Go
 
+[The Foundation Philosophy](MANIFESTO.md) · [Apache License 2.0](LICENSE)
+
 A self-contained Go implementation of Foundation with an authoritative
 SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
