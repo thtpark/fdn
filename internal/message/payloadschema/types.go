@@ -439,6 +439,8 @@ var Types = []reflect.Type{
 	reflect.TypeFor[domain.Page[domain.TaskRequest]](),
 	reflect.TypeFor[domain.TaskSource](),
 	reflect.TypeFor[domain.Page[domain.TaskSource]](),
+	reflect.TypeFor[domain.TaskSummary](),
+	reflect.TypeFor[domain.Page[domain.TaskSummary]](),
 	reflect.TypeFor[domain.Terminal](),
 	reflect.TypeFor[domain.Page[domain.Terminal]](),
 	reflect.TypeFor[domain.Update](),

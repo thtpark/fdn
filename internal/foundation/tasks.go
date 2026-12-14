@@ -773,6 +773,65 @@ func (s *Store) Tasks(ctx context.Context, actor string, query domain.ListQuery)
 	return page, nil
 }
 
+func (s *Store) TaskSummary(ctx context.Context, actor string, query domain.ListQuery) (domain.TaskSummary, error) {
+	summary := domain.TaskSummary{
+		ProjectID:        query.ProjectID,
+		AssigneeID:       query.AssigneeID,
+		IncludeArchived:  query.IncludeArchived,
+		ByStatus:         map[string]int{},
+		ServerObservedAt: s.timestamp(),
+	}
+	if _, err := s.actor(ctx, s.db, actor); err != nil {
+		return summary, err
+	}
+	sqlQuery := "SELECT status, count(*) FROM tasks WHERE 1=1"
+	var args []any
+	if query.ProjectID != "" {
+		sqlQuery += " AND project_id = ?"
+		args = append(args, query.ProjectID)
+	}
+	if query.AssigneeID != "" {
+		sqlQuery += " AND assignee_id = ?"
+		args = append(args, query.AssigneeID)
+	}
+	if !query.IncludeArchived {
+		sqlQuery += " AND archived = 0"
+	}
+	sqlQuery += " GROUP BY status"
+	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return summary, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return summary, err
+		}
+		summary.Total += count
+		summary.ByStatus[status] = count
+		switch domain.Status(status) {
+		case domain.Draft, domain.Backlogged:
+			summary.Backlog += count
+		case domain.Todo:
+			summary.Todo += count
+		case domain.Running, domain.Paused:
+			summary.InProgress += count
+		case domain.Completed:
+			summary.AwaitingVerification += count
+		case domain.Done:
+			summary.Done += count
+		case domain.WontDo, domain.CancelledStatus:
+			summary.Closed += count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return summary, err
+	}
+	return summary, nil
+}
+
 func (s *Store) Histories(ctx context.Context, actor, source string) ([]domain.History, error) {
 	if _, err := s.actor(ctx, s.db, actor); err != nil {
 		return nil, err

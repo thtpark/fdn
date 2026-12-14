@@ -7043,6 +7043,56 @@
       "name": "repository_id"
     }
   },
+  "TaskSummary": {
+    "AssigneeID": {
+      "id": 2,
+      "name": "assignee_id"
+    },
+    "AwaitingVerification": {
+      "id": 8,
+      "name": "awaiting_verification"
+    },
+    "Backlog": {
+      "id": 5,
+      "name": "backlog"
+    },
+    "ByStatus": {
+      "id": 11,
+      "name": "by_status"
+    },
+    "Closed": {
+      "id": 10,
+      "name": "closed"
+    },
+    "Done": {
+      "id": 9,
+      "name": "done"
+    },
+    "InProgress": {
+      "id": 7,
+      "name": "in_progress"
+    },
+    "IncludeArchived": {
+      "id": 3,
+      "name": "include_archived"
+    },
+    "ProjectID": {
+      "id": 1,
+      "name": "project_id"
+    },
+    "ServerObservedAt": {
+      "id": 12,
+      "name": "server_observed_at"
+    },
+    "Todo": {
+      "id": 6,
+      "name": "todo"
+    },
+    "Total": {
+      "id": 4,
+      "name": "total"
+    }
+  },
   "Terminal": {
     "CanInput": {
       "id": 5,

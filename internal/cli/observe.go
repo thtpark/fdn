@@ -131,6 +131,17 @@ func (s observationSource) snapshot(ctx context.Context, q observe.Query) (any, 
 			args = append(args, "--include-archived")
 		}
 		return a.taskCommand(ctx, r, args)
+	case "taskSummary":
+		args := []string{"summary"}
+		for _, option := range []struct{ name, value string }{{"project", q.Project}, {"assignee", q.Assignee}} {
+			if option.value != "" {
+				args = append(args, "--"+option.name, option.value)
+			}
+		}
+		if q.Archived {
+			args = append(args, "--include-archived")
+		}
+		return a.taskCommand(ctx, r, args)
 	case "task", "taskHistory", "runs", "run", "taskRecurrence":
 		leaf := map[string]string{"task": "show", "taskHistory": "history", "runs": "runs", "run": "run", "taskRecurrence": "recurrence"}[q.Kind]
 		return a.taskCommand(ctx, r, []string{leaf, q.ID})
