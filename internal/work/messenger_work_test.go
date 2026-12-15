@@ -943,3 +943,296 @@ func TestRoomActionImmediateReceiptEstimateOverdueProgressAndTaskWorklog(t *test
 		t.Fatalf("expected automatic progress worklog on long-running project task, got %+v", entries.Items)
 	}
 }
+
+type multiPartRoomExecutor struct {
+	textParts []string
+	execParts []string
+}
+
+func (m *multiPartRoomExecutor) Check(_ context.Context, name string) (provider.Health, error) {
+	return provider.Health{Provider: name, Version: "1.0.0", Path: "/synthetic/" + name, Authentication: "authenticated", Models: []string{"gpt-5.4"}}, nil
+}
+
+func (m *multiPartRoomExecutor) Invoke(_ context.Context, inv provider.Invocation) (provider.Reply, error) {
+	if inv.Started != nil {
+		if err := inv.Started(5250); err != nil {
+			return provider.Reply{}, err
+		}
+	}
+	_, raw, ok := strings.Cut(inv.Prompt, "\nFDN_CONTEXT_JSON\n")
+	if !ok {
+		return provider.Reply{}, domain.Fail(domain.Internal, "missing context JSON")
+	}
+	var launch work.Launch
+	if err := config.Decode([]byte(raw), &launch); err != nil {
+		return provider.Reply{}, err
+	}
+	trueVal := true
+	falseVal := false
+	switch launch.Phase {
+	case "onboarding":
+		return provider.Reply{Outcome: "reviewed", Summary: "Ready", Evidence: []string{}, Questions: []provider.Question{}, AnswerIDs: []string{}}, nil
+	case "message":
+		if launch.RoomMessage != nil && strings.Contains(launch.RoomMessage.Body, "run a check") {
+			return provider.Reply{
+				Outcome:           "responded",
+				Summary:           "On it — checking now (~1 min).",
+				Evidence:          []string{},
+				Questions:         []provider.Question{},
+				AnswerIDs:         []string{},
+				ResponseRequested: &falseVal,
+				Action: &provider.ConversationAction{
+					Title:              "Check status",
+					Description:        "Check current state and report briefly.",
+					AcceptanceCriteria: "Status verified.",
+					Instructions:       "Check state and reply in short messages.",
+					EstimatedMinutes:   1,
+				},
+			}, nil
+		}
+		return provider.Reply{
+			Outcome:           "responded",
+			Summary:           "Answered in short bubbles.",
+			Messages:          m.textParts,
+			Evidence:          []string{},
+			Questions:         []provider.Question{},
+			AnswerIDs:         []string{},
+			ResponseRequested: &trueVal,
+		}, nil
+	case domain.ExecutionRun:
+		return provider.Reply{
+			Outcome:           "completed",
+			Summary:           "Check passed.",
+			Messages:          m.execParts,
+			Evidence:          []string{"status ok"},
+			Questions:         []provider.Question{},
+			AnswerIDs:         []string{},
+			ResponseRequested: &falseVal,
+			PublicReport: &provider.PublicReport{
+				Summary:  "Verified status.",
+				Evidence: []string{"status ok"},
+			},
+		}, nil
+	default:
+		return provider.Reply{}, domain.Fail(domain.Internal, "unexpected phase "+launch.Phase)
+	}
+}
+
+func TestMultiPartConversationRepliesInRoomsAndDirectMessages(t *testing.T) {
+	ctx := context.Background()
+	rawRoot := t.TempDir()
+	root, err := filepath.EvalSymlinks(rawRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	storeDir := filepath.Join(root, "server")
+	if err := os.MkdirAll(storeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := foundation.OpenWithFiles(ctx, filepath.Join(storeDir, "foundation.sqlite"),
+		foundation.FileStoreOptions{
+			Permissions: filestore.PermissionFunc(func(context.Context, string, []uint32) error { return nil }),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	founder, err := testidentity.Register(ctx, store, "", "Founder", 5400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := testidentity.Register(ctx, store, founder.ID, "ChatAgent", 5401)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	srv, err := api.NewAuthenticated(store, logger, func(*http.Request) (domain.Agent, error) {
+		return founder, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	clientFor := func(agentID string) *api.Client {
+		pipeCtx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		c := api.NewMessageClient("fixture://foundation", func(context.Context) (net.Conn, error) {
+			left, right := net.Pipe()
+			wg.Go(func() {
+				defer left.Close()
+				_ = srv.ServeTrustedMessages(pipeCtx, left, agentID)
+			})
+			return right, nil
+		})
+		c.Credential.AgentID = agentID
+		t.Cleanup(func() {
+			c.Close()
+			cancel()
+			wg.Wait()
+		})
+		return c
+	}
+	founderClient := clientFor(founder.ID)
+	agentClient := clientFor(agent.ID)
+
+	wDir := filepath.Join(root, "runner")
+	if err := os.MkdirAll(wDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultWorker(filepath.Join(wDir, "state"))
+	cfg.WorkspaceRoot = filepath.Join(wDir, "workspaces")
+	cfg.AllowWorkspaceTools = true
+	cfg.Mode = "ai"
+	cfg.Provider = "copilot"
+	cfg.CAFile = filepath.Join(wDir, "state", "ca.pem")
+	cfg.CredentialFile = filepath.Join(wDir, "state", "cred.json")
+	state, err := local.Open(ctx, cfg.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+
+	exec := &multiPartRoomExecutor{
+		textParts: []string{
+			"Posting the public key here works.",
+			"The previous run timed out, so it needs retry approval first.",
+			"Want the exact CLI command?",
+		},
+		execParts: []string{
+			"All good — service is healthy.",
+			"Let me know if you want the full logs.",
+		},
+	}
+	eng := work.New(cfg, "", agentClient, state, exec)
+	eng.Log = logger
+
+	if _, err := eng.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+
+	room, err := api.Call[domain.MessageRoom](ctx, founderClient, "POST", "/v1/rooms", domain.RoomCreateRequest{
+		Command:   domain.Command{OperationID: domain.NewID("op")},
+		Kind:      domain.RoomKindDirect,
+		MemberIDs: []string{agent.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Multi-part text reply in a room: first quotes source with response_requested=false,
+	// follow-ups omit reply_to_id, and only the final bubble carries response_requested=true.
+	reqMsg, err := api.Call[domain.RoomMessage](ctx, founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")},
+		Body:    "Can you post it here?",
+		Origin:  "human",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	page, err := api.Call[domain.Page[domain.RoomMessage]](ctx, founderClient, "GET", api.Path("rooms", room.ID, "messages")+"?limit=20", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agentMsgs []domain.RoomMessage
+	for _, m := range page.Items {
+		if m.SenderID == agent.ID {
+			agentMsgs = append(agentMsgs, m)
+		}
+	}
+	slices.Reverse(agentMsgs)
+	if len(agentMsgs) != 3 {
+		t.Fatalf("expected 3 room chat bubbles, got %d: %+v", len(agentMsgs), agentMsgs)
+	}
+	if agentMsgs[0].Body != exec.textParts[0] || agentMsgs[0].ReplyToID != reqMsg.ID || agentMsgs[0].ResponseRequest {
+		t.Fatalf("unexpected first room bubble: %+v", agentMsgs[0])
+	}
+	if agentMsgs[1].Body != exec.textParts[1] || agentMsgs[1].ReplyToID != "" || agentMsgs[1].ResponseRequest {
+		t.Fatalf("unexpected second room bubble: %+v", agentMsgs[1])
+	}
+	if agentMsgs[2].Body != exec.textParts[2] || agentMsgs[2].ReplyToID != "" || !agentMsgs[2].ResponseRequest {
+		t.Fatalf("unexpected final room bubble: %+v", agentMsgs[2])
+	}
+
+	// 2. Multi-part conversation execution reply attaches Checks footer only to the final bubble.
+	reqAction, err := api.Call[domain.RoomMessage](ctx, founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")},
+		Body:    "Please run a check.",
+		Origin:  "human",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := eng.Step(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page2, err := api.Call[domain.Page[domain.RoomMessage]](ctx, founderClient, "GET", api.Path("rooms", room.ID, "messages")+"?limit=20", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actionBubbles []domain.RoomMessage
+	for _, m := range page2.Items {
+		if m.SenderID == agent.ID && (strings.Contains(m.Body, "All good") || strings.Contains(m.Body, "full logs")) {
+			actionBubbles = append(actionBubbles, m)
+		}
+	}
+	slices.Reverse(actionBubbles)
+	if len(actionBubbles) != 2 {
+		t.Fatalf("expected 2 execution result bubbles, got %d: %+v", len(actionBubbles), actionBubbles)
+	}
+	if actionBubbles[0].ReplyToID != reqAction.ID || strings.Contains(actionBubbles[0].Body, "Checks:") || actionBubbles[0].ResponseRequest {
+		t.Fatalf("unexpected first execution bubble: %+v", actionBubbles[0])
+	}
+	if actionBubbles[1].ReplyToID != "" || !strings.Contains(actionBubbles[1].Body, "Checks:\n- status ok") || !strings.Contains(actionBubbles[1].Body, "Task: @task_") || actionBubbles[1].ResponseRequest {
+		t.Fatalf("unexpected final execution bubble: %+v", actionBubbles[1])
+	}
+
+	// 3. Multi-part legacy direct message reply keeps thread linkage and sets response_requested only on final part.
+	dm, err := api.Call[domain.Message](ctx, founderClient, "POST", "/v1/messages", domain.MessageRequest{
+		Command:         domain.Command{OperationID: domain.NewID("op")},
+		RecipientID:     agent.ID,
+		Body:            "Quick DM check?",
+		Origin:          "human",
+		Kind:            "direct",
+		ResponseRequest: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Step(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := api.Call[domain.Page[domain.Message]](ctx, founderClient, "GET", api.Path("messages", dm.ID, "thread-page")+"?limit=20", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dmReplies []domain.Message
+	for _, m := range thread.Items {
+		if m.SenderID == agent.ID {
+			dmReplies = append(dmReplies, m)
+		}
+	}
+	slices.Reverse(dmReplies)
+	if len(dmReplies) != 3 {
+		t.Fatalf("expected 3 DM reply parts, got %d: %+v", len(dmReplies), dmReplies)
+	}
+	if dmReplies[0].Body != exec.textParts[0] || dmReplies[0].ReplyToID != dm.ID || dmReplies[0].ResponseRequest {
+		t.Fatalf("unexpected first DM part: %+v", dmReplies[0])
+	}
+	if dmReplies[1].Body != exec.textParts[1] || dmReplies[1].ReplyToID != dm.ID || dmReplies[1].ResponseRequest {
+		t.Fatalf("unexpected second DM part: %+v", dmReplies[1])
+	}
+	if dmReplies[2].Body != exec.textParts[2] || dmReplies[2].ReplyToID != dm.ID || !dmReplies[2].ResponseRequest {
+		t.Fatalf("unexpected final DM part: %+v", dmReplies[2])
+	}
+}

@@ -112,11 +112,17 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
 ## Attention, authority and recovery
 
 - Human/AI replies default on; `response_requested:false` opts out (use `false`
-  for FYI progress/nudge updates). Sound like a direct, warm human teammate with
-  zero AI slop: skip sycophantic openers/closers, buzzwords, and recited contract
-  boilerplate; leave `evidence:[]` on plain chat replies. Answer the exact
-  later-thread item with context. At 100 AI round trips Founder gets a warning,
-  not a cutoff or pause. Self messages are forbidden; existing history is retained.
+  for FYI progress/nudge updates). Sound like a concise, warm human teammate
+  with zero AI slop: skip sycophantic openers/closers, buzzwords, recited
+  contract boilerplate, and unneeded internal metadata—it is fine to omit
+  secondary details the user can ask about later. Keep chat replies short and
+  split multi-point room/direct replies into smaller bubbles via `messages:[...]`
+  (up to 6; intermediate parts set `response_requested:false`). Refer to other
+  messages, tasks and runs briefly in plain words rather than quoting full
+  titles/messages or spamming `@ID` links (which expand inline and get cut off);
+  leave `evidence:[]` on plain chat replies. Answer the exact later-thread item
+  with context. At 100 AI round trips Founder gets a warning, not a cutoff or
+  pause. Self messages are forbidden; existing history is retained.
 - Assigned/mentioned comments and messages use the recipient's provider/model and
   exact source generation. Planning has no tools; when returning `action`, write
   `summary` as a friendly receipt acknowledgement with a rough time estimate and

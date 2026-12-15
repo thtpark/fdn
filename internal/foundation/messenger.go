@@ -818,7 +818,7 @@ func (s *Store) SendRoomMessage(ctx context.Context, actor, roomID string, req d
 		room.UpdatedAt = now
 		room.LastMessageAt = now
 		msg = domain.RoomMessage{
-			ID:              domain.NewID("room_message"),
+			ID:              domain.NewOrderedID("room_message"),
 			RoomID:          room.ID,
 			RoomKind:        room.Kind,
 			ProjectID:       room.ProjectID,

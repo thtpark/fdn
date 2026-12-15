@@ -47,7 +47,7 @@ func (s *Store) SendMessage(ctx context.Context, actor string, req domain.Messag
 		} else if expiresAt != 0 {
 			return domain.Message{}, domain.Fail(domain.Invalid, "only authentication and permission messages may set an expiry")
 		}
-		m := domain.Message{ID: domain.NewID("message"), SenderID: a.ID, RecipientID: req.RecipientID, Body: req.Body,
+		m := domain.Message{ID: domain.NewOrderedID("message"), SenderID: a.ID, RecipientID: req.RecipientID, Body: req.Body,
 			Origin: req.Origin, Kind: req.Kind, Urgent: req.Urgent, ResponseRequest: req.ResponseRequest, State: "pending", CreatedAt: now, ExpiresAt: expiresAt, Revision: 1}
 		if req.Help != nil {
 			if req.Origin != "service" || (req.Kind != "authentication" && req.Kind != "permission") ||

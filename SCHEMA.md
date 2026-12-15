@@ -810,6 +810,10 @@ into named links using the connected actor's existing read permissions.
 Messages/comments/worklogs use their first nonempty Markdown block as a title;
 runs use their summary or kind/attempt when no summary exists. Tasks,
 agents, projects, files, devices and publications retain their actual names.
+Because native apps expand `@ID` inline into those names/summaries/snippets,
+human-facing prose should refer to other records briefly in plain words and use
+`@ID` sparingly—only when a clickable link helps, without repeating links or
+embedding verbose inline message/run/comment references.
 This is presentation, not an identity lookup/notification/authority shortcut:
 bare `@AGENT_ID` is only a link, while the braced agent mentions below retain
 their attention semantics. Structured ID fields, CLI arguments, code, URLs,

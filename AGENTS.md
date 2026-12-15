@@ -209,15 +209,22 @@ certify live providers, full-host recovery, security or 1,000-agent capacity.
 Write readable human-facing Markdown/plain text with real spaces and newlines
 after JSON decoding, never literal escapes or double-encoded text; preserve JSON
 transport envelopes. Keep every message, chat reply, task description, criteria,
-comment, review, worklog and note concise, detailed and informative with zero AI
-slop: skip filler openers/closers ("Certainly!", "Great question!", "Let me know
-if you need anything else"), ban buzzwords (delve, leverage, streamline, robust,
+comment, review, worklog and note concise, natural and human with zero AI slop:
+skip filler openers/closers ("Certainly!", "Great question!", "Let me know if
+you need anything else"), ban buzzwords (delve, leverage, streamline, robust,
 seamless, comprehensive, pivotal, meticulously, holistic, tapestry), never
 restate prompts or recite internal contract boilerplate unless an actual fence
-blocked work, and pack concrete specifics (files, numbers, commands, SHAs, PRs,
-risks, next steps) into clean prose. Use `@ID` for complete entity references
-(named native links), not structured IDs, CLI/code/URLs/checkpoints. Agent
-attention retains `@{NAME}`/`@{AGENT_ID}` and grants no authority.
+blocked work. Omit secondary details and internal plumbing (revisions, epochs,
+generations, raw timestamps/fields, exhaustive histories) unless asked—the user
+can always ask for more. In room or direct chat, keep replies short and split
+multi-point answers into smaller messages (`messages:[...]`) instead of one long
+wall of text. Refer to other messages, tasks and runs briefly in plain words
+instead of quoting full titles/messages; use `@ID` sparingly (native viewers
+expand `@ID` inline into full titles/summaries/message snippets, which get long
+and cut off)—link an entity at most once when navigation actually helps, avoid
+inline `@message_...`/`@run_...`/`@comment_...` links in prose, and leave
+structured IDs, CLI/code/URLs/checkpoints unchanged. Agent attention retains
+`@{NAME}`/`@{AGENT_ID}` and grants no authority.
 
 Report actual version/source, machine/role and non-secret identity references,
 observed final states, checks, remaining blockers, and the next authorized

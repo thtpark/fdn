@@ -60,11 +60,14 @@ type PreferenceChoice struct {
 	Reason   string `json:"reason"`
 }
 
+const MaxReplyMessages = 6
+
 type Reply struct {
 	Triage             *TaskTriageChoice   `json:"triage,omitempty"`
 	Outcome            string              `json:"outcome"`
 	Decision           string              `json:"decision,omitempty"`
 	Summary            string              `json:"summary"`
+	Messages           []string            `json:"messages,omitempty"`
 	Evidence           []string            `json:"evidence"`
 	Questions          []Question          `json:"questions"`
 	Description        *string             `json:"description,omitempty"`
@@ -166,6 +169,14 @@ func (r Reply) Validate() error {
 	}
 	if err := domain.CheckText(r.Summary, "provider summary", 32768, true); err != nil {
 		return err
+	}
+	if len(r.Messages) > MaxReplyMessages {
+		return domain.Fail(domain.Provider, "provider reply exceeds its multi-message budget")
+	}
+	for _, msg := range r.Messages {
+		if err := domain.CheckText(msg, "reply message", 32768, true); err != nil {
+			return err
+		}
 	}
 	if len(r.Questions) > 16 || len(r.Evidence) > 64 || len(r.AnswerIDs) > 64 {
 		return domain.Fail(domain.Provider, "provider reply exceeds its reference/question budget")

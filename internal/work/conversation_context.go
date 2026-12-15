@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -277,105 +278,167 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 	return nil
 }
 
-func conversationBody(reply provider.Reply) (string, error) {
-	body := reply.Summary
+func conversationParts(reply provider.Reply) ([]string, error) {
+	parts := slices.Clone(reply.Messages)
+	if len(parts) == 0 {
+		parts = []string{reply.Summary}
+	}
+	if len(parts) > provider.MaxReplyMessages {
+		return nil, domain.Fail(domain.Provider, "conversation reply exceeds its multi-message budget")
+	}
+	last := len(parts) - 1
 	if len(reply.Evidence) != 0 {
-		body += "\n\nChecks:\n- " + strings.Join(reply.Evidence, "\n- ")
+		parts[last] += "\n\nChecks:\n- " + strings.Join(reply.Evidence, "\n- ")
 	}
 	for _, question := range reply.Questions {
-		body += "\n\n" + question.Body
+		parts[last] += "\n\n" + question.Body
 	}
+	total := 0
+	for _, part := range parts {
+		if err := domain.CheckText(part, "conversation result", 32768, true); err != nil {
+			return nil, err
+		}
+		total += len(part)
+	}
+	if total > 32768 {
+		return nil, domain.Fail(domain.Provider, "conversation summary and references exceed the 32768-byte reply budget")
+	}
+	return parts, nil
+}
+
+func conversationBody(reply provider.Reply) (string, error) {
+	parts, err := conversationParts(reply)
+	if err != nil {
+		return "", err
+	}
+	body := strings.Join(parts, "\n\n")
 	if err := domain.CheckText(body, "conversation result", 32768, true); err != nil {
 		return "", err
 	}
 	return body, nil
 }
 
+func conversationPartOperation(operation string, index int) string {
+	if index == 0 {
+		return operation
+	}
+	return fmt.Sprintf("%s.%d", operation, index+1)
+}
+
 func (e *Engine) sendConversationReply(ctx context.Context, operation string, source domain.Message, reply provider.Reply) error {
-	var retained proposal
-	found, err := e.State.Get(ctx, "proposal:"+operation, &retained)
+	parts, err := conversationParts(reply)
 	if err != nil {
 		return err
 	}
-	request := domain.MessageRequest{
-		Command: domain.Command{OperationID: operation}, RecipientID: source.SenderID,
-		Origin: "ai", Kind: "direct", ReplyToID: source.ID, ResponseRequest: reply.RequestsResponse(),
-	}
-	if found {
-		if retained.Method != "POST" || retained.Path != "/v1/messages" {
-			return domain.Fail(domain.Conflict, "retained conversation operation belongs to another command")
-		}
-		if err := json.Unmarshal(retained.Body, &request); err != nil {
-			return err
-		}
-		if request.OperationID != operation || request.RecipientID != source.SenderID || request.ReplyToID != source.ID {
-			return domain.Fail(domain.Conflict, "retained reply belongs to another source or recipient")
-		}
-	} else {
-		request.Body, err = conversationBody(reply)
+	for i, body := range parts {
+		opID := conversationPartOperation(operation, i)
+		var retained proposal
+		found, err := e.State.Get(ctx, "proposal:"+opID, &retained)
 		if err != nil {
 			return err
 		}
+		request := domain.MessageRequest{
+			Command: domain.Command{OperationID: opID}, RecipientID: source.SenderID,
+			Origin: "ai", Kind: "direct", ReplyToID: source.ID,
+			ResponseRequest: i == len(parts)-1 && reply.RequestsResponse(),
+		}
+		if found {
+			if retained.Method != "POST" || retained.Path != "/v1/messages" {
+				return domain.Fail(domain.Conflict, "retained conversation operation belongs to another command")
+			}
+			if err := json.Unmarshal(retained.Body, &request); err != nil {
+				return err
+			}
+			if request.OperationID != opID || request.RecipientID != source.SenderID || request.ReplyToID != source.ID {
+				return domain.Fail(domain.Conflict, "retained reply belongs to another source or recipient")
+			}
+		} else {
+			request.Body = body
+		}
+		if _, err = commit[domain.Message](ctx, e, "POST", "/v1/messages", request); err != nil {
+			return err
+		}
 	}
-	_, err = commit[domain.Message](ctx, e, "POST", "/v1/messages", request)
-	return err
+	return nil
 }
 
 func (e *Engine) sendRoomConversationReply(ctx context.Context, operation string, source domain.RoomMessage, reply provider.Reply, extraFileIDs ...string) error {
-	var retained proposal
-	found, err := e.State.Get(ctx, "proposal:"+operation, &retained)
+	parts, err := conversationParts(reply)
 	if err != nil {
 		return err
 	}
-	respReq := reply.RequestsResponse()
-	request := domain.RoomMessageRequest{
-		Command:         domain.Command{OperationID: operation},
-		Origin:          "ai",
-		ReplyToID:       source.ID,
-		ResponseRequest: &respReq,
-	}
 	targetPath := api.Path("rooms", source.RoomID, "messages")
-	if found {
-		if retained.Method != "POST" || retained.Path != targetPath {
-			return domain.Fail(domain.Conflict, "retained room conversation operation belongs to another command")
+	actor := e.Client.Credential.AgentID
+	isDirect := source.RoomKind == domain.RoomKindDirect
+	if source.RoomKind == "" && source.RoomID != "" {
+		if room, roomErr := api.Call[domain.MessageRoom](ctx, e.Client, "GET", api.Path("rooms", source.RoomID), nil); roomErr == nil {
+			isDirect = room.Kind == domain.RoomKindDirect
 		}
-		if err := json.Unmarshal(retained.Body, &request); err != nil {
-			return err
-		}
-		if request.OperationID != operation || request.ReplyToID != source.ID {
-			return domain.Fail(domain.Conflict, "retained room reply belongs to another source")
-		}
-	} else {
-		request.Body, err = conversationBody(reply)
+	}
+	attachedAcrossParts := map[string]bool{}
+	for i, body := range parts {
+		opID := conversationPartOperation(operation, i)
+		var retained proposal
+		found, err := e.State.Get(ctx, "proposal:"+opID, &retained)
 		if err != nil {
 			return err
 		}
-		actor := e.Client.Credential.AgentID
-		isDirect := source.RoomKind == domain.RoomKindDirect
-		if source.RoomKind == "" && source.RoomID != "" {
-			if room, roomErr := api.Call[domain.MessageRoom](ctx, e.Client, "GET", api.Path("rooms", source.RoomID), nil); roomErr == nil {
-				isDirect = room.Kind == domain.RoomKindDirect
+		replyToID := ""
+		if i == 0 {
+			replyToID = source.ID
+		}
+		respReq := i == len(parts)-1 && reply.RequestsResponse()
+		request := domain.RoomMessageRequest{
+			Command:         domain.Command{OperationID: opID},
+			Origin:          "ai",
+			ReplyToID:       replyToID,
+			ResponseRequest: &respReq,
+		}
+		if found {
+			if retained.Method != "POST" || retained.Path != targetPath {
+				return domain.Fail(domain.Conflict, "retained room conversation operation belongs to another command")
+			}
+			if err := json.Unmarshal(retained.Body, &request); err != nil {
+				return err
+			}
+			if request.OperationID != opID || request.ReplyToID != replyToID {
+				return domain.Fail(domain.Conflict, "retained room reply belongs to another source")
+			}
+			for _, id := range request.AttachmentIDs {
+				attachedAcrossParts[id] = true
+			}
+		} else {
+			request.Body = body
+			candidates := conversationFileID.FindAllString(request.Body, -1)
+			if i == len(parts)-1 {
+				for _, id := range extraFileIDs {
+					if !attachedAcrossParts[id] {
+						candidates = append(candidates, id)
+					}
+				}
+			}
+			var attachments []string
+			for _, id := range candidates {
+				if slices.Contains(attachments, id) || len(attachments) >= domain.MaxAttachments {
+					continue
+				}
+				file, fileErr := api.Call[domain.SharedFile](ctx, e.Client, "GET", api.Path("files", id), nil)
+				if fileErr != nil || file.State != "ready" || file.RegistryID != "" {
+					continue
+				}
+				allowedDirectTransfer := isDirect && file.OwnerID == actor && source.SenderID != "" && source.SenderID != actor && file.TransferTo == source.SenderID
+				if (file.OwnerID == actor || file.TeamReadable) && (file.TransferTo == "" || allowedDirectTransfer) {
+					attachments = append(attachments, id)
+					attachedAcrossParts[id] = true
+				}
+			}
+			if len(attachments) != 0 {
+				request.AttachmentIDs = attachments
 			}
 		}
-		candidates := append(conversationFileID.FindAllString(request.Body, -1), extraFileIDs...)
-		var attachments []string
-		for _, id := range candidates {
-			if slices.Contains(attachments, id) || len(attachments) >= domain.MaxAttachments {
-				continue
-			}
-			file, fileErr := api.Call[domain.SharedFile](ctx, e.Client, "GET", api.Path("files", id), nil)
-			if fileErr != nil || file.State != "ready" || file.RegistryID != "" {
-				continue
-			}
-			allowedDirectTransfer := isDirect && file.OwnerID == actor && source.SenderID != "" && source.SenderID != actor && file.TransferTo == source.SenderID
-			if (file.OwnerID == actor || file.TeamReadable) && (file.TransferTo == "" || allowedDirectTransfer) {
-				attachments = append(attachments, id)
-			}
-		}
-		if len(attachments) != 0 {
-			request.AttachmentIDs = attachments
+		if _, err = commit[domain.RoomMessage](ctx, e, "POST", targetPath, request); err != nil {
+			return err
 		}
 	}
-	_, err = commit[domain.RoomMessage](ctx, e, "POST", targetPath, request)
-	return err
+	return nil
 }
