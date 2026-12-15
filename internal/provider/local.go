@@ -563,13 +563,14 @@ func promptPhaseMeta(prompt string) (phase string, isConversation bool) {
 		return "", false
 	}
 	var meta struct {
-		Phase          string `json:"phase"`
-		ConversationID string `json:"conversation_id"`
+		Phase                string `json:"phase"`
+		ConversationID       string `json:"conversation_id"`
+		ConversationActionID string `json:"conversation_action_id"`
 	}
 	if json.Unmarshal([]byte(raw), &meta) != nil {
 		return "", false
 	}
-	return meta.Phase, meta.ConversationID != ""
+	return meta.Phase, meta.ConversationID != "" || meta.ConversationActionID != ""
 }
 
 func localReplySchema(phase string, coding, isConversation bool) map[string]any {
@@ -617,6 +618,9 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 		required = append(required, "request_decision")
 	}
 	if phase == "message" || phase == "attention" {
+		if phase == "message" {
+			props["messages"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": MaxReplyMessages}
+		}
 		props["action"] = map[string]any{
 			"type":                 []string{"object", "null"},
 			"additionalProperties": false,
@@ -646,6 +650,7 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 		required = append(required, "triage")
 	}
 	if isConversation && coding {
+		props["messages"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": MaxReplyMessages}
 		props["public_report"] = map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

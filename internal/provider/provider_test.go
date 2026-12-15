@@ -210,4 +210,54 @@ func TestProviderHealthAndReplyValidation(t *testing.T) {
 			t.Fatal("out-of-range estimated_minutes accepted", invalidMinutes)
 		}
 	}
+
+	validMulti := Reply{
+		Outcome:  "responded",
+		Summary:  "Shared status and next step.",
+		Messages: []string{"Posting the public key here works.", "Hit a timeout on the last run — want me to retry once approved?"},
+	}
+	if err := validMulti.Validate(); err != nil {
+		t.Fatal("valid multi-part messages rejected", err)
+	}
+	tooMany := validMulti
+	tooMany.Messages = make([]string, MaxReplyMessages+1)
+	for i := range tooMany.Messages {
+		tooMany.Messages[i] = "short part"
+	}
+	if err := tooMany.Validate(); err == nil {
+		t.Fatal("multi-part messages above MaxReplyMessages accepted")
+	}
+	emptyPart := validMulti
+	emptyPart.Messages = []string{"First part", "   "}
+	if err := emptyPart.Validate(); err == nil {
+		t.Fatal("blank multi-part message accepted")
+	}
+}
+
+func TestLocalReplySchemaExposesMessagesForChatReplies(t *testing.T) {
+	phase, isConv := promptPhaseMeta("prefix\nFDN_CONTEXT_JSON\n" + `{"phase":"execution","conversation_action_id":"conversation.abc"}`)
+	if phase != "execution" || !isConv {
+		t.Fatalf("expected conversation execution meta, got phase=%q isConv=%v", phase, isConv)
+	}
+	for _, tc := range []struct {
+		name           string
+		phase          string
+		coding, isConv bool
+		wantMessages   bool
+	}{
+		{"message-text", "message", false, false, true},
+		{"conversation-exec", "execution", true, true, true},
+		{"attention-comment", "attention", false, false, false},
+		{"regular-exec", "execution", true, false, false},
+		{"scope", "scope", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := localReplySchema(tc.phase, tc.coding, tc.isConv)
+			props, _ := schema["properties"].(map[string]any)
+			_, has := props["messages"]
+			if has != tc.wantMessages {
+				t.Fatalf("schema messages presence=%v want=%v", has, tc.wantMessages)
+			}
+		})
+	}
 }

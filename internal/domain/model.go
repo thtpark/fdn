@@ -4,11 +4,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -25,6 +28,45 @@ var operationPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
 func NewID(prefix string) string {
 	return prefix + "_" + hex.EncodeToString(randomBytes(16))
+}
+
+var (
+	orderedIDMu  sync.Mutex
+	orderedIDMs  int64
+	orderedIDSeq uint16
+)
+
+// NewOrderedID generates a 128-bit lowercase hex ID whose leading 64 bits encode
+// monotonic UTC milliseconds and a per-millisecond sequence, preserving exact
+// send order when records share the same 1-second created_at timestamp.
+func NewOrderedID(prefix string) string {
+	orderedIDMu.Lock()
+	ms := time.Now().UTC().UnixMilli()
+	if ms < 0 {
+		ms = 0
+	}
+	if ms > orderedIDMs {
+		orderedIDMs = ms
+		orderedIDSeq = 0
+	} else {
+		orderedIDSeq++
+		if orderedIDSeq == 0 {
+			orderedIDMs++
+		}
+	}
+	curMs, curSeq := orderedIDMs, orderedIDSeq
+	orderedIDMu.Unlock()
+
+	var b [16]byte
+	b[0] = byte(curMs >> 40)
+	b[1] = byte(curMs >> 32)
+	b[2] = byte(curMs >> 24)
+	b[3] = byte(curMs >> 16)
+	b[4] = byte(curMs >> 8)
+	b[5] = byte(curMs)
+	binary.BigEndian.PutUint16(b[6:8], curSeq)
+	copy(b[8:], randomBytes(8))
+	return prefix + "_" + hex.EncodeToString(b[:])
 }
 
 func NewToken() string { return base64.RawURLEncoding.EncodeToString(randomBytes(32)) }

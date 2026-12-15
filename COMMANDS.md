@@ -1440,6 +1440,11 @@ the planning `summary` (including the rough `estimated_minutes` window when set)
 as a non-prompting receipt acknowledgement (`response_requested:false`), and
 active executions running past their estimate or default threshold post bounded
 progress updates unless the coding agent already sent a newer room update.
+Room and direct chat replies (text replies without `action`, and conversation
+execution results) may optionally include `messages` (up to 6 concise strings)
+to split a reply into smaller human-like messages with deterministic per-part
+operation IDs; intermediate messages set `response_requested:false` and only the
+final message carries `response_requested`.
 Tool-enabled conversation execution returns `public_report:{summary,evidence}`
 for the shared task, run and worklog, separately from its private reply.
 Summaries must explain actual work, checks, outcome and blockers, without private
