@@ -93,12 +93,15 @@ func TestHumanFacingEntityReferencesUseAtPrefixWithoutChangingStructuredIDs(t *t
 			t.Fatal(phase, err)
 		}
 		for _, fragment := range []string{
-			"prefix every referenced Foundation entity's complete existing ID with @",
+			"Use @ID sparingly",
+			"mention them briefly in plain words",
+			"prefix its complete existing ID with @",
 			"@message_0123456789abcdef0123456789abcdef", "@task_0123456789abcdef0123456789abcdef",
 			"@run_0123456789abcdef0123456789abcdef", "@comment_0123456789abcdef0123456789abcdef",
 			"Keep structured JSON ID fields", "opaque checkpoint values unchanged, without @",
 			"Do not wrap entity links in backticks or code fences",
 			"Agent attention still requires literal @{NAME} or @{AGENT_ID}",
+			"the user can always ask if they want more detail",
 		} {
 			if !strings.Contains(prompt, fragment) {
 				t.Fatal(phase, "missing entity reference contract", fragment)

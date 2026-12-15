@@ -445,7 +445,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 			if reply.PublicReport != nil && reply.Outcome == journal.Report.Outcome {
 				journal.Report.Summary, journal.Report.Evidence = reply.PublicReport.Summary, reply.PublicReport.Evidence
 			} else {
-				journal.Report.Summary = "Reconciliation " + journal.Report.Outcome + ": " + launch.Task.Title + ". Exact checked evidence remains in the private controller journal; execution has not completed."
+				journal.Report.Summary = "Reconciliation " + journal.Report.Outcome + " (private journal retained)"
 				journal.Report.Evidence = []string{"Exact interrupted execution and native reconciliation journal retained; this is not execution completion."}
 			}
 		}
@@ -471,11 +471,17 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 	public := result.PublicReport
 	if result.Outcome != journal.Report.Outcome {
 		public = nil
+		result.Messages = nil
 	}
 	result.Outcome = journal.Report.Outcome
 	prefix := "Action " + result.Outcome + ": "
-	if result.Outcome != "completed" && !strings.HasPrefix(result.Summary, prefix) {
-		result.Summary = prefix + result.Summary
+	if result.Outcome != "completed" {
+		if !strings.HasPrefix(result.Summary, prefix) {
+			result.Summary = prefix + result.Summary
+		}
+		if len(result.Messages) != 0 && !strings.HasPrefix(result.Messages[0], prefix) {
+			result.Messages[0] = prefix + result.Messages[0]
+		}
 	}
 	action.Result, action.Report, action.State = &result, journal.Report, "reporting"
 	action.AwaitingReply = len(result.Questions) != 0
@@ -485,7 +491,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 	if public != nil {
 		journal.Report.Summary, journal.Report.Evidence = public.Summary, public.Evidence
 	} else {
-		journal.Report.Summary = "Action " + journal.Report.Outcome + ": " + launch.Task.Title + ". Detailed results and checks remain in the source conversation and private journal."
+		journal.Report.Summary = "Action " + journal.Report.Outcome + " (details in private conversation)"
 		journal.Report.Evidence = []string{"Exact controller journal and source-generation references retained; independent verification remains separate."}
 	}
 	return nil

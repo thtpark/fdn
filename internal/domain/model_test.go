@@ -49,3 +49,17 @@ func TestValidation(t *testing.T) {
 		t.Fatal("terminal states")
 	}
 }
+
+func TestNewOrderedIDMonotonicAndHexFormat(t *testing.T) {
+	prev := ""
+	for range 256 {
+		id := NewOrderedID("room_message")
+		if len(id) != len("room_message_")+32 || !ValidOperation(id) {
+			t.Fatalf("unexpected ordered ID format: %q", id)
+		}
+		if prev != "" && id <= prev {
+			t.Fatalf("ordered IDs did not strictly increase: prev=%q cur=%q", prev, id)
+		}
+		prev = id
+	}
+}

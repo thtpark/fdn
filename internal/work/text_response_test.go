@@ -39,6 +39,27 @@ func TestPhaseContractRequiresPreparationOutcomesNotReviewed(t *testing.T) {
 			t.Fatal(phase, err)
 		}
 	}
+	if err := validateTextPhase(Launch{Phase: "message"}, provider.Reply{
+		Outcome:  "responded",
+		Summary:  "Short summary.",
+		Messages: []string{"First quick note.", "Second quick note."},
+	}); err != nil {
+		t.Fatal("valid multi-part message reply rejected", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		launch Launch
+		reply  provider.Reply
+	}{
+		{"message-with-action", Launch{Phase: "message"}, provider.Reply{Outcome: "responded", Summary: "On it.", Messages: []string{"On it."}, Action: &provider.ConversationAction{Instructions: "run"}}},
+		{"attention", Launch{Phase: "attention"}, provider.Reply{Outcome: "responded", Summary: "Done.", Messages: []string{"Part 1", "Part 2"}}},
+		{"scope", Launch{Phase: "scope"}, provider.Reply{Outcome: "clear", Summary: "Clear.", Messages: []string{"Part 1"}}},
+		{"oversized-parts", Launch{Phase: "message"}, provider.Reply{Outcome: "responded", Summary: "Big.", Messages: []string{strings.Repeat("a", 20000), strings.Repeat("b", 20000)}}},
+	} {
+		if err := validateTextPhase(tc.launch, tc.reply); err == nil || domain.AsFault(err).Code != domain.Provider {
+			t.Fatalf("%s: expected provider error for invalid multi-part reply, got %v", tc.name, err)
+		}
+	}
 }
 
 func TestWebInvestigationPromptsSeparateWebsiteSignInFromProtectedAuthentication(t *testing.T) {

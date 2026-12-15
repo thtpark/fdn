@@ -189,8 +189,9 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		}
 		return errors.Join(provider.WithFailureStage(stage, domain.Fail(failureCode, "provider failed or stopped; a fenced failure report was recorded, not completion")), helpErr)
 	}
+	allowMessages := launch.ConversationID != "" && (launch.RoomMessage != nil || launch.Message != nil)
 	validReply := reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil && reply.Recovery == nil &&
-		(launch.ConversationID != "" || reply.ResponseRequested == nil) && validExecutionOutcome(reply.Outcome)
+		(launch.ConversationID != "" || reply.ResponseRequested == nil) && (allowMessages || len(reply.Messages) == 0) && validExecutionOutcome(reply.Outcome)
 	if launch.ConversationID != "" {
 		validReply = validReply && reply.PublicReport != nil
 	} else {
@@ -199,11 +200,11 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if verification {
 		decision := reply.Outcome == "reviewed" && (reply.Decision == "accept" || reply.Decision == "rework") && len(reply.Evidence) > 0
 		stopped := (reply.Outcome == "paused" || reply.Outcome == "failed") && reply.Decision == ""
-		validReply = (decision || stopped) && len(reply.Questions) == 0 && len(reply.AnswerIDs) == 0 && !reply.SafeToRetry &&
+		validReply = (decision || stopped) && len(reply.Questions) == 0 && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 && !reply.SafeToRetry &&
 			!reply.MessageRead && reply.RequestDecision == "" && reply.Action == nil && reply.Recovery == nil && reply.ResponseRequested == nil && reply.PublicReport == nil
 	} else if recovery {
 		validReply = reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil &&
-			reply.ResponseRequested == nil && len(reply.Questions) == 0 && len(reply.AnswerIDs) == 0 &&
+			reply.ResponseRequested == nil && len(reply.Questions) == 0 && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 &&
 			((reply.Outcome == "reconciled" && reply.SafeToRetry && len(reply.Evidence) != 0) ||
 				((reply.Outcome == "paused" || reply.Outcome == "failed") && !reply.SafeToRetry))
 	}
