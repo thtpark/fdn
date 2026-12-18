@@ -75,7 +75,8 @@ func TestVerificationPromptRequiresPRFollowThrough(t *testing.T) {
 	}
 	for _, rule := range []string{
 		"Resolve routine review decisions yourself", "PR URL, head SHA, check results",
-		"same task, branch and existing PR", "Merge only when expressly required and authorized",
+		"each approved acceptance criterion", "Only for tasks requiring a pull request or merge",
+		"same branch and existing PR", "Merge only when expressly required and authorized",
 		"who can resolve it and your recommendation", "Never automatically retry verification",
 	} {
 		if !strings.Contains(prompt, rule) {

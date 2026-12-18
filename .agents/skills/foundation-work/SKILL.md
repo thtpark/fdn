@@ -33,15 +33,17 @@ read receipt/approval/inference. Preserve checkpoints.
 2. Read `task show TASK`, project/parent, `discussion list TASK`, `task history
    TASK`, `task runs TASK`, `task run RUN`, and `note context --project PROJECT`
    (reviewers use own notes; refresh per call, never in-flight/retained journals/fences).
-   Use these notes and prior decisions to handle routine, reversible choices.
-   Escalate destructive changes, new costs and consequential uncertainty with
+   Follow the applicable responsibilities, procedures and escalation criteria
+   in these notes. Decide routine, reversible matters within your authority.
+   Escalate destructive changes, new costs, expanded access and material uncertainty with
    options, impact and a recommendation. At triage or readiness a delegate can
    ask the Founder on the task. Reply directly to the question there to resume
    review. A verifier can also ask while pausing. After the answer the
    reviewer must still inspect effects and decide explicitly. A reply alone
    grants no permission. Keep working on unrelated tasks.
    Capture recurring guidance with an authorized editor in company notes for
-   common boundaries, project notes for tradeoffs or agent notes for work habits.
+   common boundaries, project notes for procedures or agent notes for responsibilities.
+   Use recurring tasks for periodic checks. Notes alone schedule no work.
    Mentions never assign; Founder/delegates assign and pin provider/model.
 3. Use `task create` / `task change` (see COMMANDS.md). Self-healing,
    self-improvement (`project_foundation`) and internal tools start with
@@ -109,7 +111,7 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
     fresh approver readiness and worker feedback preflight; scope changes need
     fresh signoff. Consumed typed review/feedback comments are acknowledged
     without echoes; ordinary requested mentions remain pending.
-13. For an approved Git task, create or update one PR and report its URL, head
+13. When the approved task requires a PR, create or update it and report its URL, head
     revision and actual checks. Address delegate feedback on that existing PR.
     A verifier must inspect the current code/head/checks and confirm any merge
     explicitly required by the task before accepting; never bypass repository
