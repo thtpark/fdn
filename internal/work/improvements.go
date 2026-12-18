@@ -55,6 +55,26 @@ func internalDeliveryProject(ctx context.Context, client *api.Client, projectID 
 	return len(repos.Items) != 0, nil
 }
 
+// The server pages by ID. Collect every page before choosing by priority.
+// Otherwise earlier waiting tasks can permanently hide later reviews.
+func (e *Engine) delegateTasks(ctx context.Context, projectID string, status domain.Status) ([]domain.Task, error) {
+	base := "/v1/tasks?project=" + url.QueryEscape(projectID) + "&status=" + url.QueryEscape(string(status)) + "&limit=200"
+	var tasks []domain.Task
+	for path := base; ; {
+		page, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, page.Items...)
+		if page.NextCursor == "" {
+			break
+		}
+		path = base + "&cursor=" + url.QueryEscape(page.NextCursor)
+	}
+	sortTasksByPriority(tasks)
+	return tasks, nil
+}
+
 func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool, me domain.Agent) (bool, string, error) {
 	projects, err := api.Call[[]domain.Project](ctx, e.Client, http.MethodGet, "/v1/projects", nil)
 	if err != nil {
@@ -71,14 +91,12 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 		if !internal {
 			continue
 		}
-		drafts, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet,
-			"/v1/tasks?project="+url.QueryEscape(project.ID)+"&status=draft&limit=200", nil)
+		drafts, err := e.delegateTasks(ctx, project.ID, domain.Draft)
 		if err != nil {
 			return false, "", err
 		}
-		sortTasksByPriority(drafts.Items)
-		for _, task := range drafts.Items {
-			if task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil ||
+		for _, task := range drafts {
+			if task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil || task.Waiting != nil ||
 				strings.TrimSpace(task.Description) == "" || strings.TrimSpace(task.AcceptanceCriteria) == "" {
 				continue
 			}
@@ -106,13 +124,11 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 			}
 			return true, task.ID, err
 		}
-		candidates, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet,
-			"/v1/tasks?project="+url.QueryEscape(project.ID)+"&status=todo&limit=200", nil)
+		candidates, err := e.delegateTasks(ctx, project.ID, domain.Todo)
 		if err != nil {
 			return false, "", err
 		}
-		sortTasksByPriority(candidates.Items)
-		for _, task := range candidates.Items {
+		for _, task := range candidates {
 			if task.AssigneeID == me.ID || task.AssigneeID == "" || task.ArchivedAt != 0 || task.Repetitive ||
 				task.Readiness != nil || task.ActiveRun != nil || task.Waiting != nil ||
 				strings.TrimSpace(task.Description) == "" || strings.TrimSpace(task.AcceptanceCriteria) == "" ||
@@ -143,12 +159,42 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 	return false, "", nil
 }
 
+func validateDelegateQuestion(launch Launch, reply provider.Reply) error {
+	if len(reply.Questions) == 0 {
+		return nil
+	}
+	triage := reply.Triage
+	draft := launch.Phase == "task-triage" && reply.Outcome == "reviewed" && triage != nil &&
+		triage.Decision == "defer" && triage.Priority == 0 && triage.Importance == 0 && triage.AssigneeID == "" && triage.Source == nil
+	readiness := launch.Phase == "task-readiness" && triage == nil && (reply.Outcome == "blocked" || reply.Outcome == "paused")
+	verification := launch.Phase == domain.VerificationRun && triage == nil && reply.Outcome == "paused" && reply.Decision == ""
+	if (launch.ExecutorAgent != nil && launch.ExecutorAgent.Founder) || (launch.Task != nil && launch.AgentID != "" && launch.AgentID == launch.Task.AssigneeID) ||
+		(!draft && !readiness && !verification) || reply.Action != nil || reply.Description != nil || reply.AcceptanceCriteria != nil ||
+		len(reply.Questions) != 1 || len(reply.Questions[0].RespondentIDs) != 0 || strings.Contains(reply.Questions[0].Body, "@{") ||
+		domain.CheckText(reply.Questions[0].Body, "question", 8192, true) != nil {
+		return domain.Fail(domain.Provider, "Founder direction requires a single unaddressed question with deferred triage, blocked readiness or paused verification and no changes")
+	}
+	return nil
+}
+
 func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, launch Launch, reply provider.Reply) error {
 	if launch.Task == nil || launch.Project == nil || reply.Decision != "" || reply.Action != nil {
 		return domain.Fail(domain.Provider, "delegate task review omitted its bound task/project context")
 	}
+	if len(reply.Questions) != 0 {
+		if err := validateDelegateQuestion(launch, reply); err != nil {
+			return err
+		}
+		_, err := e.changePrepared(ctx, *launch.Task, journal.ID+".direction", "ask-founder", reply.Questions[0].Body, func(r *domain.TaskChange) {
+			r.SpecGeneration = launch.Task.SpecGeneration
+		})
+		if err != nil {
+			return err
+		}
+		return e.done(ctx, journal)
+	}
 	if launch.Phase == "task-triage" {
-		if reply.Triage == nil || len(reply.Questions) != 0 || reply.Description != nil || reply.AcceptanceCriteria != nil {
+		if reply.Triage == nil || reply.Description != nil || reply.AcceptanceCriteria != nil {
 			return domain.Fail(domain.Provider, "task triage requires its exact bounded triage choice, not execution or specification rewriting")
 		}
 		choice := reply.Triage
@@ -229,6 +275,7 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 		if reply.Triage != nil || reply.Description != nil || reply.AcceptanceCriteria != nil {
 			return domain.Fail(domain.Provider, "readiness is an exact independent task specification review")
 		}
+		discussion := launch.Task.DiscussionGeneration
 		if reply.Outcome == "clear" {
 			if _, err := e.changePrepared(ctx, *launch.Task, journal.ID+".readiness", "approve", reply.Summary, func(r *domain.TaskChange) {
 				r.SpecGeneration = launch.Task.SpecGeneration
@@ -241,8 +288,11 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 			}); err != nil {
 				return err
 			}
+			// Don't immediately review our own feedback. A subsequent reply
+			// or concurrent comment still changes this key.
+			discussion++
 		}
-		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, launch.Task.DiscussionGeneration, launch.Project.Epoch)
+		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, discussion, launch.Project.Epoch)
 		if err := e.State.Put(ctx, "task-readiness:"+launch.Task.ID, key); err != nil {
 			return err
 		}

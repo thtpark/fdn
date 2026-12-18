@@ -1100,6 +1100,7 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 | `retry-approve` | spec_generation, run_id, attempt; exact prior run and next otherwise-unsafe attempt |
 | `recovery-review` | spec_generation, run_id of the settled recovery, next recovery attempt; current project authority, one corrective inspection per interrupted execution; retains all spent counts and execution fences |
 | `clarity` | spec_generation, answer_ids; assignee's current understanding after recorded blockers resolved |
+| `ask-founder` | spec_generation and a question in reason. An independent project delegate can pause draft triage or pending readiness. The server sends a direct notification, creates a task mention and records a `direction` wait. The Founder replies to that comment to resume review. This does not grant approval. |
 | `waiting` | spec_generation, waiting object; stopped assignee with published questions |
 | `revert` | history_sequence; restore retained ordinary content, never resurrect authority |
 | `archive` | Only stopped terminal outcomes; preserve status/history |
