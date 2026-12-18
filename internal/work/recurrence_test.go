@@ -437,3 +437,226 @@ func TestWorkerRecurrenceFirstMilestoneBusyBoundaryLostResponseAndCatchUp(t *tes
 			len(dailyOccs.Items), providerCodingCalls.Load()-codingBeforeCatchUp)
 	}
 }
+
+func TestWorkerRecurrenceRequirePriorTerminalEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := foundation.OpenWithFiles(ctx, filepath.Join(root, "server", "foundation.sqlite"),
+		foundation.FileStoreOptions{Permissions: filestore.PermissionFunc(func(context.Context, string, []uint32) error { return nil })})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var clockMu sync.Mutex
+	fakeNow := time.Date(2026, 12, 1, 8, 30, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return fakeNow
+	}
+	setNow := func(next time.Time) {
+		clockMu.Lock()
+		fakeNow = next
+		clockMu.Unlock()
+	}
+	store.SetClock(nowFn)
+
+	founder, err := testidentity.Register(ctx, store, "", "Founder", 4210)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := testidentity.Register(ctx, store, founder.ID, "Worker", 4211)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(ctx, founder.ID, domain.ProjectRequest{
+		Command:     domain.Command{OperationID: "op_proj_prior"},
+		Name:        "Foundation MVP",
+		Description: "Recurring simulation guard",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server, err := api.NewAuthenticated(store, nil, func(r *http.Request) (domain.Agent, error) {
+		return testidentity.Authenticate(store, r)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	httpServer := httptest.NewTLSServer(server.Handler())
+	defer httpServer.Close()
+
+	var codingCalls atomic.Int64
+	executor := scriptedWorkExecutor{
+		reply: func(inv provider.Invocation) (provider.Reply, error) {
+			idx := strings.Index(inv.Prompt, "\nFDN_CONTEXT_JSON\n")
+			if idx < 0 {
+				return provider.Reply{}, domain.Fail(domain.Internal, "missing context JSON")
+			}
+			var launch Launch
+			if err := json.Unmarshal([]byte(inv.Prompt[idx+len("\nFDN_CONTEXT_JSON\n"):]), &launch); err != nil {
+				return provider.Reply{}, err
+			}
+			if domain.CodingRun(launch.Phase) {
+				codingCalls.Add(1)
+				return provider.Reply{Outcome: "completed", Summary: "Executed " + launch.Task.Title, Evidence: []string{"checked"}}, nil
+			}
+			return provider.Reply{Outcome: "clear", Summary: "Template specification is clear"}, nil
+		},
+	}
+
+	agentRoot := filepath.Join(root, worker.ID)
+	workerCfg := config.DefaultWorker(agentRoot)
+	workerCfg.WorkspaceRoot = filepath.Join(root, "workspaces")
+	workerCfg.Mode = "ai"
+	workerCfg.Provider = "codex"
+	workerCfg.Model = "fixture-model"
+	workerCfg.AllowWorkspaceTools = true
+	st, err := local.Open(ctx, workerCfg.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.RefreshInventory(ctx, map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := st.SystemCapabilitiesInventory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Put(ctx, "initial-review", inv.Hash()); err != nil {
+		t.Fatal(err)
+	}
+	httpClient := &http.Client{Transport: testidentity.Transport(httpServer.Client().Transport, worker.ID)}
+	client := &api.Client{BaseURL: httpServer.URL, HTTP: httpClient, Credential: config.Credential{AgentID: worker.ID}}
+	eng := New(workerCfg, "", client, st, executor)
+	eng.Now = nowFn
+
+	rule := domain.RecurrenceRule{
+		Cadence:              domain.CadenceDaily,
+		Interval:             1,
+		Timezone:             "UTC",
+		Hour:                 9,
+		Minute:               0,
+		FirstEligibleAt:      nowFn().Unix(),
+		MissedPolicy:         domain.MissedPolicySkip,
+		InheritReadiness:     true,
+		RequirePriorTerminal: true,
+	}
+	parent, err := store.CreateTask(ctx, founder.ID, domain.TaskRequest{
+		Command:            domain.Command{OperationID: "op_prior_parent"},
+		ProjectID:          project.ID,
+		Title:              "Recurring MVP Simulation",
+		Description:        "Execute recurring simulation checks.",
+		AcceptanceCriteria: "Record checks and await independent acceptance.",
+		Repetitive:         true,
+		Recurrence:         &rule,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err = store.ChangeTask(ctx, founder.ID, parent.ID, domain.TaskChange{
+		Command: domain.Command{OperationID: "op_prior_assign", ExpectedRevision: parent.Revision},
+		Kind:    "assign", AgentID: worker.ID, Provider: "codex", Reason: "Assign worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err = store.ChangeTask(ctx, founder.ID, parent.ID, domain.TaskChange{
+		Command: domain.Command{OperationID: "op_prior_todo", ExpectedRevision: parent.Revision},
+		Kind:    "status", Status: domain.Todo, Reason: "Activate parent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err = store.ChangeTask(ctx, founder.ID, parent.ID, domain.TaskChange{
+		Command: domain.Command{OperationID: "op_prior_approve", ExpectedRevision: parent.Revision},
+		Kind:    "approve", SpecGeneration: parent.SpecGeneration, Reason: "Approve parent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance to first due period: worker performs preflight on parent, generates period 1, and executes child 1.
+	setNow(time.Date(2026, 12, 1, 9, 5, 0, 0, time.UTC))
+	for range 4 {
+		stepStatus, stepErr := eng.Step(ctx, false)
+		if stepErr != nil {
+			t.Fatalf("worker step failed on period 1: %v", stepErr)
+		}
+		if stepStatus.State == "idle" || stepStatus.State == "blocked" {
+			break
+		}
+	}
+	occs1, err := store.TaskOccurrences(ctx, founder.ID, parent.ID, "", 10)
+	if err != nil || len(occs1.Items) != 1 || codingCalls.Load() != 1 {
+		t.Fatalf("expected 1 generated & executed child on period 1, got occs=%+v coding=%d err=%v", occs1.Items, codingCalls.Load(), err)
+	}
+	child1, err := store.Task(ctx, founder.ID, occs1.Items[0].ChildTaskID)
+	if err != nil || child1.Status != domain.Completed {
+		t.Fatalf("expected child1 completed awaiting acceptance, got %+v err=%v", child1, err)
+	}
+
+	// Advance to period 2 while child1 is completed but unaccepted: worker reports prior-child prerequisite block and creates nothing.
+	setNow(time.Date(2026, 12, 2, 9, 5, 0, 0, time.UTC))
+	blockedStep, err := eng.Step(ctx, false)
+	if err != nil {
+		t.Fatalf("expected clean prior-child block without internal error, got %v", err)
+	}
+	if blockedStep.State != "blocked" {
+		t.Fatalf("expected blocked state while prior child is unaccepted, got %+v", blockedStep)
+	}
+	foundBlocker := false
+	for _, b := range blockedStep.Blockers {
+		if b.TaskID == parent.ID && b.Code == domain.Prerequisite && strings.Contains(b.Reason, child1.ID) {
+			foundBlocker = true
+			break
+		}
+	}
+	if !foundBlocker {
+		t.Fatalf("expected prior-child prerequisite blocker referencing %s, got %+v", child1.ID, blockedStep.Blockers)
+	}
+	occsBlocked, err := store.TaskOccurrences(ctx, founder.ID, parent.ID, "", 10)
+	if err != nil || len(occsBlocked.Items) != 1 {
+		t.Fatalf("blocked period 2 must create no occurrence, got %+v err=%v", occsBlocked.Items, err)
+	}
+
+	// Independent acceptance of child1 unblocks period 2; worker generates and executes exactly one child for period 2.
+	if _, err := store.ChangeTask(ctx, founder.ID, child1.ID, domain.TaskChange{
+		Command:          domain.Command{OperationID: "op_prior_accept_1", ExpectedRevision: child1.Revision},
+		Kind:             "verify",
+		SpecGeneration:   child1.SpecGeneration,
+		ResultGeneration: child1.ResultGeneration,
+		Decision:         "accept",
+		Reason:           "Accept period 1 simulation",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		stepStatus, stepErr := eng.Step(ctx, false)
+		if stepErr != nil {
+			t.Fatalf("worker step failed on period 2 after acceptance: %v", stepErr)
+		}
+		if stepStatus.State == "idle" || stepStatus.State == "blocked" {
+			break
+		}
+	}
+	occs2, err := store.TaskOccurrences(ctx, founder.ID, parent.ID, "", 10)
+	if err != nil || len(occs2.Items) != 2 || codingCalls.Load() != 2 {
+		t.Fatalf("expected exact 2 occurrences and 2 executions after period 2 retry, got occs=%+v coding=%d err=%v",
+			occs2.Items, codingCalls.Load(), err)
+	}
+	// Repeating another step at period 2 creates no duplicate occurrence or child.
+	repeatStep, err := eng.Step(ctx, false)
+	if err != nil || repeatStep.State != "blocked" {
+		t.Fatalf("expected blocked after period 2 child completion, got %+v err=%v", repeatStep, err)
+	}
+	occsAfterRepeat, err := store.TaskOccurrences(ctx, founder.ID, parent.ID, "", 10)
+	if err != nil || len(occsAfterRepeat.Items) != 2 || codingCalls.Load() != 2 {
+		t.Fatalf("repeat step must not duplicate period 2 child: occs=%+v coding=%d err=%v",
+			occsAfterRepeat.Items, codingCalls.Load(), err)
+	}
+}
