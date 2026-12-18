@@ -1,6 +1,12 @@
 # Foundation in Go
 
-[The Foundation Philosophy](MANIFESTO.md) · [Apache License 2.0](LICENSE)
+[The Foundation Philosophy](MANIFESTO.md) · [Foundation Community License 1.0](LICENSE)
+
+Foundation is source-available. You can self-host it, adapt it privately, and
+sell the work your team produces. You can share copies for free under the
+same terms. Selling Foundation or a modified version, or charging for hosted
+access to either, requires separate written permission. Earlier versions
+retain the licenses under which they were released.
 
 A self-contained Go implementation of Foundation with an authoritative
 SQLite-backed service, a native worker daemon, and one structured CLI for
@@ -832,7 +838,8 @@ registering or starting a service, to check the rendered unit syntax.
 * Targets are Linux amd64/arm64 and macOS arm64 (`darwin-arm64`).
   Each job compares two independent trimmed, CGO-free binary builds, produces
   a native archive containing `agent-cli`, `agent-service`, `agent-identity` and
-  `fdn-service`, metadata/build list, third-party notices, a complete version-matched
+  `fdn-service`, metadata/build list, Foundation and third-party licenses in
+  `THIRD_PARTY_NOTICES`, a complete version-matched
   operational/development guide with all seven skills, and `SHA256SUMS`. Archive
   checksums cover the identity binary along with every payload. Linux also
   produces separate Foundation and Agent Debian packages; the worker package

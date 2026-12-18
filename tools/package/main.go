@@ -163,7 +163,7 @@ func packageNative(ctx context.Context, version, commit, goos, arch string, inte
 			return domain.Fail(domain.Internal, "independent binary builds were not byte-for-byte reproducible")
 		}
 	}
-	notices, err := thirdPartyNotices()
+	notices, err := packageNotices()
 	if err != nil {
 		return err
 	}
