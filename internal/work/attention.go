@@ -179,6 +179,13 @@ func (e *Engine) acknowledgeProcessingRoomMessage(ctx context.Context, message d
 	return nil
 }
 
+// A direction question is for the human Founder. Keep it visible in the
+// inbox, including when the Founder's own AI worker is enabled.
+func pendingDirection(task domain.Task, entryID string) bool {
+	w := task.Waiting
+	return w != nil && w.Kind == "direction" && slices.Contains(w.QuestionIDs, entryID)
+}
+
 func (e *Engine) attention(ctx context.Context, c config.Worker, manual bool) (bool, error) {
 	cursor := ""
 	retired := false
@@ -195,6 +202,9 @@ func (e *Engine) attention(ctx context.Context, c config.Worker, manual bool) (b
 			task, err := api.Call[domain.Task](ctx, e.Client, "GET", api.Path("tasks", item.TaskID), nil)
 			if err != nil {
 				return false, err
+			}
+			if pendingDirection(task, item.EntryID) {
+				continue
 			}
 			if task.Status.Terminal() || task.ArchivedAt != 0 {
 				entry, err := api.Call[domain.Entry](ctx, e.Client, "GET", api.Path("entries", item.EntryID), nil)

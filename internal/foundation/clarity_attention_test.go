@@ -301,8 +301,13 @@ func TestVerificationDirectionPreservesInspectionHold(t *testing.T) {
 	if inbox, err := f.s.Inbox(ctx, f.founder.ID, "", 100, false); err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, id) {
 		t.Fatalf("missing or duplicate notice: %+v %v", inbox, err)
 	}
-	if _, err := f.s.CreateEntry(ctx, f.founder.ID, task.ID, domain.EntryRequest{Command: op(), Kind: "comment", ParentID: id, Body: "Preserve all existing records."}); err != nil {
+	answer, err := f.s.CreateEntry(ctx, f.founder.ID, task.ID, domain.EntryRequest{Command: op(), Kind: "comment", ParentID: id, Body: "Preserve all existing records."})
+	if err != nil {
 		t.Fatal(err)
+	}
+	inbox, err := f.s.Inbox(ctx, f.other.ID, "", 100, false)
+	if err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, answer.ID) || !strings.Contains(inbox.Items[0].Body, task.ID) || inbox.Items[0].ResponseRequest {
+		t.Fatalf("expected linked notice to the verifier without replay: %+v %v", inbox, err)
 	}
 	task, err = f.s.Task(ctx, f.other.ID, task.ID)
 	if err != nil || task.Status != domain.Completed || task.ActiveRun != nil || task.Verification != nil || task.Waiting == nil || task.Waiting.Kind != domain.VerificationRun {

@@ -217,13 +217,43 @@ func (s *Store) publishDirection(ctx context.Context, tx *sql.Tx, a domain.Agent
 	if err := s.persistEntryWithTask(ctx, tx, &question, &t, a.ID, "create", "ask-founder"); err != nil {
 		return t, err
 	}
-	id := domain.NewOrderedID("message")
-	if _, err := insertMessage(ctx, tx, domain.Message{ID: id, ThreadID: id, SenderID: a.ID, RecipientID: founder.ID,
-		Body:   body + "\n\nPlease reply to @" + question.ID + " on @" + t.ID + " so I can review your direction.",
-		Origin: "service", Kind: "direct", State: "pending", CreatedAt: now, Revision: 1}); err != nil {
+	notice := body + "\n\nPlease reply to @" + question.ID + " on @" + t.ID + " so I can review your direction."
+	if err := s.directionNotice(ctx, tx, a.ID, founder.ID, notice); err != nil {
 		return t, err
 	}
 	return get[domain.Task](ctx, tx, "tasks", t.ID)
+}
+
+// Service notices identify the discussion and never start an automatic
+// conversation, re-run tools or delegate authority.
+func (s *Store) directionNotice(ctx context.Context, tx *sql.Tx, from, to, body string) error {
+	id := domain.NewOrderedID("message")
+	_, err := insertMessage(ctx, tx, domain.Message{ID: id, ThreadID: id, SenderID: from, RecipientID: to, Body: body,
+		Origin: "service", Kind: "direct", State: "pending", CreatedAt: s.timestamp(), Revision: 1})
+	return err
+}
+
+func (s *Store) notifyVerifier(ctx context.Context, tx *sql.Tx, task domain.Task, answer domain.Entry) error {
+	question, err := get[domain.Entry](ctx, tx, "entries", answer.ParentID)
+	if err != nil {
+		return err
+	}
+	project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(project.Delegates, question.AuthorID) {
+		return nil
+	}
+	reviewer, err := get[domain.Agent](ctx, tx, "agents", question.AuthorID)
+	if err != nil {
+		return err
+	}
+	if reviewer.ID == task.AssigneeID || !eligibleApprover(reviewer, project, task, true) {
+		return nil
+	}
+	notice := "Founder replied at @" + answer.ID + " on @" + task.ID + ". Inspect the prior review, current head and any external effects before explicitly accepting or requesting rework. Do not repeat an uncertain action."
+	return s.directionNotice(ctx, tx, answer.AuthorID, reviewer.ID, notice)
 }
 
 func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.Agent, opID string, task *domain.Task, entry *domain.Entry, action string) error {
@@ -241,6 +271,9 @@ func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.A
 			// A verifier could have affected an external repository. An
 			// answer must not replay tools or send the assignee into rework.
 			if task.Status == domain.Completed {
+				if err := s.notifyVerifier(ctx, tx, *task, *entry); err != nil {
+					return err
+				}
 				task.Waiting = &domain.Waiting{Kind: domain.VerificationRun, Reason: "Founder replied. Inspect the prior run and external effects before deciding.", Since: s.timestamp()}
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE attention SET state='handled' WHERE agent_id=? AND entry_id=? AND state='pending'", a.ID, entry.ParentID); err != nil {

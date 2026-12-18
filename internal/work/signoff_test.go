@@ -107,3 +107,35 @@ func TestReadinessNotificationRouting(t *testing.T) {
 		})
 	}
 }
+
+type delegatePageTransport struct{ *pushFixture }
+
+func (r delegatePageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodGet || req.URL.Path != "/v1/tasks" {
+		return r.pushFixture.RoundTrip(req)
+	}
+	q := req.URL.Query()
+	task := r.task
+	task.Status = domain.Status(q.Get("status"))
+	task.ProjectID = q.Get("project")
+	if q.Get("cursor") == "" {
+		task.ID, task.Priority = "first", 1
+		return r.response(domain.Page[domain.Task]{Items: []domain.Task{task}, NextCursor: "next/+page"}, nil)
+	}
+	if q.Get("cursor") != "next/+page" {
+		r.t.Fatalf("bad cursor %q", q.Get("cursor"))
+	}
+	task.ID, task.Priority = "second", 4
+	return r.response(domain.Page[domain.Task]{Items: []domain.Task{task}}, nil)
+}
+
+func TestDelegateReviewsAllPagesByPriority(t *testing.T) {
+	f := newPushFixture(t)
+	f.engine.Client.HTTP.Transport = delegatePageTransport{f}
+	for _, status := range []domain.Status{domain.Draft, domain.Todo} {
+		tasks, err := f.engine.delegateTasks(context.Background(), f.project.ID, status)
+		if err != nil || len(tasks) != 2 || tasks[0].ID != "second" || tasks[0].Status != status || tasks[0].ProjectID != f.project.ID {
+			t.Fatalf("lost later high priority %s review: %+v %v", status, tasks, err)
+		}
+	}
+}

@@ -123,6 +123,9 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 		if err != nil {
 			return err
 		}
+		if pendingDirection(task, item.EntryID) {
+			continue
+		}
 		launches = append(launches, Launch{Task: &task, Attention: item})
 	}
 	reviews, _, err := e.verificationCandidates(ctx, me)

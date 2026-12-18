@@ -55,6 +55,26 @@ func internalDeliveryProject(ctx context.Context, client *api.Client, projectID 
 	return len(repos.Items) != 0, nil
 }
 
+// The server pages by ID. Collect every page before choosing by priority.
+// Otherwise earlier waiting tasks can permanently hide later reviews.
+func (e *Engine) delegateTasks(ctx context.Context, projectID string, status domain.Status) ([]domain.Task, error) {
+	base := "/v1/tasks?project=" + url.QueryEscape(projectID) + "&status=" + url.QueryEscape(string(status)) + "&limit=200"
+	var tasks []domain.Task
+	for path := base; ; {
+		page, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, page.Items...)
+		if page.NextCursor == "" {
+			break
+		}
+		path = base + "&cursor=" + url.QueryEscape(page.NextCursor)
+	}
+	sortTasksByPriority(tasks)
+	return tasks, nil
+}
+
 func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool, me domain.Agent) (bool, string, error) {
 	projects, err := api.Call[[]domain.Project](ctx, e.Client, http.MethodGet, "/v1/projects", nil)
 	if err != nil {
@@ -71,13 +91,11 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 		if !internal {
 			continue
 		}
-		drafts, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet,
-			"/v1/tasks?project="+url.QueryEscape(project.ID)+"&status=draft&limit=200", nil)
+		drafts, err := e.delegateTasks(ctx, project.ID, domain.Draft)
 		if err != nil {
 			return false, "", err
 		}
-		sortTasksByPriority(drafts.Items)
-		for _, task := range drafts.Items {
+		for _, task := range drafts {
 			if task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil || task.Waiting != nil ||
 				strings.TrimSpace(task.Description) == "" || strings.TrimSpace(task.AcceptanceCriteria) == "" {
 				continue
@@ -106,13 +124,11 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 			}
 			return true, task.ID, err
 		}
-		candidates, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet,
-			"/v1/tasks?project="+url.QueryEscape(project.ID)+"&status=todo&limit=200", nil)
+		candidates, err := e.delegateTasks(ctx, project.ID, domain.Todo)
 		if err != nil {
 			return false, "", err
 		}
-		sortTasksByPriority(candidates.Items)
-		for _, task := range candidates.Items {
+		for _, task := range candidates {
 			if task.AssigneeID == me.ID || task.AssigneeID == "" || task.ArchivedAt != 0 || task.Repetitive ||
 				task.Readiness != nil || task.ActiveRun != nil || task.Waiting != nil ||
 				strings.TrimSpace(task.Description) == "" || strings.TrimSpace(task.AcceptanceCriteria) == "" ||

@@ -348,6 +348,18 @@ func TestDelegateDirectionOnlyPausesAffectedReview(t *testing.T) {
 		t.Fatalf("wrong pending draft: %+v", pending)
 	}
 	q := pending.Waiting.QuestionIDs[0]
+	founderEngine := makeEngine(founder, scriptedWorkExecutor{reply: func(provider.Invocation) (provider.Reply, error) {
+		t.Fatal("Founder worker tried to answer a human decision")
+		return provider.Reply{}, nil
+	}})
+	for _, manual := range []bool{false, true} {
+		if acted, err := founderEngine.attention(ctx, founderEngine.Config, manual); err != nil || acted {
+			t.Fatalf("processed the Founder decision automatically: %v %v", acted, err)
+		}
+	}
+	if page, err := store.Attention(ctx, founder.ID, "", 100); err != nil || len(page.Items) != 1 || page.Items[0].EntryID != q {
+		t.Fatalf("lost the human decision request: %+v %v", page, err)
+	}
 	question, err := store.Entry(ctx, founder.ID, q)
 	if err != nil || question.AuthorID != delegate.ID || len(question.Mentions) != 1 || question.Mentions[0] != founder.ID {
 		t.Fatalf("wrong direction question: %+v %v", question, err)
