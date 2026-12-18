@@ -585,18 +585,35 @@ func (e *Engine) requestSignoff(ctx context.Context, task domain.Task, project d
 	if err != nil {
 		return err
 	}
-	recipients := []string{}
+	var recipients, delegates []string
+	hasFounder := false
 	for _, agent := range agents {
-		if !agent.Active || (!agent.Founder && !slices.Contains(project.Delegates, agent.ID)) {
-			continue
-		}
-		if len(task.Policy.RequiredActors) > 0 && !slices.Contains(task.Policy.RequiredActors, agent.ID) {
-			continue
-		}
-		if task.Policy.IndependentReadiness && agent.ID == task.AssigneeID {
+		// A direct message cannot go back to its sender. Approval itself
+		// remains subject to the server's current policy and authority checks.
+		if agent.ID == e.Client.Credential.AgentID || !domain.EligibleApprover(agent, project, task, false) {
 			continue
 		}
 		recipients = append(recipients, agent.ID)
+		if agent.Founder {
+			hasFounder = true
+		} else if agent.ID != task.AssigneeID && agent.Mode == "ai" &&
+			(agent.Status == nil || (!agent.Status.Stale && agent.Status.State != "paused")) {
+			delegates = append(delegates, agent.ID)
+		}
+	}
+	// Only suppress a routine Founder notification where delegateStep can
+	// review the task. A service notice alone cannot trigger an AI approval.
+	if hasFounder && len(delegates) > 0 && len(task.Policy.RequiredActors) == 0 &&
+		project.ID != domain.AdhocProjectID && task.Status == domain.Todo && !task.Repetitive &&
+		task.ActiveRun == nil && task.Waiting == nil && task.Readiness == nil && task.ArchivedAt == 0 &&
+		task.AssigneeID != "" && strings.TrimSpace(task.Description) != "" && strings.TrimSpace(task.AcceptanceCriteria) != "" {
+		internal, err := internalDeliveryProject(ctx, e.Client, project.ID)
+		if err != nil {
+			return err
+		}
+		if internal {
+			recipients = delegates
+		}
 	}
 	if len(recipients) == 0 {
 		return domain.Fail(domain.Prerequisite, "no current project authority satisfies the named/independent readiness policy")

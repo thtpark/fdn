@@ -14,7 +14,11 @@ func (s *Store) reportVerification(ctx context.Context, tx *sql.Tx, a domain.Age
 	if req.ResultGeneration != run.ResultGeneration {
 		return outcome, domain.Fail(domain.Conflict, "verification report must identify its exact claimed result")
 	}
-	if req.Waiting != nil || req.SafeToRetry || (req.ApproveRework && (req.Outcome != "completed" || req.Decision != "rework")) {
+	if w := req.Waiting; w != nil && (a.Founder || req.Outcome != "paused" || w.Kind != "direction" ||
+		len(w.QuestionIDs) != 0 || len(w.RequestedIDs) != 0 || w.Since != 0) {
+		return outcome, domain.Fail(domain.Invalid, "a paused delegate verification can request Founder direction only")
+	}
+	if req.SafeToRetry || (req.ApproveRework && (req.Outcome != "completed" || req.Decision != "rework")) {
 		return outcome, domain.Fail(domain.Invalid, "verification cannot resolve assignee blockers, declare safe retries or approve unrelated work")
 	}
 	if req.Outcome == "completed" {
@@ -98,7 +102,14 @@ func (s *Store) reportVerification(ctx context.Context, tx *sql.Tx, a domain.Age
 			}
 		}
 	}
-	if err := s.saveTask(ctx, tx, &t, a.ID, "verification-report", req.Summary); err != nil {
+	if !stale && req.Waiting != nil {
+		// The current claim binds the delegate, project and result. A stale
+		// reviewer must not notify the Founder or overwrite a newer wait.
+		t, err = s.publishDirection(ctx, tx, a, t, req.Waiting.Reason)
+		if err != nil {
+			return outcome, err
+		}
+	} else if err := s.saveTask(ctx, tx, &t, a.ID, "verification-report", req.Summary); err != nil {
 		return outcome, err
 	}
 	if err := s.adhocRunWorklog(ctx, tx, t, run); err != nil {

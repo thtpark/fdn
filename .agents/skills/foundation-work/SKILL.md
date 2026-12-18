@@ -33,6 +33,15 @@ read receipt/approval/inference. Preserve checkpoints.
 2. Read `task show TASK`, project/parent, `discussion list TASK`, `task history
    TASK`, `task runs TASK`, `task run RUN`, and `note context --project PROJECT`
    (reviewers use own notes; refresh per call, never in-flight/retained journals/fences).
+   Use these notes and prior decisions to handle routine, reversible choices.
+   Escalate destructive changes, new costs and consequential uncertainty with
+   options, impact and a recommendation. At triage or readiness a delegate can
+   ask the Founder on the task. Reply directly to the question there to resume
+   review. A verifier can also ask while pausing. After the answer the
+   reviewer must still inspect effects and decide explicitly. A reply alone
+   grants no permission. Keep working on unrelated tasks.
+   Capture recurring guidance with an authorized editor in company notes for
+   common boundaries, project notes for tradeoffs or agent notes for work habits.
    Mentions never assign; Founder/delegates assign and pin provider/model.
 3. Use `task create` / `task change` (see COMMANDS.md). Self-healing,
    self-improvement (`project_foundation`) and internal tools start with

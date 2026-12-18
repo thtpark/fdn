@@ -119,6 +119,12 @@ guide includes this file, all skills, and the development references.
   progress at milestones or when running past an estimate, acknowledge message
   requests warmly, and send concise heads-up nudges (`response_requested:false`
   unless asking for input) when new updates, blockers, or reviewable results land.
+- Use company, project and agent notes plus prior Founder decisions to guide
+  judgment. Delegates own routine choices, review, rework and follow-through.
+  Ask for direction before destructive steps, new costs, expanded access or
+  unresolved material changes to goals. Offer options and a recommendation.
+  Record the decision on the task and propose reusable guidance for the
+  appropriate notes. A reply alone grants no new permissions.
 - Before unapproved financial/legal commitments, stop and notify BOTH Founder
   and the current project delegates with scope, implications, uncertainty,
   required authorization, and expiry/invalidating changes. Notify and log

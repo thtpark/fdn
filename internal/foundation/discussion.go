@@ -177,6 +177,55 @@ func (s *Store) prepareCommentFeedback(ctx context.Context, tx *sql.Tx, a domain
 	return true, nil
 }
 
+// A delegate can stop one review for direction. The server selects the recipient
+// and commits the question, wait and notification in the same operation.
+func (s *Store) askFounder(ctx context.Context, tx *sql.Tx, a domain.Agent, p domain.Project, t domain.Task, req domain.TaskChange) (domain.Task, error) {
+	if a.Founder || !slices.Contains(p.Delegates, a.ID) || a.ID == t.AssigneeID || p.ID == domain.AdhocProjectID {
+		return t, domain.Fail(domain.Denied, "a current independent project delegate is required")
+	}
+	if req.SpecGeneration != t.SpecGeneration {
+		return t, domain.Fail(domain.Conflict, "specification changed")
+	}
+	if (t.Status != domain.Draft && t.Status != domain.Todo) || t.Repetitive || t.Waiting != nil ||
+		t.ActiveRun != nil || t.UnsafeRetry || t.Readiness != nil || (t.Result != nil && t.Result.SpecGeneration == t.SpecGeneration) {
+		return t, domain.Fail(domain.Prerequisite, "direction is limited to pending triage or readiness")
+	}
+	if t.Status == domain.Todo && !eligibleApprover(a, p, t, false) {
+		return t, domain.Fail(domain.Denied, "current readiness reviewer required")
+	}
+	return s.publishDirection(ctx, tx, a, t, req.Reason)
+}
+
+func (s *Store) publishDirection(ctx context.Context, tx *sql.Tx, a domain.Agent, t domain.Task, body string) (domain.Task, error) {
+	if err := domain.CheckText(body, "Founder question", 8192, true); err != nil {
+		return t, err
+	}
+	if mentionPattern.MatchString(body) {
+		return t, domain.Fail(domain.Invalid, "the server addresses the Founder question")
+	}
+	if err := checkInlineAttachments(body, nil); err != nil {
+		return t, err
+	}
+	founder, err := activeFounder(ctx, tx)
+	if err != nil {
+		return t, err
+	}
+	now := s.timestamp()
+	question := domain.Entry{ID: domain.NewID("comment"), TaskID: t.ID, Kind: "comment", AuthorID: a.ID,
+		Body: "@{" + founder.ID + "} " + body, Mentions: []string{founder.ID}, Generation: 1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	t.Waiting = &domain.Waiting{Kind: "direction", Reason: body, RequestedIDs: []string{founder.ID}, QuestionIDs: []string{question.ID}, Since: now}
+	if err := s.persistEntryWithTask(ctx, tx, &question, &t, a.ID, "create", "ask-founder"); err != nil {
+		return t, err
+	}
+	id := domain.NewOrderedID("message")
+	if _, err := insertMessage(ctx, tx, domain.Message{ID: id, ThreadID: id, SenderID: a.ID, RecipientID: founder.ID,
+		Body:   body + "\n\nPlease reply to @" + question.ID + " on @" + t.ID + " so I can review your direction.",
+		Origin: "service", Kind: "direct", State: "pending", CreatedAt: now, Revision: 1}); err != nil {
+		return t, err
+	}
+	return get[domain.Task](ctx, tx, "tasks", t.ID)
+}
+
 func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.Agent, opID string, task *domain.Task, entry *domain.Entry, action string) error {
 	mentions, err := resolveMentions(ctx, tx, entry.Body, entry.AuthorID)
 	if err != nil {
@@ -185,6 +234,20 @@ func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.A
 	entry.Mentions = mentions
 	taskAction := "discussion"
 	if entry.Kind == "comment" {
+		// A reply reopens review only. It cannot grant readiness or spending authority.
+		if w := task.Waiting; action == "create" && w != nil && w.Kind == "direction" && a.Founder &&
+			slices.Contains(w.RequestedIDs, a.ID) && slices.Contains(w.QuestionIDs, entry.ParentID) && strings.TrimSpace(entry.Body) != "" {
+			task.Waiting = nil
+			// A verifier could have affected an external repository. An
+			// answer must not replay tools or send the assignee into rework.
+			if task.Status == domain.Completed {
+				task.Waiting = &domain.Waiting{Kind: domain.VerificationRun, Reason: "Founder replied. Inspect the prior run and external effects before deciding.", Since: s.timestamp()}
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE attention SET state='handled' WHERE agent_id=? AND entry_id=? AND state='pending'", a.ID, entry.ParentID); err != nil {
+				return err
+			}
+			return s.persistEntryWithTask(ctx, tx, entry, task, a.ID, action, "founder-reply")
+		}
 		resumed, err := s.prepareCommentFeedback(ctx, tx, a, opID, task, entry)
 		if err != nil {
 			return err
@@ -269,6 +332,9 @@ func (s *Store) EditEntry(ctx context.Context, actor, id string, req domain.Entr
 		task, err := get[domain.Task](ctx, tx, "tasks", e.TaskID)
 		if err != nil {
 			return e, err
+		}
+		if w := task.Waiting; w != nil && w.Kind == "direction" && slices.Contains(w.QuestionIDs, id) {
+			return e, domain.Fail(domain.Prerequisite, "the pending Founder question must match its notification")
 		}
 		if e.Review != nil && e.Review.Decision == "feedback" {
 			e.Review = nil

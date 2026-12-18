@@ -125,7 +125,7 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 		}
 		launches = append(launches, Launch{Task: &task, Attention: item})
 	}
-	reviews, err := e.verificationCandidates(ctx, me)
+	reviews, _, err := e.verificationCandidates(ctx, me)
 	if err != nil {
 		return err
 	}

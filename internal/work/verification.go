@@ -10,12 +10,13 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
-func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([]domain.Task, error) {
+func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([]domain.Task, []Blocker, error) {
 	projects, err := api.Call[[]domain.Project](ctx, e.Client, http.MethodGet, "/v1/projects", nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	items := []domain.Task{}
+	var holds []Blocker
 	for _, project := range projects {
 		if project.Archived || (!me.Founder && !slices.Contains(project.Delegates, me.ID)) {
 			continue
@@ -28,12 +29,24 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 			}
 			page, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet, path, nil)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			for _, task := range page.Items {
-				if task.AssigneeID != me.ID && task.ActiveRun == nil && task.Waiting == nil && !task.Repetitive && task.Result != nil && task.Result.SpecGeneration == task.SpecGeneration && domain.EligibleApprover(me, project, task, true) {
-					items = append(items, task)
+				if task.ProjectID != project.ID || task.Status != domain.Completed || task.ArchivedAt != 0 ||
+					task.AssigneeID == me.ID || task.ActiveRun != nil || task.Repetitive || task.Result == nil ||
+					task.Result.SpecGeneration != task.SpecGeneration || !domain.EligibleApprover(me, project, task, true) {
+					continue
 				}
+				// A stopped verifier may already have merged the PR. Surface the
+				// hold to the reviewer without admitting another tool invocation.
+				if task.Waiting != nil {
+					if task.Waiting.Kind == domain.VerificationRun {
+						holds = append(holds, Blocker{TaskID: task.ID, Code: domain.Prerequisite,
+							Reason: "Verification stopped. Inspect the prior run, current result and any external effects before explicitly accepting or requesting rework. Do not repeat the action."})
+					}
+					continue
+				}
+				items = append(items, task)
 			}
 			cursor = page.NextCursor
 			if cursor == "" {
@@ -47,7 +60,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 		}
 		return b.Importance - a.Importance
 	})
-	return items, nil
+	return items, holds, nil
 }
 
 func (e *Engine) verify(ctx context.Context, c config.Worker, me domain.Agent, task domain.Task, manual bool) error {

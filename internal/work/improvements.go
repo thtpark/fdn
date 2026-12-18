@@ -78,7 +78,7 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 		}
 		sortTasksByPriority(drafts.Items)
 		for _, task := range drafts.Items {
-			if task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil ||
+			if task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil || task.Waiting != nil ||
 				strings.TrimSpace(task.Description) == "" || strings.TrimSpace(task.AcceptanceCriteria) == "" {
 				continue
 			}
@@ -143,12 +143,42 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 	return false, "", nil
 }
 
+func validateDelegateQuestion(launch Launch, reply provider.Reply) error {
+	if len(reply.Questions) == 0 {
+		return nil
+	}
+	triage := reply.Triage
+	draft := launch.Phase == "task-triage" && reply.Outcome == "reviewed" && triage != nil &&
+		triage.Decision == "defer" && triage.Priority == 0 && triage.Importance == 0 && triage.AssigneeID == "" && triage.Source == nil
+	readiness := launch.Phase == "task-readiness" && triage == nil && (reply.Outcome == "blocked" || reply.Outcome == "paused")
+	verification := launch.Phase == domain.VerificationRun && triage == nil && reply.Outcome == "paused" && reply.Decision == ""
+	if (launch.ExecutorAgent != nil && launch.ExecutorAgent.Founder) || (launch.Task != nil && launch.AgentID != "" && launch.AgentID == launch.Task.AssigneeID) ||
+		(!draft && !readiness && !verification) || reply.Action != nil || reply.Description != nil || reply.AcceptanceCriteria != nil ||
+		len(reply.Questions) != 1 || len(reply.Questions[0].RespondentIDs) != 0 || strings.Contains(reply.Questions[0].Body, "@{") ||
+		domain.CheckText(reply.Questions[0].Body, "question", 8192, true) != nil {
+		return domain.Fail(domain.Provider, "Founder direction requires a single unaddressed question with deferred triage, blocked readiness or paused verification and no changes")
+	}
+	return nil
+}
+
 func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, launch Launch, reply provider.Reply) error {
 	if launch.Task == nil || launch.Project == nil || reply.Decision != "" || reply.Action != nil {
 		return domain.Fail(domain.Provider, "delegate task review omitted its bound task/project context")
 	}
+	if len(reply.Questions) != 0 {
+		if err := validateDelegateQuestion(launch, reply); err != nil {
+			return err
+		}
+		_, err := e.changePrepared(ctx, *launch.Task, journal.ID+".direction", "ask-founder", reply.Questions[0].Body, func(r *domain.TaskChange) {
+			r.SpecGeneration = launch.Task.SpecGeneration
+		})
+		if err != nil {
+			return err
+		}
+		return e.done(ctx, journal)
+	}
 	if launch.Phase == "task-triage" {
-		if reply.Triage == nil || len(reply.Questions) != 0 || reply.Description != nil || reply.AcceptanceCriteria != nil {
+		if reply.Triage == nil || reply.Description != nil || reply.AcceptanceCriteria != nil {
 			return domain.Fail(domain.Provider, "task triage requires its exact bounded triage choice, not execution or specification rewriting")
 		}
 		choice := reply.Triage
@@ -229,6 +259,7 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 		if reply.Triage != nil || reply.Description != nil || reply.AcceptanceCriteria != nil {
 			return domain.Fail(domain.Provider, "readiness is an exact independent task specification review")
 		}
+		discussion := launch.Task.DiscussionGeneration
 		if reply.Outcome == "clear" {
 			if _, err := e.changePrepared(ctx, *launch.Task, journal.ID+".readiness", "approve", reply.Summary, func(r *domain.TaskChange) {
 				r.SpecGeneration = launch.Task.SpecGeneration
@@ -241,8 +272,11 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 			}); err != nil {
 				return err
 			}
+			// Don't immediately review our own feedback. A subsequent reply
+			// or concurrent comment still changes this key.
+			discussion++
 		}
-		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, launch.Task.DiscussionGeneration, launch.Project.Epoch)
+		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, discussion, launch.Project.Epoch)
 		if err := e.State.Put(ctx, "task-readiness:"+launch.Task.ID, key); err != nil {
 			return err
 		}
