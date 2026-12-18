@@ -309,6 +309,9 @@ func TestVerificationDirectionPreservesInspectionHold(t *testing.T) {
 	if err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, answer.ID) || !strings.Contains(inbox.Items[0].Body, task.ID) || inbox.Items[0].ResponseRequest {
 		t.Fatalf("expected linked notice to the verifier without replay: %+v %v", inbox, err)
 	}
+	if body := inbox.Items[0].Body; !strings.Contains(body, "current result") || strings.Contains(body, "current head") {
+		t.Fatalf("a review notice must apply to deliverables outside source control: %s", body)
+	}
 	task, err = f.s.Task(ctx, f.other.ID, task.ID)
 	if err != nil || task.Status != domain.Completed || task.ActiveRun != nil || task.Verification != nil || task.Waiting == nil || task.Waiting.Kind != domain.VerificationRun {
 		t.Fatal("reply replayed verification, authorized rework or accepted the PR", task, err)

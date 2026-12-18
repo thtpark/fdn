@@ -252,7 +252,7 @@ func (s *Store) notifyVerifier(ctx context.Context, tx *sql.Tx, task domain.Task
 	if reviewer.ID == task.AssigneeID || !eligibleApprover(reviewer, project, task, true) {
 		return nil
 	}
-	notice := "Founder replied at @" + answer.ID + " on @" + task.ID + ". Inspect the prior review, current head and any external effects before explicitly accepting or requesting rework. Do not repeat an uncertain action."
+	notice := "Founder replied at @" + answer.ID + " on @" + task.ID + ". Check the current result against the agreed criteria. Inspect the prior review and any external effects before explicitly accepting or requesting rework. Do not repeat an uncertain action."
 	return s.directionNotice(ctx, tx, answer.AuthorID, reviewer.ID, notice)
 }
 
