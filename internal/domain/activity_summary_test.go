@@ -8,6 +8,7 @@ import (
 
 func TestActivitySummariesAreConciseAndContainNoPrivateContext(t *testing.T) {
 	for _, item := range []struct{ phase, activity, blocker, text, state string }{
+		{"invoking", "responsibility", "", "Checking a standing responsibility", "working"},
 		{"invoking", "scope", "", "Reviewing task scope", "working"},
 		{"invoking", "acceptance", "", "Reviewing acceptance criteria", "working"},
 		{"invoking", "execution", "", "Working on an approved task", "working"},

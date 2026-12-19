@@ -118,6 +118,8 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 		return a.deviceCommand(ctx, r, tail)
 	case "project":
 		return a.projectCommand(ctx, r, tail)
+	case "responsibility":
+		return a.responsibilityCommand(ctx, r, tail)
 	case "note":
 		return a.noteCommand(ctx, r, tail)
 	case "file":

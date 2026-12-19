@@ -247,14 +247,7 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 		}
 		launch.Requester = &requester
 	}
-	contextBodies := []string{body}
-	for _, message := range launch.Thread {
-		contextBodies = append(contextBodies, message.Body)
-	}
-	for _, message := range launch.RoomHistory {
-		contextBodies = append(contextBodies, message.Body)
-	}
-	for _, id := range conversationTaskID.FindAllString(strings.Join(contextBodies, "\n"), -1) {
+	for _, id := range conversationReferences(launch, body) {
 		if (launch.Task != nil && launch.Task.ID == id) || slices.ContainsFunc(launch.ReferencedTasks, func(task domain.Task) bool { return task.ID == id }) {
 			continue
 		}
@@ -276,6 +269,32 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 		}
 	}
 	return nil
+}
+
+// Keep the transcript chronological for the model. Spend the limited task
+// lookups on the request and its quoted parent first, then on recent history.
+func conversationReferences(launch *Launch, body string) []string {
+	bodies := []string{body, ""}
+	add := func(id, text, current, parent string) {
+		switch id {
+		case current:
+			return
+		case parent:
+			bodies[1] = text
+		default:
+			bodies = append(bodies, text)
+		}
+	}
+	if source := launch.RoomMessage; source != nil {
+		for _, item := range slices.Backward(launch.RoomHistory) {
+			add(item.ID, item.Body, source.ID, source.ReplyToID)
+		}
+	} else if source := launch.Message; source != nil {
+		for _, item := range slices.Backward(launch.Thread) {
+			add(item.ID, item.Body, source.ID, source.ReplyToID)
+		}
+	}
+	return conversationTaskID.FindAllString(strings.Join(bodies, "\n"), -1)
 }
 
 func conversationParts(reply provider.Reply) ([]string, error) {
