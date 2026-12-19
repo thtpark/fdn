@@ -143,18 +143,24 @@ func (e *Engine) resolveConversationContinuation(ctx context.Context, action *co
 	return nil
 }
 
-func (e *Engine) bindConversationContinuation(ctx context.Context, action *conversationAction) error {
-	var task *domain.Task
-	for index := range action.Source.ReferencedTasks {
-		if action.Source.ReferencedTasks[index].ID == action.Plan.TaskID {
-			task = &action.Source.ReferencedTasks[index]
-			break
+// continuationTask only checks the immutable context supplied to the provider.
+// Missing local history and later source changes are separate binding errors.
+func (e *Engine) continuationTask(action *conversationAction) *domain.Task {
+	for i := range action.Source.ReferencedTasks {
+		task := &action.Source.ReferencedTasks[i]
+		if task.ID != action.Plan.TaskID {
+			continue
 		}
+		if task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
+			task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.ActiveRun != nil {
+			return nil
+		}
+		return task
 	}
-	if task == nil || task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
-		task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.ActiveRun != nil {
-		return domain.Fail(domain.Prerequisite, "a continuation must name the current stopped owned Adhoc task from its actual thread")
-	}
+	return nil
+}
+
+func (e *Engine) bindConversationContinuation(ctx context.Context, action *conversationAction, task *domain.Task) error {
 	var parentID string
 	found, err := e.State.Get(ctx, "conversation-task:"+task.ID, &parentID)
 	if err != nil {

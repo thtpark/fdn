@@ -2156,6 +2156,13 @@ risk still uses the exact current `retry-approve` authority path after actual
 review. `work recover --acknowledge-stopped` remains native operator recovery,
 not authorization to replay effects.
 
+A message can load four distinct task references. References in the request
+and its quoted parent take priority, followed by the newest history. A task ID
+in chat alone cannot authorize continuation. If a prepared reply names an
+unavailable or ineligible task, the worker retains the rejected reply and lets
+unrelated work proceed. A reply already being applied keeps its recovery
+protections. No replacement task or automatic execution retry is authorized.
+
 During admitted recovery, invoke the absolute `recovery.inspection_cli` supplied
 by the controller, not an arbitrary CLI on PATH or a source wrapper. Its
 `work recovery-inspect --input FILE` input is:
