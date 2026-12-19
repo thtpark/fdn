@@ -16,6 +16,7 @@ type Query struct {
 	Scope           string `json:"scope,omitempty"`
 	Project         string `json:"project,omitempty"`
 	Assignee        string `json:"assignee,omitempty"`
+	Owner           string `json:"owner,omitempty"`
 	Status          string `json:"status,omitempty"`
 	Cursor          string `json:"cursor,omitempty"`
 	Archived        bool   `json:"archived,omitempty"`
@@ -30,13 +31,16 @@ type Query struct {
 	End             string `json:"end,omitempty"`
 }
 
-var kinds = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var kinds = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (q Query) Validate() error {
 	if !slices.Contains(kinds, q.Kind) || q.Limit < 0 || q.Limit > 200 || len(q.Cursor) > 512 || q.Offset < 0 || q.Offset > domain.MaxFileSize {
 		return domain.Fail(domain.Invalid, "unsupported observer query or page budget")
 	}
-	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Peer, q.Product, q.Start, q.End} {
+	if (q.Kind == "responsibility" && !domain.ValidOperation(q.ID)) || (q.Kind == "responsibilities" && q.Limit > 100) {
+		return domain.Fail(domain.Invalid, "invalid responsibility ID or page size")
+	}
+	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Owner, q.Peer, q.Product, q.Start, q.End} {
 		if len(value) > 512 || strings.ContainsAny(value, "\x00\r\n") || strings.HasPrefix(value, "-") {
 			return domain.Fail(domain.Invalid, "invalid observer query target")
 		}
@@ -126,6 +130,10 @@ func (q Query) Matches(u domain.Update, actor string) bool {
 		return u.SourceID == q.ID
 	case "mentions":
 		return u.Topic == "attention"
+	case "responsibilities":
+		return u.Topic == "responsibility" && (q.Project == "" || q.Project == u.ProjectID)
+	case "responsibility":
+		return u.Topic == "responsibility" && u.SourceID == q.ID
 	case "note", "noteHistory":
 		id, err := domain.NoteID(q.Scope, q.ID)
 		return err == nil && u.SourceID == id && u.Topic == "note"
@@ -189,6 +197,10 @@ func Filters(queries []Query, actor string) (domain.UpdateFilter, domain.UpdateF
 			private.Topics = append(private.Topics, "assistance")
 		case "mentions":
 			private.Topics = append(private.Topics, "attention")
+		case "responsibilities":
+			private.Topics = append(private.Topics, "responsibility")
+		case "responsibility":
+			private.Sources = append(private.Sources, q.ID)
 		case "task", "taskHistory", "taskRecurrence", "taskOccurrences", "discussion", "runs":
 			public.Tasks = append(public.Tasks, q.ID)
 		case "retention":

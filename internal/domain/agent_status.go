@@ -119,6 +119,8 @@ func SummarizeActivity(h WorkerHealth) ActivitySummary {
 			status.Text = "Reviewing acceptance criteria"
 		case "preflight":
 			status.Text = "Checking task readiness"
+		case "responsibility":
+			status.Text = "Checking a standing responsibility"
 		case "task-triage":
 			status.Text = "Triaging a proposed task"
 		case "task-readiness":

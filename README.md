@@ -13,12 +13,12 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.85`) advances server SQL to **15**, preserving
+overwritten. Current source (`0.3.86`) advances server SQL to **16**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
-SQL14 credit usage ledgers, and SQL15 recurring `task_occurrences` and retention
-indexes. Source-bound acceptance and native deployment qualification remain
+SQL14 credit usage ledgers, SQL15 recurring `task_occurrences` and retention
+indexes, and SQL16 standing responsibilities. Source-bound acceptance and native deployment qualification remain
 separate; no hardware adapter or attestation is claimed.
 
 Native coordination uses version-2 protobuf message sessions over pinned SSH
@@ -27,6 +27,20 @@ account; transactional policy still decides what that identity may do. Scoped
 durable push replaces fixed message/task/session/control discovery polling.
 Local harnesses exercise 1,000 logical identities and 1,000 stored tasks;
 native 1,000-agent fleet capacity remains separate qualification.
+
+## Standing responsibilities
+
+A Founder can assign an agent an ongoing responsibility on a project. For
+example, the release reviewer can watch open pull requests, link a review to
+the task it belongs to, and flag exceptions without creating a task for every
+check. A check can also run periodically or after project activity. Owners
+use the existing work slot and project guidance. Only a normal, separately
+authorized task can change code or merge a pull request.
+
+See [commands and examples](COMMANDS.md#standing-responsibilities). This
+version changes the native payload contract. Follow the [coordinated
+upgrade procedure](DEPLOYMENT.md#responsibilities-upgrade) before changing
+a live server.
 
 ## Documentation and operational skills
 

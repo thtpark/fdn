@@ -217,6 +217,8 @@ func (f *pushFixture) RoundTrip(request *http.Request) (*http.Response, error) {
 			return f.response(domain.Page[domain.Task]{Items: []domain.Task{}}, nil)
 		case "/v1/agent-operations":
 			return f.response(domain.Page[domain.AgentOperation]{Items: []domain.AgentOperation{}}, nil)
+		case "/v1/responsibilities":
+			return f.response(domain.Page[domain.Responsibility]{Items: []domain.Responsibility{}}, nil)
 		case "/v1/attention":
 			return f.response(domain.Page[domain.Attention]{Items: []domain.Attention{}}, nil)
 		case "/v1/messages":

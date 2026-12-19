@@ -596,6 +596,19 @@ WHERE target_id=? AND active=1 AND json_extract(data,'$.purpose')='sharing'`, pa
 				return err
 			}
 		}
+	case "responsibilities":
+		values, err := changeValues[domain.Responsibility](change)
+		if err != nil {
+			return err
+		}
+		u.Topic = "responsibility"
+		if err := r.includeFounders(parties); err != nil {
+			return err
+		}
+		for _, assignment := range values {
+			u.ProjectID = assignment.ProjectID
+			parties.add(assignment.OwnerID)
+		}
 	case "notes":
 		values, err := changeValues[domain.Note](change)
 		if err != nil {

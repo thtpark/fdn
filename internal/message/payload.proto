@@ -1401,6 +1401,76 @@ message Go_RepositoryRequest {
   String bundle_file_id = 8;
 }
 
+message Go_Responsibility {
+  String id = 1;
+  String project_id = 2;
+  String owner_id = 3;
+  String title = 4;
+  String instructions = 5;
+  String trigger = 6;
+  String repository = 7;
+  Signed interval_minutes = 8;
+  Bool paused = 9;
+  Signed revision = 10;
+  Signed last_checked_at = 11;
+  Signed next_check_at = 12;
+  String last_outcome = 13;
+  String last_summary = 14;
+  String last_task_id = 15;
+  String fingerprint = 16;
+  List_Go_ResponsibilityCheck history = 17;
+  List_Go_ResponsibilityTask recent_tasks = 18;
+}
+
+message Go_ResponsibilityCheck {
+  Signed checked_at = 1;
+  String owner_id = 2;
+  String outcome = 3;
+  String summary = 4;
+  String task_id = 5;
+}
+
+message Go_ResponsibilityDraft {
+  String title = 1;
+  String description = 2;
+  String acceptance_criteria = 3;
+}
+
+message Go_ResponsibilityReport {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String fingerprint = 3;
+  String outcome = 4;
+  String summary = 5;
+  String task_id = 6;
+  Go_ResponsibilityDraft draft = 7;
+}
+
+message Go_ResponsibilityRequest {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String id = 3;
+  String project_id = 4;
+  String owner_id = 5;
+  String title = 6;
+  String instructions = 7;
+  String trigger = 8;
+  String repository = 9;
+  Signed interval_minutes = 10;
+  Bool paused = 11;
+  String reason = 12;
+}
+
+message Go_ResponsibilityTask {
+  String id = 1;
+  String title = 2;
+  String status = 3;
+  Signed revision = 4;
+  Signed updated_at = 5;
+  String assignee_id = 6;
+  String summary = 7;
+}
+
 message Go_Result {
   String run_id = 1;
   Signed spec_generation = 2;
@@ -3265,6 +3335,36 @@ message List_Go_RepositoryRequest {
   bool present = 2;
 }
 
+message List_Go_Responsibility {
+  repeated Go_Responsibility items = 1;
+  bool present = 2;
+}
+
+message List_Go_ResponsibilityCheck {
+  repeated Go_ResponsibilityCheck items = 1;
+  bool present = 2;
+}
+
+message List_Go_ResponsibilityDraft {
+  repeated Go_ResponsibilityDraft items = 1;
+  bool present = 2;
+}
+
+message List_Go_ResponsibilityReport {
+  repeated Go_ResponsibilityReport items = 1;
+  bool present = 2;
+}
+
+message List_Go_ResponsibilityRequest {
+  repeated Go_ResponsibilityRequest items = 1;
+  bool present = 2;
+}
+
+message List_Go_ResponsibilityTask {
+  repeated Go_ResponsibilityTask items = 1;
+  bool present = 2;
+}
+
 message List_Go_Result {
   repeated Go_Result items = 1;
   bool present = 2;
@@ -4482,6 +4582,36 @@ message List_Page_Go_RepositoryPush {
 
 message List_Page_Go_RepositoryRequest {
   repeated Page_Go_RepositoryRequest items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_Responsibility {
+  repeated Page_Go_Responsibility items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_ResponsibilityCheck {
+  repeated Page_Go_ResponsibilityCheck items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_ResponsibilityDraft {
+  repeated Page_Go_ResponsibilityDraft items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_ResponsibilityReport {
+  repeated Page_Go_ResponsibilityReport items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_ResponsibilityRequest {
+  repeated Page_Go_ResponsibilityRequest items = 1;
+  bool present = 2;
+}
+
+message List_Page_Go_ResponsibilityTask {
+  repeated Page_Go_ResponsibilityTask items = 1;
   bool present = 2;
 }
 
@@ -6468,6 +6598,66 @@ message Map_Go_RepositoryRequest {
 message Map_Go_RepositoryRequest_Entry {
   optional string key = 1;
   Go_RepositoryRequest value = 2;
+}
+
+message Map_Go_Responsibility {
+  repeated Map_Go_Responsibility_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_ResponsibilityCheck {
+  repeated Map_Go_ResponsibilityCheck_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_ResponsibilityCheck_Entry {
+  optional string key = 1;
+  Go_ResponsibilityCheck value = 2;
+}
+
+message Map_Go_ResponsibilityDraft {
+  repeated Map_Go_ResponsibilityDraft_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_ResponsibilityDraft_Entry {
+  optional string key = 1;
+  Go_ResponsibilityDraft value = 2;
+}
+
+message Map_Go_ResponsibilityReport {
+  repeated Map_Go_ResponsibilityReport_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_ResponsibilityReport_Entry {
+  optional string key = 1;
+  Go_ResponsibilityReport value = 2;
+}
+
+message Map_Go_ResponsibilityRequest {
+  repeated Map_Go_ResponsibilityRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_ResponsibilityRequest_Entry {
+  optional string key = 1;
+  Go_ResponsibilityRequest value = 2;
+}
+
+message Map_Go_ResponsibilityTask {
+  repeated Map_Go_ResponsibilityTask_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Go_ResponsibilityTask_Entry {
+  optional string key = 1;
+  Go_ResponsibilityTask value = 2;
+}
+
+message Map_Go_Responsibility_Entry {
+  optional string key = 1;
+  Go_Responsibility value = 2;
 }
 
 message Map_Go_Result {
@@ -8910,6 +9100,66 @@ message Map_Page_Go_RepositoryRequest_Entry {
   Page_Go_RepositoryRequest value = 2;
 }
 
+message Map_Page_Go_Responsibility {
+  repeated Map_Page_Go_Responsibility_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_ResponsibilityCheck {
+  repeated Map_Page_Go_ResponsibilityCheck_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_ResponsibilityCheck_Entry {
+  optional string key = 1;
+  Page_Go_ResponsibilityCheck value = 2;
+}
+
+message Map_Page_Go_ResponsibilityDraft {
+  repeated Map_Page_Go_ResponsibilityDraft_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_ResponsibilityDraft_Entry {
+  optional string key = 1;
+  Page_Go_ResponsibilityDraft value = 2;
+}
+
+message Map_Page_Go_ResponsibilityReport {
+  repeated Map_Page_Go_ResponsibilityReport_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_ResponsibilityReport_Entry {
+  optional string key = 1;
+  Page_Go_ResponsibilityReport value = 2;
+}
+
+message Map_Page_Go_ResponsibilityRequest {
+  repeated Map_Page_Go_ResponsibilityRequest_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_ResponsibilityRequest_Entry {
+  optional string key = 1;
+  Page_Go_ResponsibilityRequest value = 2;
+}
+
+message Map_Page_Go_ResponsibilityTask {
+  repeated Map_Page_Go_ResponsibilityTask_Entry items = 1;
+  bool present = 2;
+}
+
+message Map_Page_Go_ResponsibilityTask_Entry {
+  optional string key = 1;
+  Page_Go_ResponsibilityTask value = 2;
+}
+
+message Map_Page_Go_Responsibility_Entry {
+  optional string key = 1;
+  Page_Go_Responsibility value = 2;
+}
+
 message Map_Page_Go_Result {
   repeated Map_Page_Go_Result_Entry items = 1;
   bool present = 2;
@@ -10647,6 +10897,36 @@ message Page_Go_RepositoryPush {
 
 message Page_Go_RepositoryRequest {
   List_Go_RepositoryRequest items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_Responsibility {
+  List_Go_Responsibility items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_ResponsibilityCheck {
+  List_Go_ResponsibilityCheck items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_ResponsibilityDraft {
+  List_Go_ResponsibilityDraft items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_ResponsibilityReport {
+  List_Go_ResponsibilityReport items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_ResponsibilityRequest {
+  List_Go_ResponsibilityRequest items = 1;
+  String next_cursor = 2;
+}
+
+message Page_Go_ResponsibilityTask {
+  List_Go_ResponsibilityTask items = 1;
   String next_cursor = 2;
 }
 

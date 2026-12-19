@@ -505,6 +505,10 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		if _, err := commit[domain.Attention](ctx, e, "POST", api.Path("attention", source.ID), domain.AttentionRequest{Command: domain.Command{OperationID: j.ID + ".receipt"}, Generation: source.Generation, State: "handled"}); err != nil {
 			return err
 		}
+	case "responsibility":
+		if err := e.applyResponsibilityReply(ctx, j.ID, launch, reply); err != nil {
+			return err
+		}
 	case "research":
 		if launch.Task == nil || reply.Outcome != "researched" {
 			return domain.Fail(domain.Provider, "idle research cannot execute tasks")
