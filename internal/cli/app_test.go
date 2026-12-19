@@ -108,6 +108,46 @@ func TestOfflineCLIUsesPrivatePersistentState(t *testing.T) {
 	}
 }
 
+func TestWorkspaceTimeoutCLI(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	configFile := filepath.Join(root, "config", "agent.json")
+	call := func(wantCode int, args ...string) json.RawMessage {
+		t.Helper()
+		env, code := invoke(t, "agent", append([]string{"--config", configFile}, args...), nil)
+		if code != wantCode || env.OK != (wantCode == 0) {
+			t.Fatalf("%v: code %d, error %v", args, code, env.Error)
+		}
+		return env.Data
+	}
+	call(0, "config", "init", "--state", filepath.Join(root, "state"))
+	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bind := func(seconds string) local.Binding {
+		t.Helper()
+		var b local.Binding
+		data := call(0, "workspace", "bind", "--path", path, "--allow-tools", "--timeout", seconds)
+		if err := json.Unmarshal(data, &b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	b := bind("900")
+	if bind("3600") != b {
+		t.Fatal("rebinding silently changed the timeout")
+	}
+	call(2, "workspace", "timeout", b.Ref, "--seconds", "3600")
+	call(2, "workspace", "timeout", b.Ref, "--expected-seconds", "900", "--seconds", "86401")
+	call(0, "workspace", "timeout", b.Ref, "--expected-seconds", "900", "--seconds", "3600")
+	call(5, "workspace", "timeout", b.Ref, "--expected-seconds", "900", "--seconds", "1200")
+	b.TimeoutSeconds = 3600
+	if got := bind("900"); got != b {
+		t.Fatalf("unexpected binding after timeout change: %+v", got)
+	}
+}
+
 func TestGuideCommandsNeedNoConfigurationNetworkOrEnrollment(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	t.Setenv("HOME", home)
