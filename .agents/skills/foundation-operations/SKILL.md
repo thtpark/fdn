@@ -148,8 +148,12 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    `work recover --journal INVOCATION --acknowledge-stopped` or the exact
    `--session SESSION` variant. Retain rejected/stale evidence; neither path
    grants a new execution attempt or revives an old approval. A fully returned
-   tool-disabled reply with the wrong phase outcome is `reply-rejected`, exposed
-   by `work status` `text_response_blocks` and a protected `provider-response`
+   tool-disabled reply with the wrong phase outcome or a proposed continuation
+   that names a missing or ineligible referenced task is `reply-rejected` before
+   the action starts. A task ID mentioned in an older chat message can fall
+   outside the four references loaded for the request. Check the current request,
+   its quoted parent and the newest context first. Inspect the rejection
+   in `work status` `text_response_blocks` and a protected `provider-response`
    notice. Scope/acceptance/preflight require clear/blocked/paused, not reviewed.
    The exact semantic action stays fenced without blocking unrelated inbox work;
    polling, restart and a new work-run operation never authorize another model

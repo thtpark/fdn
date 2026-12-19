@@ -51,7 +51,7 @@ func (e *Embedded) Events(ctx context.Context, cursor string, filter domain.Upda
 	return e.source().Events(ctx, cursor, filter, wait)
 }
 
-var embeddedReads = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation retention configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var embeddedReads = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation retention configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (e *Embedded) ValidateQuery(q observe.Query) error {
 	if err := q.Validate(); err != nil {
@@ -92,7 +92,7 @@ var embeddedWrites = []string{
 	"local-model init",
 	"comment add", "comment edit", "worklog add", "message send", "message read", "message receipt",
 	"room create", "room change", "room send", "room read", "room message-read",
-	"message request-report", "note set", "mention acknowledge", "knowledge put",
+	"message request-report", "responsibility set", "note set", "mention acknowledge", "knowledge put",
 	"announcement send",
 	"file begin", "file put-chunk", "file finalize", "file publish", "file grant", "file delete", "file downloaded",
 	"publication create", "publication change",
@@ -197,6 +197,8 @@ func (e *Embedded) Mutate(ctx context.Context, args []string, body json.RawMessa
 		value, err = a.messageCommand(ctx, &e.res, args[1:])
 	case "room":
 		value, err = a.roomCommand(ctx, &e.res, args[1:])
+	case "responsibility":
+		value, err = a.responsibilityCommand(ctx, &e.res, args[1:])
 	case "note":
 		value, err = a.noteCommand(ctx, &e.res, args[1:])
 	case "file":

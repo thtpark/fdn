@@ -53,6 +53,7 @@ var AgentCommands = []string{
 	"room list", "room show", "room create", "room change", "room messages", "room message", "room send", "room read", "room message-read", "room deliveries", "room receipt",
 	"session request", "session list", "session show", "session change", "session open",
 	"knowledge put", "knowledge list", "knowledge show", "knowledge history", "inventory refresh", "inventory show",
+	"responsibility list", "responsibility show", "responsibility set",
 	"note set", "note show", "note history", "note context",
 	"file upload", "file transfer", "file upload-status", "file download-status", "file begin", "file put-chunk", "file finalize", "file publish", "file grant", "file delete", "file downloaded", "file list", "file show", "file chunk", "file download",
 	"publication create", "publication change", "publication list", "publication show", "publication versions", "publication version",
@@ -205,6 +206,12 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "device register --input SIGNED_PUBLIC_REQUEST [--output PROFILE]; Founder-only approval of this computer's fresh independent SSH/authentication keys; no key copying, second Founder actor or additional work slot"
 			case "device revoke":
 				usage = "device revoke DEVICE_ID --input FILE; Founder-only reason-bearing revocation from another active Founder computer; invalidates only this device and its connections, preserves all other device keys and the shared work slot; the last active computer cannot be revoked"
+			case "responsibility list":
+				usage = "responsibility list [--project PROJECT_ID] [--owner AGENT_ID] [--cursor CURSOR] [--limit 1..100] returns visible standing assignments"
+			case "responsibility show":
+				usage = "responsibility show RESPONSIBILITY_ID returns the assignment, latest outcome and recent checks"
+			case "responsibility set":
+				usage = "responsibility set --input FILE creates or updates a standing assignment as Founder. Provide project_id, owner_id, title, instructions, trigger (schedule, project or github), repository for github, interval_minutes (5..10080) and paused. Include id and expected_revision for edits."
 			case "note set":
 				usage = "note set --input FILE; scope company|project|agent, target_id (project/agent ID; agent defaults to self), required content (empty clears), expected_revision (0 creates), and nonsecret reason; company is Founder-only, project is Founder/current active-project delegate, agent is Founder/self or a current delegate of an active project with an unarchived nonterminal task assigned to that non-Founder agent"
 			case "note show", "note history":
