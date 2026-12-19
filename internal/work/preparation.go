@@ -240,11 +240,11 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 	if reply.Decision != "" {
 		return domain.Fail(domain.Provider, "text-only responses cannot make verification decisions")
 	}
-	if err := e.applyPreferredModel(ctx, j, reply.Preferences); err != nil {
-		return err
-	}
 	if reply.Action != nil {
 		return e.queueConversationAction(ctx, j, launch, reply)
+	}
+	if err := e.applyPreferredModel(ctx, j, reply.Preferences); err != nil {
+		return err
 	}
 	switch launch.Phase {
 	case "task-triage", "task-readiness":
@@ -503,6 +503,10 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 			return err
 		}
 		if _, err := commit[domain.Attention](ctx, e, "POST", api.Path("attention", source.ID), domain.AttentionRequest{Command: domain.Command{OperationID: j.ID + ".receipt"}, Generation: source.Generation, State: "handled"}); err != nil {
+			return err
+		}
+	case "responsibility":
+		if err := e.applyResponsibilityReply(ctx, j.ID, launch, reply); err != nil {
 			return err
 		}
 	case "research":

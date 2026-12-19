@@ -5,8 +5,8 @@ Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
 Native message protocol version is **2**; server SQLite migration version is
-**15**; local-worker SQLite remains **1**. Existing SQL5-SQL14 databases advance
-through ordered SQL15 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
+**16**; local-worker SQLite remains **1**. Existing SQL5-SQL15 databases advance
+through ordered SQL16 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
 Deploy the server first. Version 2 requires account-bound public-key admission
 and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from
@@ -1446,6 +1446,23 @@ and validate current authentication/model membership transactionally. They
 change no task specification, authority epoch, mode, pending journal or budget.
 New catalog/binding DTOs change the locked native fingerprint and require
 compatible server, proxies, clients, workers and embedded runtime.
+
+## Standing responsibilities
+
+SQL16 adds `responsibilities` and `responsibility_followups`. It leaves
+all earlier migration statements intact. An assignment belongs to one
+project and has one accountable non-Founder owner. The Founder controls
+its definition, pause state and ownership. The Founder and current owner
+can inspect the record. The worker reports against its observed revision.
+An edit, owner change or pause invalidates an outstanding evaluation.
+Project archival pauses the assignment. Restore and reassess before resuming.
+
+A due check records a concise result, owner, server time and optional task
+link. A monitor cannot approve, claim, execute, verify or merge anything.
+Only actionable results can reference a task in the same project or propose
+a draft. The store records the association in the same transaction as the
+check. Replaying the same operation must never create a second task.
+A standing assignment grants no additional delegation or repository access.
 
 ## Tasks and execution
 

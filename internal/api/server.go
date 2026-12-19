@@ -51,6 +51,7 @@ func New(store *foundation.Store, log *slog.Logger) (*Server, error) {
 	s.identity = newIdentityServer(s)
 	s.relayOwners = newOwnerRelayRegistry()
 	s.routes()
+	s.responsibilityRoutes()
 	s.publicationRoutes()
 	s.deliveryRoutes()
 	s.identityRoutes()

@@ -229,6 +229,7 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 		if reply.Triage != nil || reply.Description != nil || reply.AcceptanceCriteria != nil {
 			return domain.Fail(domain.Provider, "readiness is an exact independent task specification review")
 		}
+		discussion := launch.Task.DiscussionGeneration
 		if reply.Outcome == "clear" {
 			if _, err := e.changePrepared(ctx, *launch.Task, journal.ID+".readiness", "approve", reply.Summary, func(r *domain.TaskChange) {
 				r.SpecGeneration = launch.Task.SpecGeneration
@@ -241,8 +242,12 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 			}); err != nil {
 				return err
 			}
+			// A committed comment advances discussion exactly once. Count only
+			// our own feedback from the original snapshot, including on replay.
+			// Using a fresh task here could hide another author's racing reply.
+			discussion++
 		}
-		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, launch.Task.DiscussionGeneration, launch.Project.Epoch)
+		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, discussion, launch.Project.Epoch)
 		if err := e.State.Put(ctx, "task-readiness:"+launch.Task.ID, key); err != nil {
 			return err
 		}

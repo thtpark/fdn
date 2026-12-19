@@ -39,6 +39,8 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "agent-status", ID: v.Receipt.AgentID, Value: data}
 	case domain.Project:
 		ref = storedResult{Kind: "projects", ID: v.ID}
+	case domain.Responsibility:
+		ref = storedResult{Kind: "responsibilities", ID: v.ID}
 	case domain.Note:
 		ref = storedResult{Kind: "notes", ID: v.ID}
 	case domain.SharedFile:
@@ -127,6 +129,8 @@ func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []b
 		value, err = replayAgentStatus(ctx, tx, actor, ref)
 	case "projects":
 		value, err = get[domain.Project](ctx, tx, ref.Kind, ref.ID)
+	case "responsibilities":
+		value, err = readResponsibility(ctx, tx, actor, ref.ID)
 	case "notes":
 		value, err = get[domain.Note](ctx, tx, ref.Kind, ref.ID)
 	case "files":

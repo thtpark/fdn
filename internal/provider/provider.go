@@ -62,27 +62,34 @@ type PreferenceChoice struct {
 
 const MaxReplyMessages = 6
 
+// ResponsibilityFollowUp is a proposal. It cannot assign, run, or approve work.
+type ResponsibilityFollowUp struct {
+	TaskID string                      `json:"task_id,omitempty"`
+	Draft  *domain.ResponsibilityDraft `json:"draft,omitempty"`
+}
+
 type Reply struct {
-	Triage             *TaskTriageChoice   `json:"triage,omitempty"`
-	Outcome            string              `json:"outcome"`
-	Decision           string              `json:"decision,omitempty"`
-	Summary            string              `json:"summary"`
-	Messages           []string            `json:"messages,omitempty"`
-	Evidence           []string            `json:"evidence"`
-	Questions          []Question          `json:"questions"`
-	Description        *string             `json:"description,omitempty"`
-	AcceptanceCriteria *string             `json:"acceptance_criteria,omitempty"`
-	AnswerIDs          []string            `json:"answer_ids"`
-	SafeToRetry        bool                `json:"safe_to_retry"`
-	Checkpoint         string              `json:"checkpoint,omitempty"`
-	MessageRead        bool                `json:"message_read,omitempty"`
-	RequestDecision    string              `json:"request_decision,omitempty"`
-	ResponseRequested  *bool               `json:"response_requested,omitempty"`
-	Action             *ConversationAction `json:"action,omitempty"`
-	Recovery           *RecoveryResult     `json:"recovery,omitempty"`
-	PublicReport       *PublicReport       `json:"public_report,omitempty"`
-	Preferences        *PreferenceChoice   `json:"preferred_model,omitempty"`
-	ObservedUsage      *ObservedUsage      `json:"-"`
+	FollowUp           *ResponsibilityFollowUp `json:"follow_up,omitempty"`
+	Triage             *TaskTriageChoice       `json:"triage,omitempty"`
+	Outcome            string                  `json:"outcome"`
+	Decision           string                  `json:"decision,omitempty"`
+	Summary            string                  `json:"summary"`
+	Messages           []string                `json:"messages,omitempty"`
+	Evidence           []string                `json:"evidence"`
+	Questions          []Question              `json:"questions"`
+	Description        *string                 `json:"description,omitempty"`
+	AcceptanceCriteria *string                 `json:"acceptance_criteria,omitempty"`
+	AnswerIDs          []string                `json:"answer_ids"`
+	SafeToRetry        bool                    `json:"safe_to_retry"`
+	Checkpoint         string                  `json:"checkpoint,omitempty"`
+	MessageRead        bool                    `json:"message_read,omitempty"`
+	RequestDecision    string                  `json:"request_decision,omitempty"`
+	ResponseRequested  *bool                   `json:"response_requested,omitempty"`
+	Action             *ConversationAction     `json:"action,omitempty"`
+	Recovery           *RecoveryResult         `json:"recovery,omitempty"`
+	PublicReport       *PublicReport           `json:"public_report,omitempty"`
+	Preferences        *PreferenceChoice       `json:"preferred_model,omitempty"`
+	ObservedUsage      *ObservedUsage          `json:"-"`
 }
 
 func (r Reply) RequestsResponse() bool {
@@ -90,6 +97,21 @@ func (r Reply) RequestsResponse() bool {
 }
 
 func (r Reply) Validate() error {
+	if r.FollowUp != nil {
+		f := r.FollowUp
+		if r.Outcome != "reviewed" || r.Decision != "" || r.Triage != nil || (f.TaskID == "") == (f.Draft == nil) {
+			return domain.Fail(domain.Provider, "a reviewed responsibility may link one task or propose one draft")
+		}
+		if f.TaskID != "" && !domain.ValidOperation(f.TaskID) {
+			return domain.Fail(domain.Provider, "responsibility follow-up requires a task ID")
+		}
+		if d := f.Draft; d != nil {
+			if domain.CheckText(d.Title, "title", 512, true) != nil || domain.CheckText(d.Description, "description", 65536, true) != nil ||
+				domain.CheckText(d.AcceptanceCriteria, "acceptance criteria", 32768, true) != nil {
+				return domain.Fail(domain.Provider, "a responsibility draft requires a valid title, description and acceptance criteria")
+			}
+		}
+	}
 	if r.Triage != nil {
 		if r.Outcome != "reviewed" || !slices.Contains([]string{"accept", "defer", "decline"}, r.Triage.Decision) {
 			return domain.Fail(domain.Provider, "task triage requires reviewed and an exact accept/defer/decline choice")

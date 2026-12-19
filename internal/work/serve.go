@@ -219,7 +219,7 @@ func (e *Engine) finishUpdateWork(ctx context.Context, observed updateCheckpoint
 		}
 		if stepErr == nil {
 			switch status.State {
-			case "onboarding", "task", "verification", "urgent-message", "attention", "message", "research", "reconciled", "authentication-refreshed", "recurrence-generated":
+			case "onboarding", "task", "verification", "urgent-message", "attention", "message", "research", "responsibility", "reconciled", "authentication-refreshed", "recurrence-generated":
 				p.request(updateWork)
 			}
 		}

@@ -144,10 +144,22 @@ func (e *Engine) queueConversationAction(ctx context.Context, journal *local.Jou
 			return err
 		}
 		if retained.Plan.TaskID != "" {
-			if err := e.bindConversationContinuation(ctx, &retained); err != nil {
+			task := e.continuationTask(&retained)
+			if task == nil {
+				const reason = "a continuation must name the current stopped owned Adhoc task from its actual thread"
+				if journal.State == "reply-prepared" && reply.Action.TaskID != "" {
+					return e.rejectTextResponse(ctx, journal, launch, domain.Fail(domain.Provider, reason))
+				}
+				return domain.Fail(domain.Prerequisite, reason)
+			}
+			if err := e.bindConversationContinuation(ctx, &retained, task); err != nil {
 				return err
 			}
 		}
+	}
+	// Validate the action before publishing any preference from this reply.
+	if err := e.applyPreferredModel(ctx, journal, reply.Preferences); err != nil {
+		return err
 	}
 	if journal.State == "reply-prepared" {
 		journal.State = "applying"
