@@ -96,6 +96,8 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"project"}
 	case "GET /v1/software-releases":
 		names = []string{"product", "cursor", "limit"}
+	case "GET /v1/responsibilities":
+		names = []string{"project", "owner", "cursor", "limit"}
 	case "GET /v1/notes":
 		names = []string{"scope", "target"}
 	case "GET /v1/note-context":
@@ -236,6 +238,7 @@ func messageCatalog() map[string]*messageOperation {
 	catalogOnce.Do(func() {
 		s := &Server{mux: http.NewServeMux()}
 		s.routes()
+		s.responsibilityRoutes()
 		s.publicationRoutes()
 		s.deliveryRoutes()
 		s.identityRoutes()

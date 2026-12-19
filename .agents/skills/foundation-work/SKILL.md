@@ -12,6 +12,14 @@ pause/fence rules. Preview `announcement audience`; destructive work/new costs
 need approval. Upgrade intent is not a permit; read-only `observe` grants no
 read receipt/approval/inference. Preserve checkpoints.
 
+## Standing responsibilities
+
+Inspect `responsibility list --owner AGENT_ID` and `responsibility show ID`
+for ongoing assignments. The Founder can create, edit, pause or reassign them.
+Keep checks read-only, use current notes, and link actionable work to an
+existing project task when possible. A proposed draft still needs the usual
+authority and independent review. See [the command guide](../../../COMMANDS.md#standing-responsibilities).
+
 ## Context and readiness
 
 1. Check identity/project/mode, provider/model, inventory/private knowledge,

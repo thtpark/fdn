@@ -31,6 +31,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/rooms", "/v1/rooms/*", "/v1/rooms/*/messages", "/v1/room-messages/*", "/v1/room-deliveries",
 		"/v1/sessions", "/v1/sessions/*", "/v1/sessions/*/relay/requester", "/v1/sessions/*/relay/target",
 		"/v1/assistance", "/v1/assistance/*", "/v1/agent-operations", "/v1/agent-operations/*", "/v1/upgrades/context", "/v1/message-requests",
+		"/v1/responsibilities", "/v1/responsibilities/*",
 		"/v1/notes", "/v1/note-context",
 		"/v1/agents/*/environment", "/v1/announcements/audience", "/v1/messages/*/announcement-authority",
 		"/v1/files", "/v1/files/*", "/v1/files/*/chunks", "/v1/publications", "/v1/publications/*", "/v1/publications/*/versions", "/v1/publication-versions/*",
@@ -54,6 +55,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/messages", "/v1/messages/*/receipt", "/v1/messages/*/read", "/v1/messages/*/request",
 		"/v1/rooms", "/v1/rooms/*/change", "/v1/rooms/*/messages", "/v1/rooms/*/read", "/v1/room-messages/*/read", "/v1/room-deliveries/*/receipt",
 		"/v1/sessions", "/v1/sessions/*", "/v1/assistance", "/v1/assistance/requests", "/v1/assistance/*/revoke", "/v1/upgrades/authorize", "/v1/upgrades/lease", "/v1/upgrades/maintenance",
+		"/v1/responsibilities", "/v1/responsibilities/*/report",
 		"/v1/notes",
 		"/v1/agents/*/environment", "/v1/announcements",
 		"/v1/files", "/v1/files/*/chunks", "/v1/files/*/finalize", "/v1/files/*/publish", "/v1/files/*/grants", "/v1/files/*/delete", "/v1/files/*/downloaded",
@@ -167,14 +169,17 @@ func ordinaryPath(method string, u *url.URL) bool {
 				}
 			case "/v1/upgrades/preflight", "/v1/upgrades/preflight/*", "/v1/upgrades/preflight-requests", "/v1/upgrades/preflight/*/result":
 				return u.RawQuery == ""
-			case "/v1/notes", "/v1/note-context":
+			case "/v1/responsibilities/*", "/v1/responsibilities/*/report":
+				return u.RawQuery == ""
+			case "/v1/responsibilities", "/v1/notes", "/v1/note-context":
 				query, err := url.ParseQuery(u.RawQuery)
 				if err != nil {
 					return false
 				}
 				for name, values := range query {
 					allowed := method == http.MethodGet && ((pattern == "/v1/notes" && (name == "scope" || name == "target")) ||
-						(pattern == "/v1/note-context" && name == "project"))
+						(pattern == "/v1/note-context" && name == "project") ||
+						(pattern == "/v1/responsibilities" && (name == "project" || name == "owner" || name == "cursor" || name == "limit")))
 					if !allowed || len(values) != 1 {
 						return false
 					}

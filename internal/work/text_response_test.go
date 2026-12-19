@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -220,5 +221,58 @@ func TestRejectedApplyingReplyStaysFencedRatherThanDiscardingPossibleEffects(t *
 	pending, err := f.state.Journals(ctx, true)
 	if err != nil || len(pending) != 1 || pending[0].State != "applying" {
 		t.Fatal("possible applied effects were discarded", pending, err)
+	}
+}
+
+func TestContinuationReplayPreservesPendingEffectsAndChangedSources(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, target, wantState string
+		wantCode                       domain.Code
+	}{
+		{"applying", "applying", "task_missing", "applying", domain.Prerequisite},
+		{"missing history", "reply-prepared", "task_valid", "reply-prepared", domain.Prerequisite},
+		{"changed source", "reply-prepared", "task_missing", "stale", domain.Conflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPushFixture(t)
+			ctx := context.Background()
+			source := domain.Message{ID: "message_followup", SenderID: "agent_founder", RecipientID: f.me.ID, Kind: "direct", State: "pending", ResponseRequest: true, Revision: 1}
+			current := source
+			if tc.wantState == "stale" {
+				current.Revision++
+			}
+			f.messages[source.ID] = current
+			launch := Launch{Phase: "message", AgentID: f.me.ID, Message: &source, ReferencedTasks: []domain.Task{{
+				ID: "task_valid", Status: domain.Paused, ProjectID: domain.AdhocProjectID, CreatedBy: f.me.ID, AssigneeID: f.me.ID, LastRunID: "run_old",
+			}}}
+			reply := provider.Reply{Outcome: "responded", Action: &provider.ConversationAction{TaskID: tc.target, Instructions: "Continue."}}
+			j := local.Journal{ID: "invocation_followup", Kind: "message", State: tc.state}
+			if err := f.engine.applyText(ctx, &j, launch, reply); err == nil || domain.AsFault(err).Code != tc.wantCode || j.State != tc.wantState {
+				t.Fatalf("expected %s with %s, got %s with %v", tc.wantState, tc.wantCode, j.State, err)
+			}
+		})
+	}
+}
+
+func TestConversationReferencesPrioritizeRequestQuoteAndRecentHistory(t *testing.T) {
+	id := func(digit string) string { return "task_" + strings.Repeat(digit, 32) }
+	direct := &domain.Message{ID: "now", Body: id("6"), ReplyToID: "quoted"}
+	room := &domain.RoomMessage{ID: direct.ID, Body: direct.Body, ReplyToID: direct.ReplyToID}
+	dm := Launch{Message: direct}
+	chat := Launch{RoomMessage: room}
+	for i, messageID := range []string{"a", "quoted", "b", "c", "d", "now"} {
+		body := id(string("123456"[i]))
+		dm.Thread = append(dm.Thread, domain.Message{ID: messageID, Body: body})
+		chat.RoomHistory = append(chat.RoomHistory, domain.RoomMessage{ID: messageID, Body: body})
+	}
+	// The old chronological lookup dropped the most recent reference at the four-task limit.
+	want := []string{id("6"), id("2"), id("5"), id("4"), id("3"), id("1")}
+	for _, launch := range []*Launch{&dm, &chat} {
+		if got := conversationReferences(launch, direct.Body); !slices.Equal(got, want) {
+			t.Fatalf("reference order %v, want %v", got, want)
+		}
+	}
+	if dm.Thread[0].ID != "a" || chat.RoomHistory[0].ID != "a" {
+		t.Fatal("lookup reordered the conversation")
 	}
 }

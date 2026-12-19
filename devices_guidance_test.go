@@ -16,9 +16,9 @@ func TestGuideDocumentsFounderDevicesAndNonFounderExclusivity(t *testing.T) {
 		"DEPLOYMENT.md":  {"## Enroll and revoke additional Founder computers", "Every connection still requires", "last active computer"},
 		"DEVELOPMENT.md": {"SQL7 adds Founder device bindings", "a SQL6 binary cannot open SQL7", "independent live Founder owner generations", "multiple live owner sessions"},
 		".agents/skills/foundation-enroll/SKILL.md":     {"additional Founder devices", "device register", "device revoke", "prepare fresh keys there"},
-		".agents/skills/foundation-install/SKILL.md":    {"Current server SQL11", "SQL6 binaries cannot read SQL7"},
+		".agents/skills/foundation-install/SKILL.md":    {"Current server SQL16", "SQL6 binaries cannot read SQL7"},
 		".agents/skills/foundation-operations/SKILL.md": {"live non-Founder owner key", "device revoke", "all old devices"},
-		".agents/skills/foundation-develop/SKILL.md":    {"server SQL migration 15", "device-bound proofs/certificates", "one work slot per agent"},
+		".agents/skills/foundation-develop/SKILL.md":    {"server SQL migration 16", "device-bound proofs/certificates", "one work slot per agent"},
 	} {
 		data, err := guidance.Read(file)
 		if err != nil {

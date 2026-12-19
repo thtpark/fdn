@@ -143,6 +143,26 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Responsibilities upgrade
+
+0.3.86 adds SQL16 and changes the S2 payload fingerprint. Upgrading only
+the server first would disconnect 0.3.85 receivers before they can fetch
+their own permits. A standard queued `upgrade apply` alone cannot perform
+this transition. Never relax the exact payload check to let a peer through.
+
+Use the coordinated protocol cutover described below. Confirm an operator
+path to every receiver, including the Founder computer, and obtain the
+matching release and retained private plan. Record current modes, stop
+admission and let active work drain. Prepare each paired target with its
+own fresh authorization and verified encrypted backup while the old
+server can still issue leases. Stop before server activation if any target
+cannot be prepared. Then activate the prepared server and matching workers,
+restart their compatible receivers, and verify the original receipts,
+identity, installed versions, work status and responsibility reads before
+restoring eligible temporary pauses. Update embedded clients to the same
+contract. An older service cannot open SQL16. Preserve uncertain outcomes
+for operator inspection.
+
 ## Founder-controlled native upgrades
 
 For internal releases and new/existing tools, read

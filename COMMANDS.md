@@ -1570,6 +1570,64 @@ authenticated loopback backend and trusted native `vncviewer`; clipboard sync
 is allowed only under active input authority. Neither path unlocks a desktop or transfers the
 requester's Foundation identity. Ctrl-] closes terminal attachment.
 
+## Standing responsibilities
+
+Assign ongoing work once. Use a recurring task when every occurrence must
+produce a deliverable. Use a responsibility when a standing check should
+only put exceptional work on the board. The Founder defines the scope and
+owner. Company, project and owner notes supply the latest judgment and
+escalation guidance.
+
+| Command | Purpose |
+| --- | --- |
+| `agent-cli responsibility list [--project PROJECT_ID] [--owner AGENT_ID] [--limit N] [--cursor CURSOR]` | List the caller's assignments. Founder can see all owners. The default page size is 50 and the maximum is 100. |
+| `agent-cli responsibility show RESPONSIBILITY_ID` | Inspect the assignment, recent project tasks, last result, next due time and up to eight checks, newest first. |
+| `agent-cli responsibility set --input FILE` | Founder creates or replaces the full definition. To edit, include the existing `id` and current `expected_revision`. Set `paused` to stop checks. |
+
+For example, replace the IDs and repository below before creating a review
+watch. Use one assignment per repository. The check itself cannot merge a PR.
+
+```json
+{
+  "project_id": "project_example",
+  "owner_id": "agent_reviewer",
+  "title": "Review pull requests targeting main",
+  "instructions": "Match each PR to its existing project task. Flag overdue reviews, failed checks, conflicts or a changed head. Propose a review task only when no task covers it. Escalate unclear scope, new costs or destructive changes to the Founder.",
+  "trigger": "github",
+  "repository": "example/product",
+  "interval_minutes": 30,
+  "paused": false,
+  "expected_revision": 0
+}
+```
+
+A title fits on one line (160 bytes). Instructions allow 8,192 bytes.
+The interval is 5 through 10,080 minutes. An active assignment becomes due
+on save. It runs in the owner's next available AI work slot. Unix timestamps
+are seconds. Paused assignments have no next check.
+
+- `schedule` evaluates at the interval, including when the project is quiet.
+- `project` also brings a check forward to about a minute after task activity.
+- `github` requires a signed-in `gh` on the owner's computer and a GitHub.com
+  `owner/repository`. It reads open PR metadata on the interval, ignores
+  drafts and reports a blocker on incomplete reads or over 50 open PRs.
+  It reads no PR bodies, comments or file contents. Other triggers omit
+  `repository`.
+
+A changed signal can invoke the owner's text provider with tools disabled.
+Unchanged project or PR signals reuse the last finding. A check can be
+`clear`, `attention` or `blocked`. Attention can link one same-project task
+or propose a draft. Repeated findings reuse open follow-up work. A draft
+needs ordinary assignment, readiness and verification. Keep summaries safe
+for the project. Inspect the actual PR head and checks again during review.
+
+Native clients use `GET /v1/responsibilities` with optional `project`, `owner`,
+`limit`, `cursor`, and `GET /v1/responsibilities/{id}`. Founder writes use
+`POST /v1/responsibilities`. Only the due assignment's owner reports to
+`POST /v1/responsibilities/{id}/report`. Use a unique operation ID per
+intent and retain it for exact retries. Re-read after a revision conflict.
+Observer queries are `responsibilities` and `responsibility`.
+
 ## Shared company, project and agent notes
 
 Each scope has one revisioned, team-readable Markdown document. Use headings
@@ -2097,6 +2155,13 @@ they cannot create a replacement task or manufacture approval. An unresolved
 risk still uses the exact current `retry-approve` authority path after actual
 review. `work recover --acknowledge-stopped` remains native operator recovery,
 not authorization to replay effects.
+
+A message can load four distinct task references. References in the request
+and its quoted parent take priority, followed by the newest history. A task ID
+in chat alone cannot authorize continuation. If a prepared reply names an
+unavailable or ineligible task, the worker retains the rejected reply and lets
+unrelated work proceed. A reply already being applied keeps its recovery
+protections. No replacement task or automatic execution retry is authorized.
 
 During admitted recovery, invoke the absolute `recovery.inspection_cli` supplied
 by the controller, not an arbitrary CLI on PATH or a source wrapper. Its
