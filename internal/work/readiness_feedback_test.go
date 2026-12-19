@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/thtpark/fdn/internal/api"
@@ -74,11 +75,12 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	}))
 	defer server.Close()
 	tr := testidentity.Transport(server.Client().Transport, reviewer.ID)
-	loseAck := false
+	// The authority watcher shares this transport with the review. Drop exactly
+	// one successful feedback acknowledgement, never a concurrent update read.
+	var loseAck atomic.Bool
 	transport := pushRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		response, err := tr.RoundTrip(r)
-		if err == nil && loseAck && r.Method == "POST" && r.URL.Path == api.Path("tasks", task.ID, "entries") && response.StatusCode == http.StatusOK {
-			loseAck = false
+		if err == nil && r.Method == http.MethodPost && r.URL.Path == api.Path("tasks", task.ID, "entries") && response.StatusCode == http.StatusOK && loseAck.CompareAndSwap(true, false) {
 			response.Body.Close()
 			return nil, io.ErrUnexpectedEOF
 		}
@@ -128,9 +130,9 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	// The response is lost after the server accepts our feedback. Another
 	// author updates the task before the exact journal is replayed.
 	comment("Do we also need a timeout?")
-	loseAck = true
+	loseAck.Store(true)
 	_, _, err = engine.delegateStep(ctx, conf, false, reviewer)
-	if err == nil || loseAck || calls != 3 {
+	if err == nil || loseAck.Load() || calls != 3 {
 		t.Fatal("expected lost feedback acknowledgement", err, calls)
 	}
 	comment("Timeout is five seconds.")
