@@ -167,12 +167,42 @@ func TestGatewayByteLimits(t *testing.T) {
 	}
 }
 
+func TestGatewayDefaultLifetimeBySelector(t *testing.T) {
+	for _, tc := range []struct {
+		selector    string
+		limit, want time.Duration
+	}{
+		{"fdn-api", 0, time.Hour},
+		{"fdn-join", 0, 24 * time.Hour},
+		{"fdn-join", time.Hour, time.Hour},
+		{"fdn-api", 15 * time.Minute, 15 * time.Minute},
+	} {
+		o := ProxyOptions{APISocket: "/api", JoinSocket: "/join", MaxDuration: tc.limit}
+		if err := o.validate(tc.selector); err != nil {
+			t.Fatal(err)
+		}
+		if o.MaxDuration != tc.want || o.DialTimeout != 5*time.Second || o.IdleTimeout != time.Minute || o.MaxBytes != 64<<20 {
+			t.Fatalf("%s with configured limit %v: unexpected limits %+v", tc.selector, tc.limit, o)
+		}
+	}
+	for _, invalid := range []time.Duration{-1, 24*time.Hour + time.Nanosecond} {
+		o := ProxyOptions{APISocket: "/api", JoinSocket: "/join", MaxDuration: invalid}
+		if err := o.validate("fdn-join"); err == nil {
+			t.Fatalf("accepted out-of-bounds join lifetime %v", invalid)
+		}
+	}
+}
+
 func TestGatewayCancellationIdleAndLifetimeJoinWorkers(t *testing.T) {
 	baseline := runtime.NumGoroutine()
-	for _, mode := range []string{"cancel-input", "cancel-output", "idle", "lifetime"} {
+	for _, mode := range []string{"cancel-input", "cancel-output", "idle", "lifetime", "join-lifetime"} {
 		t.Run(mode, func(t *testing.T) {
 			for attempt := 0; attempt < 5; attempt++ {
-				options, listener, _ := proxyFixture(t)
+				options, listener, join := proxyFixture(t)
+				selector := "fdn-api"
+				if mode == "join-lifetime" {
+					selector, listener = "fdn-join", join
+				}
 				ctx, cancel := context.WithCancel(context.Background())
 				input, inputWriter := io.Pipe()
 				outputReader, output := io.Pipe()
@@ -207,11 +237,12 @@ func TestGatewayCancellationIdleAndLifetimeJoinWorkers(t *testing.T) {
 				if mode == "idle" {
 					options.IdleTimeout = 20 * time.Millisecond
 				}
-				if mode == "lifetime" {
+				lifetime := mode == "lifetime" || mode == "join-lifetime"
+				if lifetime {
 					options.MaxDuration = 20 * time.Millisecond
 				}
 				proxyDone := make(chan error, 1)
-				go func() { proxyDone <- Proxy(ctx, "fdn-api", input, output, options) }()
+				go func() { proxyDone <- Proxy(ctx, selector, input, output, options) }()
 				<-accepted
 				if mode == "cancel-output" {
 					// Read only one byte so cancellation interrupts a pending output write.
@@ -232,7 +263,7 @@ func TestGatewayCancellationIdleAndLifetimeJoinWorkers(t *testing.T) {
 				cancel()
 				_ = inputWriter.Close()
 				_ = outputReader.Close()
-				if mode == "idle" && !errors.Is(err, ErrIdleTimeout) || mode == "lifetime" && !errors.Is(err, context.DeadlineExceeded) || strings.HasPrefix(mode, "cancel") && !errors.Is(err, context.Canceled) {
+				if mode == "idle" && !errors.Is(err, ErrIdleTimeout) || lifetime && !errors.Is(err, context.DeadlineExceeded) || strings.HasPrefix(mode, "cancel") && !errors.Is(err, context.Canceled) {
 					t.Fatal("wrong gateway cancellation result", mode, err)
 				}
 				// Linux may reset a Unix peer closed with unread output during cancellation.
