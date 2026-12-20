@@ -245,12 +245,21 @@ Protected default refs cannot be pushed directly; force/delete and foreign
 task pushes are rejected. Push journals retain exact old/new refs and upload
 bytes through uncertainty. Do not invent new operations to reset a failure.
 
-An independent verifier checks the exact reported source and submits
-`repository merge REPOSITORY_ID --input merge.json` under its current
+An independent verifier checks the exact reported source. If integration is
+needed and authorized, the verifier submits
+`repository merge REPOSITORY_ID --input merge.json` under its active
 verification run. It binds task/spec/result/run, source ref/head, base,
 candidate commit and candidate bundle. Only an exact reviewed fast-forward
 or two-parent candidate may advance integration. Base/head drift fails.
-Acceptance requires actual integration, not a success sentence or PR URL.
+
+Whenever `result_source.ref` is set, the hosted default branch must contain
+`result_source.commit` before acceptance, even when the verifier must first
+create the default branch through that merge. If blocked, return `paused`
+without a decision and explain why.
+The controller checks integration before queuing a new acceptance report.
+If it cannot confirm integration, it pauses that verification without a
+decision. It never merges automatically, retries the review or changes a
+previously prepared report.
 
 ### Pull upstream changes
 
