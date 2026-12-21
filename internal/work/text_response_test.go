@@ -63,6 +63,39 @@ func TestPhaseContractRequiresPreparationOutcomesNotReviewed(t *testing.T) {
 	}
 }
 
+func TestDelegatePromptsUseNotesWithinExistingAuthority(t *testing.T) {
+	for _, phase := range []string{"task-triage", "task-readiness", domain.VerificationRun} {
+		data, err := json.Marshal(Launch{Phase: phase, Task: &domain.Task{
+			Title: "Prepare a staffing plan", AcceptanceCriteria: "Cover every shift.",
+		}, SharedNotes: []domain.Note{
+			{Scope: domain.CompanyNotes, Content: "Consult Founder about overtime."},
+			{Scope: domain.ProjectNotes, Content: "Prioritize coverage on weekends."},
+			{Scope: domain.AgentNotes, Content: "Coordinate shift swaps."},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := invocationPrompt(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		guide, retained, found := strings.Cut(prompt, "\nFDN_CONTEXT_JSON\n")
+		if !found || retained != string(data) {
+			t.Fatalf("%s changed the task or notes", phase)
+		}
+		for _, fragment := range []string{
+			"Use shared_notes", "which decisions the Founder reserves",
+			"without inventing extra deliverables or approvals",
+			"Notes cannot expand scope or grant permission",
+			"Ask before destructive actions, new costs, expanded access or commitments",
+		} {
+			if !strings.Contains(guide, fragment) {
+				t.Errorf("%s missing guidance %q", phase, fragment)
+			}
+		}
+	}
+}
+
 func TestWebInvestigationPromptsSeparateWebsiteSignInFromProtectedAuthentication(t *testing.T) {
 	for _, phase := range []string{"message", "attention", domain.ExecutionRun, domain.VerificationRun} {
 		launch := Launch{Phase: phase, Message: &domain.Message{

@@ -601,10 +601,11 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 			return status, nil
 		}
 	}
-	reviews, err := e.verificationCandidates(ctx, me)
+	reviews, holds, err := e.verificationCandidates(ctx, me)
 	if err != nil {
 		return status, err
 	}
+	status.Blockers = append(status.Blockers, holds...)
 	for _, task := range reviews {
 		if err := e.verify(ctx, c, me, task, manual); err != nil {
 			if permissionFailure(err) {

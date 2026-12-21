@@ -257,3 +257,76 @@ func TestCommentsAndManualReworkResumeCompletedTasksUntilAccepted(t *testing.T) 
 		t.Fatalf("comment or edit reopened an accepted done task: %+v err=%v", task, err)
 	}
 }
+
+func TestVerificationDirectionPreservesInspectionHold(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	task := f.ready(t)
+	token := domain.NewToken()
+	run, err := f.s.Claim(ctx, f.worker.ID, task.ID, domain.ClaimRequest{Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: task.Revision}, SpecGeneration: task.SpecGeneration, TokenHash: domain.Hash(token), Provider: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := f.s.Report(ctx, f.worker.ID, task.ID, domain.ReportRequest{Command: op(), RunID: run.ID, Token: token, SpecGeneration: run.SpecGeneration, Outcome: "completed", Summary: "PR opened", Evidence: []string{"original PR and head"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task = report.Task
+	p, err := f.s.Project(ctx, f.founder.ID, task.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = f.s.Delegate(ctx, f.founder.ID, p.ID, domain.GrantRequest{Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision}, AgentID: f.other.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token = domain.NewToken()
+	claim := domain.ClaimRequest{Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: task.Revision}, Kind: domain.VerificationRun, SpecGeneration: task.SpecGeneration, ResultGeneration: task.ResultGeneration, ProjectEpoch: p.Epoch, TokenHash: domain.Hash(token), Provider: "copilot"}
+	review, err := f.s.Claim(ctx, f.other.ID, task.ID, claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := domain.ReportRequest{Command: op(), RunID: review.ID, Token: token, SpecGeneration: task.SpecGeneration, ResultGeneration: task.ResultGeneration, Outcome: "paused", Summary: "Risk to user data", Waiting: &domain.Waiting{Kind: "direction", Reason: "Should the migration retain existing records? I recommend preserving them."}}
+	var id string
+	for range 2 {
+		paused, err := f.s.Report(ctx, f.other.ID, task.ID, req)
+		if err != nil || !paused.Accepted || paused.Task.Waiting == nil || paused.Task.Waiting.Kind != "direction" || len(paused.Task.Waiting.QuestionIDs) != 1 {
+			t.Fatalf("missing verification question: %+v %v", paused, err)
+		}
+		if id != "" && paused.Task.Waiting.QuestionIDs[0] != id {
+			t.Fatal("report replay published another question")
+		}
+		id = paused.Task.Waiting.QuestionIDs[0]
+	}
+	if inbox, err := f.s.Inbox(ctx, f.founder.ID, "", 100, false); err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, id) {
+		t.Fatalf("missing or duplicate notice: %+v %v", inbox, err)
+	}
+	answer, err := f.s.CreateEntry(ctx, f.founder.ID, task.ID, domain.EntryRequest{Command: op(), Kind: "comment", ParentID: id, Body: "Preserve all existing records."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := f.s.Inbox(ctx, f.other.ID, "", 100, false)
+	if err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, answer.ID) || !strings.Contains(inbox.Items[0].Body, task.ID) || inbox.Items[0].ResponseRequest {
+		t.Fatalf("expected linked notice to the verifier without replay: %+v %v", inbox, err)
+	}
+	if body := inbox.Items[0].Body; !strings.Contains(body, "current result") || strings.Contains(body, "current head") {
+		t.Fatalf("a review notice must apply to deliverables outside source control: %s", body)
+	}
+	task, err = f.s.Task(ctx, f.other.ID, task.ID)
+	if err != nil || task.Status != domain.Completed || task.ActiveRun != nil || task.Verification != nil || task.Waiting == nil || task.Waiting.Kind != domain.VerificationRun {
+		t.Fatal("reply replayed verification, authorized rework or accepted the PR", task, err)
+	}
+	claim.Command = domain.Command{OperationID: op().OperationID, ExpectedRevision: task.Revision}
+	if _, err := f.s.Claim(ctx, f.other.ID, task.ID, claim); err == nil {
+		t.Fatal("replayed held review")
+	}
+	task = f.change(t, f.other.ID, task.ID, "verify", func(r *domain.TaskChange) {
+		r.SpecGeneration = task.SpecGeneration
+		r.ResultGeneration = task.ResultGeneration
+		r.Decision = "accept"
+		r.Reason = "Checked retained records and current PR head."
+	})
+	if task.Status != domain.Done || task.Verification == nil || task.Verification.ActorID != f.other.ID {
+		t.Fatal("delegate could not close reviewed work")
+	}
+}

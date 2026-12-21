@@ -846,6 +846,14 @@ work-priority rules still apply.
 Mentions never assign work or confer project, identity or OS authority.
 No database migration or mention backfill is performed.
 
+The server marks each immutable Founder question with `review.decision=direction`
+and addresses it to the Founder. A verification question also identifies
+its run and result. Only the addressed recipient gets attention for the
+question, even if the task changes hands. The first direct answer clears
+the question. The answer, its edits and further direct replies from that
+Founder remain visible as guidance without authorizing work or rework.
+For verification, the hold retains the question ID for explicit inspection.
+
 A blocked or paused readiness reviewer can explicitly return
 `response_requested:false` for a status update requiring no action.
 The worker submits `EntryRequest.informational` with the task revision.
@@ -1641,7 +1649,10 @@ An independent eligible verifier may instead submit `requeue-verification`
 for the latest stopped, failed, paused or interrupted verification claim.
 The request pins task revision, run ID, project epoch, specification and
 result generations and confirms `external_effects_inspected:true`. The
-discussion must still match. Stale claims, active runs and unsafe retries
+discussion must match the claim except for the paused verifier's own
+direction question and its addressed Founder's direct replies and edits.
+The server accounts for every discussion change against that question
+and the current reply generations. Stale claims, active runs and unsafe retries
 are ineligible. The operation records the reason and clears only the
 verification wait. A fresh independent claim is required to act. A
 prepared reply/report replays without another review/merge invocation.

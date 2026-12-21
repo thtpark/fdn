@@ -200,7 +200,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if verification {
 		decision := reply.Outcome == "reviewed" && (reply.Decision == "accept" || reply.Decision == "rework") && len(reply.Evidence) > 0
 		stopped := (reply.Outcome == "paused" || reply.Outcome == "failed") && reply.Decision == ""
-		validReply = (decision || stopped) && len(reply.Questions) == 0 && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 && !reply.SafeToRetry &&
+		validReply = (decision || stopped) && validateDelegateQuestion(launch, reply) == nil && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 && !reply.SafeToRetry &&
 			!reply.MessageRead && reply.RequestDecision == "" && reply.Action == nil && reply.Recovery == nil && reply.ResponseRequested == nil && reply.PublicReport == nil
 	} else if recovery {
 		validReply = reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil &&
@@ -291,6 +291,12 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 		j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
 			SpecGeneration: j.SpecGeneration, ResultGeneration: verificationResult(*j), Outcome: outcome, Decision: reply.Decision,
 			ApproveRework: reply.Decision == "rework", Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID}
+		if len(reply.Questions) != 0 {
+			if err := validateDelegateQuestion(launch, reply); err != nil {
+				return err
+			}
+			j.Report.Waiting = &domain.Waiting{Kind: "direction", Reason: reply.Questions[0].Body}
+		}
 		// Once queued, this exact report must be replayed even across restarts.
 		// Keep the original reply private and pause only this check if the
 		// server would require integration that we cannot establish.

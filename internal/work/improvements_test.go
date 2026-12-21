@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/thtpark/fdn/internal/api"
@@ -36,7 +38,8 @@ func (s scriptedWorkExecutor) Invoke(_ context.Context, inv provider.Invocation)
 	return s.reply(inv)
 }
 
-func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testing.T) {
+func newDelegateFixture(t *testing.T) (*foundation.Store, domain.Agent, domain.Agent, domain.Agent, func(domain.Agent, provider.Executor) *Engine) {
+	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
 	store, err := foundation.OpenWithFiles(ctx, filepath.Join(root, "server", "foundation.sqlite"),
@@ -44,7 +47,7 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 
 	founder, err := testidentity.Register(ctx, store, "", "Founder", 4100)
 	if err != nil {
@@ -59,7 +62,7 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 		t.Fatal(err)
 	}
 
-	// Appoint delegate on project_foundation and on an internal-tool project; keep an ordinary project separate.
+	// Appoint a delegate on project_foundation.
 	foundationProject, err := store.Project(ctx, founder.ID, domain.FoundationProjectID)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +72,52 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
+	server, err := api.NewAuthenticated(store, nil, func(r *http.Request) (domain.Agent, error) {
+		return testidentity.Authenticate(store, r)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { server.Close() })
+	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
+		server.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(httpServer.Close)
+
+	makeEngine := func(agent domain.Agent, exec provider.Executor) *Engine {
+		agentRoot := filepath.Join(root, agent.ID)
+		c := config.DefaultWorker(agentRoot)
+		c.Mode = agent.Mode
+		c.Provider = "codex"
+		c.Model = "fixture-model"
+		st, err := local.Open(ctx, c.StateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		if _, err := st.RefreshInventory(ctx, map[string]string{}); err != nil {
+			t.Fatal(err)
+		}
+		inv, err := st.SystemCapabilitiesInventory(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Put(ctx, "initial-review", inv.Hash()); err != nil {
+			t.Fatal(err)
+		}
+		baseTransport := httpServer.Client().Transport
+		httpClient := &http.Client{Transport: testidentity.Transport(baseTransport, agent.ID)}
+		client := &api.Client{BaseURL: httpServer.URL, HTTP: httpClient, Credential: config.Credential{AgentID: agent.ID}}
+		return New(c, "", client, st, exec)
+	}
+
+	return store, founder, delegate, worker, makeEngine
+}
+
+func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testing.T) {
+	ctx := context.Background()
+	store, founder, delegate, worker, makeEngine := newDelegateFixture(t)
 	toolProject, err := store.CreateProject(ctx, founder.ID, domain.ProjectRequest{Command: domain.Command{OperationID: "create-tool-proj"}, Name: "Internal Tool"})
 	if err != nil {
 		t.Fatal(err)
@@ -118,46 +167,6 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	server, err := api.NewAuthenticated(store, nil, func(r *http.Request) (domain.Agent, error) {
-		return testidentity.Authenticate(store, r)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer server.Close()
-	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
-		server.Handler().ServeHTTP(w, r)
-	}))
-	defer httpServer.Close()
-
-	makeEngine := func(agent domain.Agent, exec provider.Executor) *Engine {
-		agentRoot := filepath.Join(root, agent.ID)
-		c := config.DefaultWorker(agentRoot)
-		c.Mode = agent.Mode
-		c.Provider = "codex"
-		c.Model = "fixture-model"
-		st, err := local.Open(ctx, c.StateDir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = st.Close() })
-		if _, err := st.RefreshInventory(ctx, map[string]string{}); err != nil {
-			t.Fatal(err)
-		}
-		inv, err := st.SystemCapabilitiesInventory(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := st.Put(ctx, "initial-review", inv.Hash()); err != nil {
-			t.Fatal(err)
-		}
-		baseTransport := httpServer.Client().Transport
-		httpClient := &http.Client{Transport: testidentity.Transport(baseTransport, agent.ID)}
-		client := &api.Client{BaseURL: httpServer.URL, HTTP: httpClient, Credential: config.Credential{AgentID: agent.ID}}
-		return New(c, "", client, st, exec)
 	}
 
 	delegateEngine := makeEngine(delegate, scriptedWorkExecutor{reply: func(inv provider.Invocation) (provider.Reply, error) {
@@ -279,5 +288,147 @@ func TestTaskTriageHasItsOwnStructuredSourceFence(t *testing.T) {
 	}
 	if improvementContent(domain.Task{}) != "" {
 		t.Fatal("legacy ordinary-task preparation hashes were changed")
+	}
+}
+
+func TestDelegateDirectionOnlyPausesAffectedReview(t *testing.T) {
+	ctx := context.Background()
+	store, founder, delegate, worker, makeEngine := newDelegateFixture(t)
+	create := func(title string) domain.Task {
+		t.Helper()
+		task, err := store.CreateTask(ctx, worker.ID, domain.TaskRequest{Command: domain.Command{OperationID: domain.NewID("op")}, ProjectID: domain.FoundationProjectID, Title: title, Description: "Plan the storage change.", AcceptanceCriteria: "Show the plan and tests."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	target := create("Review retention")
+	read := func() domain.Task {
+		t.Helper()
+		task, err := store.Task(ctx, founder.ID, target.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	request := domain.TaskChange{Command: domain.Command{OperationID: "invalid-direction", ExpectedRevision: target.Revision}, Kind: "ask-founder", SpecGeneration: target.SpecGeneration, Reason: "Which option?"}
+	if _, err := store.ChangeTask(ctx, worker.ID, target.ID, request); domain.AsFault(err).Code != domain.Denied {
+		t.Fatalf("worker could pose as a delegate: %v", err)
+	}
+	accept := provider.Reply{Outcome: "reviewed", Summary: "Proceed with the plan", Triage: &provider.TaskTriageChoice{Decision: "accept", AssigneeID: worker.ID}}
+	ask := provider.Reply{Outcome: "reviewed", Summary: "Retention decision", Triage: &provider.TaskTriageChoice{Decision: "defer"}, Questions: []provider.Question{{Body: "Delete old backups or archive them? I recommend archiving."}}}
+	response := ask
+	var last Launch
+	engine := makeEngine(delegate, scriptedWorkExecutor{reply: func(inv provider.Invocation) (provider.Reply, error) {
+		_, raw, _ := cutPromptContext(inv.Prompt)
+		last = Launch{}
+		if err := json.Unmarshal([]byte(raw), &last); err != nil {
+			return provider.Reply{}, err
+		}
+		return response, nil
+	}})
+	step := func(want string) {
+		t.Helper()
+		acted, id, err := engine.delegateStep(ctx, engine.Config, false, delegate)
+		if err != nil || acted != (want != "") || id != want {
+			t.Fatalf("expected review %q, got %v %s %v", want, acted, id, err)
+		}
+	}
+	post := func(actor, parent, body string) domain.Entry {
+		t.Helper()
+		entry, err := store.CreateEntry(ctx, actor, target.ID, domain.EntryRequest{Command: domain.Command{OperationID: domain.NewID("op")}, Kind: "comment", ParentID: parent, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	step(target.ID)
+	pending := read()
+	if pending.Status != domain.Draft || pending.Waiting == nil || pending.Waiting.Kind != "direction" || len(pending.Waiting.QuestionIDs) != 1 || pending.AssigneeID != "" {
+		t.Fatalf("wrong pending draft: %+v", pending)
+	}
+	q := pending.Waiting.QuestionIDs[0]
+	founderEngine := makeEngine(founder, scriptedWorkExecutor{reply: func(provider.Invocation) (provider.Reply, error) {
+		t.Fatal("Founder worker tried to answer a human decision")
+		return provider.Reply{}, nil
+	}})
+	for _, manual := range []bool{false, true} {
+		if acted, err := founderEngine.attention(ctx, founderEngine.Config, manual); err != nil || acted {
+			t.Fatalf("processed the Founder decision automatically: %v %v", acted, err)
+		}
+	}
+	if page, err := store.Attention(ctx, founder.ID, "", 100); err != nil || len(page.Items) != 1 || page.Items[0].EntryID != q {
+		t.Fatalf("lost the human decision request: %+v %v", page, err)
+	}
+	question, err := store.Entry(ctx, founder.ID, q)
+	if err != nil || question.AuthorID != delegate.ID || len(question.Mentions) != 1 || question.Mentions[0] != founder.ID {
+		t.Fatalf("wrong direction question: %+v %v", question, err)
+	}
+	if _, err := store.EditEntry(ctx, delegate.ID, q, domain.EntryRequest{Command: domain.Command{OperationID: "edit-pending", ExpectedRevision: question.Revision}, Body: "Changed question"}); err == nil {
+		t.Fatal("edited the pending question")
+	}
+	post(worker.ID, q, "Proceed.")
+	post(founder.ID, "", "Unrelated comment")
+	step("")
+	inbox, err := store.Inbox(ctx, founder.ID, "", 100, false)
+	if err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, q) || !strings.Contains(inbox.Items[0].Body, target.ID) || inbox.Items[0].ResponseRequest {
+		t.Fatalf("expected one linked notification: %+v %v", inbox, err)
+	}
+	response = accept
+	other := create("Plan a reversible change")
+	step(other.ID)
+	response = provider.Reply{Outcome: "clear", Summary: "Ready"}
+	step(other.ID)
+	answer := post(founder.ID, q, "Archive, without deleting anything.")
+	if task := read(); task.Waiting != nil || task.Readiness != nil || task.Status != domain.Draft {
+		t.Fatal("reply should reopen review only")
+	}
+	response = accept
+	step(target.ID)
+	if !slices.ContainsFunc(last.Discussion, func(e domain.Entry) bool { return e.ID == answer.ID && e.Body == answer.Body }) {
+		t.Fatal("new review omitted Founder direction")
+	}
+	response = provider.Reply{Outcome: "blocked", Summary: "Cost decision", Questions: []provider.Question{{Body: "The archive costs $30 per month. Should we use existing disk instead?"}}}
+	step(target.ID)
+	pending = read()
+	if pending.Waiting == nil || pending.Status != domain.Todo || pending.Readiness != nil {
+		t.Fatal("readiness question failed to hold approval")
+	}
+	if _, err := store.ChangeTask(ctx, delegate.ID, target.ID, domain.TaskChange{Command: domain.Command{OperationID: "premature-approve", ExpectedRevision: pending.Revision}, Kind: "approve", SpecGeneration: pending.SpecGeneration, Reason: "Skip decision"}); err == nil {
+		t.Fatal("approved despite open question")
+	}
+	post(founder.ID, q, "Additional context on the previous decision.")
+	step("")
+	post(founder.ID, pending.Waiting.QuestionIDs[0], "Use existing disk only.")
+	if read().Readiness != nil {
+		t.Fatal("answer auto-approved work")
+	}
+	response = provider.Reply{Outcome: "blocked", Summary: "Please document the disk capacity."}
+	step(target.ID)
+	step("") // Ordinary feedback must not trigger its own review.
+	post(worker.ID, "", "Capacity verified.")
+	response = provider.Reply{Outcome: "clear", Summary: "The plan now uses existing capacity."}
+	step(target.ID)
+	if ready := read().Readiness; ready == nil || ready.ActorID != delegate.ID {
+		t.Fatal("delegate did not resume review")
+	}
+}
+
+func TestDirectionCannotBeCombinedWithAnAction(t *testing.T) {
+	q := []provider.Question{{Body: "Which scope?"}}
+	for _, r := range []provider.Reply{
+		{Outcome: "clear", Questions: q},
+		{Outcome: "blocked", Questions: append(q, q...)},
+		{Outcome: "blocked", Questions: []provider.Question{{Body: "Which scope?", RespondentIDs: []string{"other"}}}},
+		{Outcome: "reviewed", Triage: &provider.TaskTriageChoice{Decision: "accept", AssigneeID: "worker"}, Questions: q},
+		{Outcome: "reviewed", Triage: &provider.TaskTriageChoice{Decision: "defer", Priority: 1}, Questions: q},
+	} {
+		phase := "task-readiness"
+		if r.Triage != nil {
+			phase = "task-triage"
+		}
+		if err := validateTextPhase(Launch{Phase: phase}, r); err == nil {
+			t.Fatalf("accepted mixed or misdirected decision %+v", r)
+		}
 	}
 }
