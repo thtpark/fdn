@@ -114,8 +114,11 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
     explicitly required by the task before accepting; never bypass repository
     policies or infer success from a provider exit. Uncertain/failed review
     blocks with waiting kind verification and does not automatically repeat
-    external tools. Project authority must inspect effects and explicitly
-    accept or request rework. Report/reply replay must not repeat a merge.
+    external tools. Inspect external effects before accepting or requesting
+    rework. For a fresh independent review of an unchanged result, an eligible
+    verifier may explicitly use `requeue-verification` with the inspected run,
+    revision, generations, epoch and reason described in COMMANDS.md.
+    Report/reply replay must not repeat a merge.
 
 ## Attention, authority and recovery
 

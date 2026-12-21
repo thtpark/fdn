@@ -590,6 +590,7 @@ message Go_EntryRequest {
   String body = 4;
   String parent_id = 5;
   List_String attachment_ids = 6;
+  Bool informational = 7;
 }
 
 message Go_EnvironmentObservation {
@@ -2222,6 +2223,8 @@ message Go_TaskChange {
   List_String publication_version_ids = 30;
   Go_RecurrenceRule recurrence = 31;
   Go_RecurrenceReconcile reconcile = 32;
+  Signed project_epoch = 33;
+  Bool external_effects_inspected = 34;
 }
 
 message Go_TaskOccurrence {

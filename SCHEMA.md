@@ -846,6 +846,28 @@ work-priority rules still apply.
 Mentions never assign work or confer project, identity or OS authority.
 No database migration or mention backfill is performed.
 
+A blocked or paused readiness reviewer can explicitly return
+`response_requested:false` for a status update requiring no action.
+The worker submits `EntryRequest.informational` with the task revision.
+The server validates independent reviewer authority, task state and
+the readiness operation before recording the comment and a deferred
+receipt for this assignee and generation in the same transaction. Omission
+preserves ordinary attention. Founder input, questions, mentions, replies
+and edits follow normal rules. The update grants no approval.
+
+Workers read `GET /v1/tasks/{id}/entries?compact=true` with its own cursor.
+This view groups adjacent informational updates for the same reviewer and
+review context, keeping the last update and any quoted parents. Legacy
+readiness comments qualify only with a matching operation and an existing
+assignee deferral. Untagged pending comments stay visible. Full discussion
+and history remain available through ordinary reads. Attention replies
+resolve the exact source outside the bounded page and recheck assignment
+and generation. For oversized reviews, the worker can refer to an earlier
+identical evidence line in the same assignee’s replies. It retains unique
+checks and the original summaries. The review still stops if it exceeds
+256 KiB. Upgrade the server before workers that use this query or the new
+request fields.
+
 ## Founder-authorized software maintenance
 
 Software upgrade discovery and native mutation are separate from task execution,
@@ -1614,8 +1636,15 @@ not a hardcoded GitHub state machine or an exactly-once external transaction.
 Failed/paused/interrupted/stale verification releases only its own ownership and
 keeps current completed evidence blocked with waiting kind `verification`; it
 does not charge the assignee's failure budget or automatically rerun tools.
-Project authority must inspect external effects and explicitly accept or request
-rework. A prepared reply/report replays without another review/merge invocation.
+Project authority must inspect external effects before acceptance or rework.
+An independent eligible verifier may instead submit `requeue-verification`
+for the latest stopped, failed, paused or interrupted verification claim.
+The request pins task revision, run ID, project epoch, specification and
+result generations and confirms `external_effects_inspected:true`. The
+discussion must still match. Stale claims, active runs and unsafe retries
+are ineligible. The operation records the reason and clears only the
+verification wait. A fresh independent claim is required to act. A
+prepared reply/report replays without another review/merge invocation.
 
 Defaults: three failure retries after the first attempt, 30-second initial
 exponential backoff capped at one day. Intentional pause/stop/clarification is
@@ -1746,7 +1775,11 @@ Interrupted conversation actions continue the original Adhoc task and scope.
 The controller refreshes task IDs found in the thread and distinguishes the
 executor's current mode from the requester's mode. A typed `action.task_id`, or
 the unique stopped same-thread action, binds continuation without task
-replacement or an approval-by-message shortcut. The original source authority
+replacement or an approval-by-message shortcut. In a room, a new request
+can implicitly select only tasks named in the message or its quoted parent.
+The rest of the transcript remains available as context. Multiple matching
+jobs require an explicit choice. An ambiguous prepared plan is isolated
+before any action starts. Older retained plans keep their original scope. The original source authority
 is retained alongside a later request; both remain live guards. An acknowledged
 handled source is eligible only through its exact retained receipt. Per-run
 continuation operation IDs preserve old replies and prevent duplicate effects
