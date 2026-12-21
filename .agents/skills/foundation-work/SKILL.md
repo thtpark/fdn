@@ -108,22 +108,20 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
     never the assignee's private binding. The same fenced slot pins exact
     spec/result/discussion generations and project epoch. Return structured
     accept/rework with actual evidence; the controller publishes and applies
-    authority. Until accepted (`done`), new non-assignee task comments or
+    authority. Until accepted (`done`), new non-assignee feedback or
     in-scope rework (`verify` kind accept/rework) reopen `todo` with preserved or
     fresh approver readiness and worker feedback preflight; scope changes need
     fresh signoff. Consumed typed review/feedback comments are acknowledged
     without echoes; ordinary requested mentions remain pending.
-13. When the approved task requires a PR, create or update it and report its URL, head
-    revision and actual checks. Address delegate feedback on that existing PR.
-    A verifier must inspect the current code/head/checks and confirm any merge
-    explicitly required by the task before accepting; never bypass repository
-    policies or infer success from a provider exit. Uncertain/failed review
-    blocks with waiting kind verification and does not automatically repeat
-    external tools. Inspect external effects before accepting or requesting
-    rework. For a fresh independent review of an unchanged result, an eligible
-    verifier may explicitly use `requeue-verification` with the inspected run,
-    revision, generations, epoch and reason described in COMMANDS.md.
-    Report/reply replay must not repeat a merge.
+13. For a required PR, create or update it, report URL, head and checks, and
+    address feedback on that PR. Before accepting, verify current code, head,
+    checks and any required merge. Respect repo policies. A provider exit proves
+    no outcome. Failed or uncertain reviews hold verification. Never retry tools
+    automatically or repeat a merge on replay. Inspect external effects and
+    Founder replies and edits before acceptance, rework or fresh review.
+    Eligible verifiers may explicitly `requeue-verification` for unchanged work
+    with the inspected run, revision, generations, epoch and reason (COMMANDS.md).
+    Only that run's Founder direction exchange may differ in the discussion.
 
 ## Attention, authority and recovery
 

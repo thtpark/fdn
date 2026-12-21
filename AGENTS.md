@@ -84,11 +84,11 @@ guide includes this file, all skills, and the development references.
 - Replies, acknowledgements, session consent and silence are never task approval.
   `completed` awaits verification; only an eligible independent verifier produces
   `done` using its own provider/workspace under the fenced slot. Until accepted
-  (`done`), new non-assignee comments/feedback or `verify` `rework` reopen `todo`
-  (preserving valid readiness or recording fresh approver readiness) so the
-  assigned agent automatically resumes working; required PR merges are confirmed
-  before acceptance, and uncertain reviews never auto-rerun external tools. Named
-  approvers narrow existing authority; independence requires a different registered actor.
+  (`done`), new non-assignee feedback or `verify` `rework` reopen `todo`
+  with valid or renewed approver readiness. The assignee resumes automatically.
+  Confirm required PR merges before acceptance. Uncertain reviews never retry
+  tools automatically. Named approvers narrow authority. Independence requires
+  a different registered actor.
 - Coordinate operational requests via private durable decision/result threads
   (accept/defer/decline with reason, then actual result; insistence is a linked
   request, never force/approval/budget reset). Protected controls keep narrow
@@ -121,7 +121,8 @@ guide includes this file, all skills, and the development references.
   criteria and escalation. Delegates own routine choices, review and rework.
   Seek direction on destructive steps, new costs, expanded access or unresolved
   material goal changes, with options and a recommendation. Record decisions on
-  the task and propose reusable notes. Replies grant no new permissions.
+  the task and propose reusable notes. Founder direction replies and edits
+  grant no permissions and do not trigger rework.
 - Before unapproved financial/legal commitments, stop and notify BOTH Founder
   and the current project delegates with scope, implications, uncertainty,
   required authorization, and expiry/invalidating changes. Notify and log

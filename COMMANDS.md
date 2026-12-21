@@ -2472,16 +2472,25 @@ instead of bare `copilot update` to preserve managed integrity checks.
 Native sessions have no default 60-second
 command cap; an explicitly supplied global `--timeout` still applies.
 
+For routine readiness reviews, the assignee can notify available AI delegates
+first. While signoff is pending, the worker checks availability on work
+events and schedules a check after 91 seconds. If no eligible AI delegate
+remains available, the worker includes the eligible Founder once. A new
+delegate with no status gets one observation window. Named approver
+restrictions still apply.
+
 Mode `ai` enables serial automatic preparation/execution/verification/replies
 when all gates permit. An independent current project delegate selects completed
 results after its assigned work and reviews them with tools in its own authorized
 `workspace_root/PROJECT` binding. Review decisions and evidence are recorded in
 `task runs` and verifier-owned task comments. Until a completed task is accepted
-(`done`), any new or edited non-assignee task comment (including comments added
+(`done`), new or edited non-assignee feedback (including comments added
 while an execution run is finishing) or `verify` `rework` decision reopens `todo`
 with preserved valid readiness or fresh approver readiness so the assigned agent
-automatically runs feedback preflight and resumes execution; scope changes still
-invalidate approval.
+automatically runs feedback preflight and resumes execution. Scope changes still
+invalidate approval. Direct Founder answers to a delegate's direction question
+remain guidance, including later edits and follow-ups. To request rework, use
+an explicit review decision or post separate task feedback.
 Accept is applied only through an exact current verification report or `task change`
 kind `verify` decision `accept`. A required
 PR merge must be checked by the reviewer before acceptance; a provider exit or
@@ -2494,9 +2503,11 @@ assignee work. Use `task change` kind `verify` to accept or request rework.
 
 To request a fresh review of the same completed result, an independent
 verifier can explicitly use `requeue-verification` with the fields above.
-Identify the latest stopped verification claim. The task revision, result,
-discussion, specification and project authority must still match. This
-clears only the verification wait. The next eligible reviewer may run
+Identify the latest stopped verification claim. Inspect the latest task
+revision, result, specification, project authority and discussion. If the
+verifier paused for direction, the only allowed discussion changes are
+that question and direct answers or edits by the addressed Founder.
+Requeue clears only the verification wait. The next eligible reviewer may run
 authorized tools. A stale claim or unresolved external effect needs separate
 inspection. Never repeat an uncertain merge or publication.
 

@@ -44,13 +44,49 @@ func requeueVerification(ctx context.Context, tx *sql.Tx, a domain.Agent, p doma
 	}
 	if run.ID != req.RunID || run.TaskID != t.ID || run.Kind != domain.VerificationRun ||
 		run.SpecGeneration != t.SpecGeneration || run.ResultGeneration != t.ResultGeneration ||
-		run.ProjectEpoch != p.Epoch || run.DiscussionGeneration != t.DiscussionGeneration ||
+		run.ProjectEpoch != p.Epoch ||
 		run.FinishedAt <= 0 || run.FinishedAt > t.Waiting.Since || run.Decision != "" ||
 		!slices.Contains([]string{"paused", "failed", "interrupted", "stopped"}, run.State) {
 		return domain.Fail(domain.Prerequisite, "the stopped review must match the current result, project authority and discussion")
 	}
+	if run.DiscussionGeneration != t.DiscussionGeneration {
+		matches, err := onlyFounderDirection(ctx, tx, *t, run)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return domain.Fail(domain.Prerequisite, "discussion changed outside the stopped review's Founder question and answers")
+		}
+	}
 	t.Waiting = nil
 	return nil
+}
+
+// The paused run keeps its original snapshot. Only its own immutable question
+// and direct answers from the addressed Founder can explain a newer discussion.
+// Each create and edit advances both an entry generation and the discussion by
+// one. Count all versions so unrelated changes still prevent a fresh claim.
+func onlyFounderDirection(ctx context.Context, tx *sql.Tx, t domain.Task, run domain.Run) (bool, error) {
+	if run.State != "paused" || len(t.Waiting.QuestionIDs) != 1 {
+		return false, nil
+	}
+	q, err := get[domain.Entry](ctx, tx, "entries", t.Waiting.QuestionIDs[0])
+	if err != nil {
+		return false, err
+	}
+	if !q.IsDirectionQuestion() || q.TaskID != t.ID || q.AuthorID != run.AgentID ||
+		q.Review.RunID != run.ID || q.Review.SpecGeneration != run.SpecGeneration ||
+		q.Review.ResultGeneration != run.ResultGeneration || q.Generation != 1 || len(q.Mentions) != 1 {
+		return false, nil
+	}
+	var versions int64
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(sum(json_extract(data,'$.generation')),0)
+FROM entries WHERE task_id=? AND kind='comment' AND author_id=? AND json_extract(data,'$.parent_id')=?`,
+		t.ID, q.Mentions[0], q.ID).Scan(&versions)
+	if err != nil {
+		return false, err
+	}
+	return versions > 0 && t.DiscussionGeneration-run.DiscussionGeneration == 1+versions, nil
 }
 
 func (s *Store) reportVerification(ctx context.Context, tx *sql.Tx, a domain.Agent, t domain.Task, run domain.Run, req domain.ReportRequest) (domain.ReportOutcome, error) {
@@ -149,7 +185,7 @@ func (s *Store) reportVerification(ctx context.Context, tx *sql.Tx, a domain.Age
 	if !stale && req.Waiting != nil {
 		// The current claim binds the delegate, project and result. A stale
 		// reviewer must not notify the Founder or overwrite a newer wait.
-		t, err = s.publishDirection(ctx, tx, a, t, req.Waiting.Reason)
+		t, err = s.publishDirection(ctx, tx, a, t, run.ID, req.Waiting.Reason)
 		if err != nil {
 			return outcome, err
 		}

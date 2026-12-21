@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
@@ -19,6 +20,23 @@ func (r *signoffTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return r.response(r.agents, nil)
 	}
 	return r.pushFixture.RoundTrip(req)
+}
+
+func newSignoffTransport(t *testing.T) *signoffTransport {
+	const founder, lead, peer = "agent_founder", "agent_lead", "agent_peer"
+	f := newPushFixture(t)
+	f.project.ID = domain.FoundationProjectID
+	f.project.Delegates = []string{lead, f.me.ID}
+	f.task.ProjectID, f.task.ActiveRun, f.task.Readiness = f.project.ID, nil, nil
+	f.task.Description, f.task.AcceptanceCriteria = "Improve routing", "Test delivery"
+	f.task.Policy.IndependentReadiness = true
+	r := &signoffTransport{pushFixture: f, agents: []domain.Agent{
+		{ID: founder, Active: true, Founder: true, Mode: "manual"},
+		{ID: lead, Active: true, Mode: "ai"},
+		{ID: peer, Active: true, Mode: "ai"}, f.me,
+	}}
+	f.engine.Client.HTTP.Transport = r
+	return r
 }
 
 func TestReadinessNotificationRouting(t *testing.T) {
@@ -68,23 +86,14 @@ func TestReadinessNotificationRouting(t *testing.T) {
 		}, []string{founder, lead}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newPushFixture(t)
-			f.project.ID = domain.FoundationProjectID
-			f.project.Delegates = []string{lead, f.me.ID}
-			f.task.ProjectID, f.task.ActiveRun, f.task.Readiness = f.project.ID, nil, nil
-			f.task.Description, f.task.AcceptanceCriteria = "Improve routing", "Test delivery"
-			f.task.Policy.IndependentReadiness = true
-			r := &signoffTransport{pushFixture: f, agents: []domain.Agent{
-				{ID: founder, Active: true, Founder: true, Mode: "manual"},
-				{ID: lead, Active: true, Mode: "ai"},
-				{ID: peer, Active: true, Mode: "ai"}, f.me,
-			}}
-			f.engine.Client.HTTP.Transport = r
+			r := newSignoffTransport(t)
+			f := r.pushFixture
 			if tc.change != nil {
 				tc.change(r)
 			}
+			var prep preparation
 			for range 2 {
-				err := f.engine.requestSignoff(context.Background(), f.task, f.project)
+				_, err := f.engine.requestSignoff(context.Background(), f.task, f.project, &prep)
 				if tc.want == nil {
 					if err == nil || domain.AsFault(err).Code != domain.Prerequisite {
 						t.Fatalf("expected missing authority blocker, got %v", err)
@@ -104,6 +113,86 @@ func TestReadinessNotificationRouting(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("recipients %v, want %v", got, tc.want)
 			}
+		})
+	}
+}
+
+func TestSignoffRechecksDelegateAvailability(t *testing.T) {
+	for _, change := range []string{"manual", "stale", "paused", "missing", "unobserved", "second delegate", "named delegate"} {
+		t.Run(change, func(t *testing.T) {
+			r := newSignoffTransport(t)
+			f := r.pushFixture
+			const founder, lead, peer = "agent_founder", "agent_lead", "agent_peer"
+			if change == "second delegate" {
+				f.project.Delegates = append(f.project.Delegates, peer)
+			}
+			if change == "named delegate" {
+				f.task.Policy.RequiredActors = []string{lead}
+			}
+			if change != "unobserved" {
+				r.agents[1].Status = &domain.AgentTextStatus{State: "working"}
+			}
+			r.agents[2].Status = &domain.AgentTextStatus{State: "working"}
+			now := time.Now()
+			f.engine.Now = func() time.Time { return now }
+			prep := preparation{Stage: "signoff", ContentHash: contentHash(f.task)}
+			if err := f.engine.State.Put(t.Context(), "preparation:"+f.task.ID, prep); err != nil {
+				t.Fatal(err)
+			}
+			step := func(wantAction, wantWake bool, wantRecipients ...string) {
+				t.Helper()
+				deadline := &workDeadline{}
+				ctx := context.WithValue(t.Context(), workDeadlineContext{}, deadline)
+				acted, err := f.engine.prepareTask(ctx, f.engine.Config, f.task, false, false)
+				if acted != wantAction || (acted && err != nil) || (!acted && (err == nil || domain.AsFault(err).Code != domain.Prerequisite)) {
+					t.Fatalf("unexpected signoff step acted=%v err=%v", acted, err)
+				}
+				if deadline.at.IsZero() == wantWake || (wantWake && !deadline.at.After(now)) {
+					t.Fatalf("unexpected wake %v, want scheduled=%v", deadline.at, wantWake)
+				}
+
+				var got []string
+				for op, msg := range f.results {
+					if f.attempts[op] != 1 {
+						t.Fatalf("duplicate signoff for %s", msg.RecipientID)
+					}
+					got = append(got, msg.RecipientID)
+				}
+				slices.Sort(got)
+				if !slices.Equal(got, wantRecipients) || f.executor.invocations.Load() != 0 {
+					t.Fatalf("recipients %v, want %v, provider calls %d", got, wantRecipients, f.executor.invocations.Load())
+				}
+			}
+			if change == "named delegate" {
+				step(true, false, lead)
+				r.agents[1].Mode = "manual"
+				step(false, false, lead)
+				return
+			}
+			if change == "second delegate" {
+				step(true, true, lead, peer)
+				r.agents[1].Mode = "manual"
+				step(false, true, lead, peer)
+				r.agents[2].Mode = "manual"
+				step(true, false, founder, lead, peer)
+				return
+			}
+			step(true, true, lead)
+			step(false, true, lead)
+			switch change {
+			case "manual":
+				r.agents[1].Mode = "manual"
+			case "stale":
+				r.agents[1].Status = &domain.AgentTextStatus{Stale: true}
+			case "missing":
+				r.agents[1].Status = nil
+			case "unobserved":
+				now = now.Add(time.Duration(domain.HealthReportSeconds+1) * time.Second)
+			case "paused":
+				r.agents[1].Status = &domain.AgentTextStatus{State: "paused"}
+			}
+			step(true, false, founder, lead)
+			step(false, false, founder, lead)
 		})
 	}
 }

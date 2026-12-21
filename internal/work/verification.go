@@ -42,7 +42,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 				if task.Waiting != nil {
 					if task.Waiting.Kind == domain.VerificationRun {
 						holds = append(holds, Blocker{TaskID: task.ID, Code: domain.Prerequisite,
-							Reason: "Verification stopped. Inspect the prior run, current result and any external effects before explicitly accepting or requesting rework. Do not repeat the action."})
+							Reason: "Verification stopped. Inspect the prior run, current result, discussion and external effects. Explicitly accept, request rework or use requeue-verification for a fresh review of unchanged work. Never repeat an uncertain action."})
 					}
 					continue
 				}
