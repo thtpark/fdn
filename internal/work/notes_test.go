@@ -31,6 +31,8 @@ func TestNotesRefreshUsesCurrentTaskProjectAndOwnAgentInEveryPhase(t *testing.T)
 		launch         Launch
 	}{
 		{"onboarding", "", Launch{}},
+		{"task-triage", f.project.ID, Launch{Task: &f.task}},
+		{"task-readiness", f.project.ID, Launch{Task: &f.task}},
 		{"scope", f.project.ID, Launch{Task: &f.task}},
 		{"acceptance", f.project.ID, Launch{Task: &f.task}},
 		{"preflight", f.project.ID, Launch{Task: &f.task}},

@@ -100,41 +100,45 @@ type Status struct {
 }
 
 type Launch struct {
-	Responsibility     *responsibilityContext             `json:"responsibility,omitempty"`
-	CandidateAgents    []domain.Agent                     `json:"candidate_agents,omitempty"`
-	Phase              string                             `json:"phase"`
-	AgentID            string                             `json:"agent_id"`
-	ExecutorAgent      *domain.Agent                      `json:"executor_agent,omitempty"`
-	Recovery           *TaskRecoveryContext               `json:"recovery,omitempty"`
-	Task               *domain.Task                       `json:"task,omitempty"`
-	Project            *domain.Project                    `json:"project,omitempty"`
-	Discussion         []domain.Entry                     `json:"discussion"`
-	Capabilities       []local.Observation                `json:"capabilities"`
-	Knowledge          []local.Knowledge                  `json:"selected_private_knowledge"`
-	SharedNotes        []domain.Note                      `json:"shared_notes"`
-	Message            *domain.Message                    `json:"message,omitempty"`
-	Room               *domain.MessageRoom                `json:"message_room,omitempty"`
-	RoomMessage        *domain.RoomMessage                `json:"room_message,omitempty"`
-	RoomDelivery       *domain.RoomDelivery               `json:"room_delivery,omitempty"`
-	RoomHistory        []domain.RoomMessage               `json:"room_history,omitempty"`
-	RoomHistoryCursor  string                             `json:"room_history_cursor,omitempty"`
-	RoomMembers        []domain.Agent                     `json:"room_members,omitempty"`
-	RequestParent      *domain.Message                    `json:"request_parent,omitempty"`
-	Attention          *domain.Attention                  `json:"attention,omitempty"`
-	InventoryHash      string                             `json:"inventory_hash,omitempty"`
-	SystemCapabilities *local.SystemCapabilities          `json:"system_capabilities,omitempty"`
-	ActionKey          string                             `json:"action_key,omitempty"`
-	Continuation       *provider.Reply                    `json:"continuation,omitempty"`
-	Thread             []domain.Message                   `json:"message_thread,omitempty"`
-	ThreadCursor       string                             `json:"thread_cursor,omitempty"`
-	ContextIncomplete  bool                               `json:"context_incomplete,omitempty"`
-	ReferencedTasks    []domain.Task                      `json:"referenced_tasks,omitempty"`
-	ReferencedProjects []domain.Project                   `json:"referenced_projects,omitempty"`
-	Requester          *domain.Agent                      `json:"requester,omitempty"`
-	ConversationID     string                             `json:"conversation_action_id,omitempty"`
-	ActionInstructions string                             `json:"action_instructions,omitempty"`
-	ModelOptions       *domain.ProviderCatalogObservation `json:"authenticated_model_options,omitempty"`
-	PinnedPublications []domain.PublicationVersion        `json:"pinned_publications,omitempty"`
+	Phase              string                 `json:"phase"`
+	AgentID            string                 `json:"agent_id"`
+	SharedNotes        []domain.Note          `json:"shared_notes"`
+	Attention          *domain.Attention      `json:"attention,omitempty"`
+	ContextIncomplete  bool                   `json:"context_incomplete,omitempty"`
+	Requester          *domain.Agent          `json:"requester,omitempty"`
+	ConversationID     string                 `json:"conversation_action_id,omitempty"`
+	ActionInstructions string                 `json:"action_instructions,omitempty"`
+	Responsibility     *responsibilityContext `json:"responsibility,omitempty"`
+	CandidateAgents    []domain.Agent         `json:"candidate_agents,omitempty"`
+	ExecutorAgent      *domain.Agent          `json:"executor_agent,omitempty"`
+	Recovery           *TaskRecoveryContext   `json:"recovery,omitempty"`
+	Task               *domain.Task           `json:"task,omitempty"`
+	Project            *domain.Project        `json:"project,omitempty"`
+	Capabilities       []local.Observation    `json:"capabilities"`
+	Knowledge          []local.Knowledge      `json:"selected_private_knowledge"`
+	Message            *domain.Message        `json:"message,omitempty"`
+	Room               *domain.MessageRoom    `json:"message_room,omitempty"`
+	RoomMessage        *domain.RoomMessage    `json:"room_message,omitempty"`
+	RoomDelivery       *domain.RoomDelivery   `json:"room_delivery,omitempty"`
+	// Older journal snapshots used the entire room as a thread. Never
+	// reinterpret a blocked legacy plan as authorization for a new task.
+	ScopedRoomReferences bool                               `json:"scoped_room_references,omitempty"`
+	RoomHistory          []domain.RoomMessage               `json:"room_history,omitempty"`
+	RoomHistoryCursor    string                             `json:"room_history_cursor,omitempty"`
+	RoomMembers          []domain.Agent                     `json:"room_members,omitempty"`
+	RequestParent        *domain.Message                    `json:"request_parent,omitempty"`
+	InventoryHash        string                             `json:"inventory_hash,omitempty"`
+	SystemCapabilities   *local.SystemCapabilities          `json:"system_capabilities,omitempty"`
+	ActionKey            string                             `json:"action_key,omitempty"`
+	Continuation         *provider.Reply                    `json:"continuation,omitempty"`
+	Thread               []domain.Message                   `json:"message_thread,omitempty"`
+	ThreadCursor         string                             `json:"thread_cursor,omitempty"`
+	ReferencedTasks      []domain.Task                      `json:"referenced_tasks,omitempty"`
+	ReferencedProjects   []domain.Project                   `json:"referenced_projects,omitempty"`
+	ModelOptions         *domain.ProviderCatalogObservation `json:"authenticated_model_options,omitempty"`
+	PinnedPublications   []domain.PublicationVersion        `json:"pinned_publications,omitempty"`
+	// Keep source identity and instructions ahead of large discussions in provider input.
+	Discussion []domain.Entry `json:"discussion"`
 }
 
 type Engine struct {
@@ -597,10 +601,11 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 			return status, nil
 		}
 	}
-	reviews, err := e.verificationCandidates(ctx, me)
+	reviews, holds, err := e.verificationCandidates(ctx, me)
 	if err != nil {
 		return status, err
 	}
+	status.Blockers = append(status.Blockers, holds...)
 	for _, task := range reviews {
 		if err := e.verify(ctx, c, me, task, manual); err != nil {
 			if permissionFailure(err) {
@@ -713,8 +718,9 @@ func (e *Engine) launch(ctx context.Context, phase string, task *domain.Task) (L
 	launch.Project = &project
 	cursor := ""
 	size := 0
+	var checks repeatedChecks
 	for {
-		path := api.Path("tasks", task.ID, "entries") + "?limit=200"
+		path := api.Path("tasks", task.ID, "entries") + "?limit=200&compact=true"
 		if cursor != "" {
 			path += "&cursor=" + cursor
 		}
@@ -728,6 +734,17 @@ func (e *Engine) launch(ctx context.Context, phase string, task *domain.Task) (L
 				return launch, err
 			}
 			size += entrySize
+			if phase != "attention" && (checks != nil || size > 256<<10) {
+				// Keep all original replies on ordinary threads. On oversized
+				// reviews, retain each distinct check and point to its first copy.
+				if checks == nil {
+					checks = make(repeatedChecks)
+					for i := range launch.Discussion {
+						size -= checks.compact(&launch.Discussion[i], task.AssigneeID)
+					}
+				}
+				size -= checks.compact(&entry, task.AssigneeID)
+			}
 			if size > 256<<10 && phase != "attention" {
 				return launch, domain.Fail(domain.Prerequisite, "discussion exceeds the bounded review context; consolidate the current specification")
 			}

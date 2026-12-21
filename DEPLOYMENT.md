@@ -143,6 +143,16 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.87
+
+Server SQL stays at 16. The S2 payload fingerprint changes for readiness
+updates and explicit verification requeues. A 0.3.86 peer cannot connect
+to a 0.3.87 peer. Use the coordinated protocol cutover below. Prepare every
+paired host and verify its encrypted backup before switching the server.
+Check that the server accepts new connections before activating workers.
+Verify the installed identities, maintenance receivers, responsibility reads
+and prior modes. Rebuild embedded clients against the same contract.
+
 ## Responsibilities upgrade
 
 0.3.86 adds SQL16 and changes the S2 payload fingerprint. Upgrading only
@@ -740,6 +750,15 @@ process's groups. Root-reviewed sshd policy
 forces `fdn-service gateway --input ROOT_CONFIG`, permits only public-key
 `fdn-api`/`fdn-join` stdio, and forbids arbitrary commands, PTYs and all
 forwarding. The gateway cannot select root maintenance.
+
+When the gateway configuration omits `max_duration` or sets it to zero,
+`fdn-api` streams last at most one hour and `fdn-join` streams last at most
+24 hours. The identity service renews 15-minute owner certificates over the
+same join connection and normally rotates its device certificate before the
+24-hour limit. Closing the join connection every hour would interrupt active
+work. An explicit shorter limit still applies. Both routes retain the default
+one-minute idle timeout and 64 MiB limit per direction. Loss of the authority
+feed still stops affected work, including during a device rotation.
 
 ```sh
 # Explicit authorized root operation on Foundation, after reviewing ROOT_CONFIG:

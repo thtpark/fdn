@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,9 +13,12 @@ import (
 )
 
 var (
-	mentionPattern   = regexp.MustCompile(`@\{([^{}\r\n]{1,128})\}`)
-	mentionIDPattern = regexp.MustCompile(`^agent_[0-9a-f]{32}$`)
+	mentionPattern           = regexp.MustCompile(`@\{([^{}\r\n]{1,128})\}`)
+	mentionIDPattern         = regexp.MustCompile(`^agent_[0-9a-f]{32}$`)
+	readinessFeedbackPattern = regexp.MustCompile(`^invocation_[0-9a-f]{32}\.readiness-feedback$`)
 )
+
+const readinessUpdate = "readiness-update"
 
 func resolveMentions(ctx context.Context, tx *sql.Tx, body, author string) ([]string, error) {
 	out := []string{}
@@ -67,7 +71,7 @@ func (s *Store) persistEntry(ctx context.Context, tx *sql.Tx, entry *domain.Entr
 	return s.persistEntryWithTask(ctx, tx, entry, nil, actor, action, "discussion")
 }
 
-func (s *Store) persistEntryWithTask(ctx context.Context, tx *sql.Tx, entry *domain.Entry, preparedTask *domain.Task, actor, action, taskAction string) error {
+func (s *Store) persistEntryWithTask(ctx context.Context, tx *sql.Tx, entry *domain.Entry, preparedTask *domain.Task, actor, action, taskAction string, reasons ...string) error {
 	data, err := encode(entry)
 	if err != nil {
 		return err
@@ -93,7 +97,7 @@ ON CONFLICT(id) DO UPDATE SET data=excluded.data`, entry.ID, data, entry.TaskID,
 			}
 		}
 	}
-	if err := s.history(ctx, tx, entry.ID, actor, action, entry); err != nil {
+	if err := s.history(ctx, tx, entry.ID, actor, action, entry, reasons...); err != nil {
 		return err
 	}
 	var task domain.Task
@@ -177,15 +181,161 @@ func (s *Store) prepareCommentFeedback(ctx context.Context, tx *sql.Tx, a domain
 	return true, nil
 }
 
-func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.Agent, opID string, task *domain.Task, entry *domain.Entry, action string) error {
+// A delegate can stop one review for direction. The server selects the recipient
+// and commits the question, wait and notification in the same operation.
+func (s *Store) askFounder(ctx context.Context, tx *sql.Tx, a domain.Agent, p domain.Project, t domain.Task, req domain.TaskChange) (domain.Task, error) {
+	if a.Founder || !slices.Contains(p.Delegates, a.ID) || a.ID == t.AssigneeID || p.ID == domain.AdhocProjectID {
+		return t, domain.Fail(domain.Denied, "a current independent project delegate is required")
+	}
+	if req.SpecGeneration != t.SpecGeneration {
+		return t, domain.Fail(domain.Conflict, "specification changed")
+	}
+	if (t.Status != domain.Draft && t.Status != domain.Todo) || t.Repetitive || t.Waiting != nil ||
+		t.ActiveRun != nil || t.UnsafeRetry || t.Readiness != nil || (t.Result != nil && t.Result.SpecGeneration == t.SpecGeneration) {
+		return t, domain.Fail(domain.Prerequisite, "direction is limited to pending triage or readiness")
+	}
+	if t.Status == domain.Todo && !eligibleApprover(a, p, t, false) {
+		return t, domain.Fail(domain.Denied, "current readiness reviewer required")
+	}
+	return s.publishDirection(ctx, tx, a, t, "", req.Reason)
+}
+
+func (s *Store) publishDirection(ctx context.Context, tx *sql.Tx, a domain.Agent, t domain.Task, runID, body string) (domain.Task, error) {
+	if err := domain.CheckText(body, "Founder question", 8192, true); err != nil {
+		return t, err
+	}
+	if mentionPattern.MatchString(body) {
+		return t, domain.Fail(domain.Invalid, "the server addresses the Founder question")
+	}
+	if err := checkInlineAttachments(body, nil); err != nil {
+		return t, err
+	}
+	founder, err := activeFounder(ctx, tx)
+	if err != nil {
+		return t, err
+	}
+	now := s.timestamp()
+	question := domain.Entry{ID: domain.NewID("comment"), TaskID: t.ID, Kind: "comment", AuthorID: a.ID,
+		Review: &domain.ReviewReference{RunID: runID, SpecGeneration: t.SpecGeneration, ResultGeneration: t.ResultGeneration, Decision: domain.FounderDirection},
+		Body:   "@{" + founder.ID + "} " + body, Mentions: []string{founder.ID}, Generation: 1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	t.Waiting = &domain.Waiting{Kind: "direction", Reason: body, RequestedIDs: []string{founder.ID}, QuestionIDs: []string{question.ID}, Since: now}
+	if err := s.persistEntryWithTask(ctx, tx, &question, &t, a.ID, "create", "ask-founder"); err != nil {
+		return t, err
+	}
+	notice := body + "\n\nPlease reply to @" + question.ID + " on @" + t.ID + " so I can review your direction."
+	if err := s.directionNotice(ctx, tx, a.ID, founder.ID, notice); err != nil {
+		return t, err
+	}
+	return get[domain.Task](ctx, tx, "tasks", t.ID)
+}
+
+// Service notices identify the discussion and never start an automatic
+// conversation, re-run tools or delegate authority.
+func (s *Store) directionNotice(ctx context.Context, tx *sql.Tx, from, to, body string) error {
+	id := domain.NewOrderedID("message")
+	_, err := insertMessage(ctx, tx, domain.Message{ID: id, ThreadID: id, SenderID: from, RecipientID: to, Body: body,
+		Origin: "service", Kind: "direct", State: "pending", CreatedAt: s.timestamp(), Revision: 1})
+	return err
+}
+
+func (s *Store) notifyVerifier(ctx context.Context, tx *sql.Tx, task domain.Task, question, answer domain.Entry) error {
+	project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(project.Delegates, question.AuthorID) {
+		return nil
+	}
+	reviewer, err := get[domain.Agent](ctx, tx, "agents", question.AuthorID)
+	if err != nil {
+		return err
+	}
+	if reviewer.ID == task.AssigneeID || !eligibleApprover(reviewer, project, task, true) {
+		return nil
+	}
+	notice := "Founder replied at @" + answer.ID + " on @" + task.ID + ". Check the current result against the agreed criteria. Inspect the prior review, discussion and external effects before accepting, requesting rework or using requeue-verification for a fresh review. Do not repeat an uncertain action."
+	return s.directionNotice(ctx, tx, answer.AuthorID, reviewer.ID, notice)
+}
+
+// Only the independent reviewer's explicit status update can opt out of
+// implicit attention. The operation name alone never classifies a comment.
+// Uncertain intent stays visible as normal feedback. A stale status update
+// must never reopen completed work or interrupt a run or clarification.
+func readinessUpdateContext(ctx context.Context, tx *sql.Tx, a domain.Agent, task *domain.Task, req domain.EntryRequest, entry *domain.Entry) (string, error) {
+	if !req.Informational || a.Founder || !readinessFeedbackPattern.MatchString(req.OperationID) ||
+		entry.Kind != "comment" || entry.Generation != 1 || entry.ParentID != "" || entry.Review != nil ||
+		len(entry.Mentions) != 0 || len(entry.Attachments) != 0 || strings.Contains(entry.Body, "@{") || strings.ContainsAny(entry.Body, "?？؟") {
+		return "", nil
+	}
+	if err := expect(task.Revision, req.ExpectedRevision); err != nil {
+		return "", err
+	}
+	project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	if task.Status != domain.Todo || task.ActiveRun != nil || task.Waiting != nil || task.Result != nil ||
+		task.Readiness != nil || task.ArchivedAt != 0 || task.Repetitive || task.AssigneeID == "" ||
+		task.AssigneeID == a.ID || !eligibleApprover(a, project, *task, false) {
+		return "", domain.Fail(domain.Conflict, "informational readiness review is no longer current")
+	}
+	return fmt.Sprintf("Specification %d, project epoch %d, assignee %s", task.SpecGeneration, project.Epoch, task.AssigneeID), nil
+}
+
+func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.Agent, req domain.EntryRequest, task *domain.Task, entry *domain.Entry, action string) error {
+	var parent domain.Entry
+	if entry.ParentID != "" {
+		var err error
+		parent, err = get[domain.Entry](ctx, tx, "entries", entry.ParentID)
+		if err != nil {
+			return err
+		}
+		if parent.TaskID != task.ID || parent.Kind != "comment" || entry.Kind != "comment" {
+			return domain.Fail(domain.Invalid, "replies must reference a comment in this task")
+		}
+	}
 	mentions, err := resolveMentions(ctx, tx, entry.Body, entry.AuthorID)
 	if err != nil {
 		return err
 	}
 	entry.Mentions = mentions
 	taskAction := "discussion"
+	contextKey, err := readinessUpdateContext(ctx, tx, a, task, req, entry)
+	if err != nil {
+		return err
+	}
+	if contextKey != "" {
+		if err := s.persistEntryWithTask(ctx, tx, entry, task, a.ID, readinessUpdate, taskAction, contextKey); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO attention(agent_id,entry_id,generation,task_id,state) VALUES(?,?,?,?,'deferred')`,
+			task.AssigneeID, entry.ID, entry.Generation, task.ID)
+		return err
+	}
 	if entry.Kind == "comment" {
-		resumed, err := s.prepareCommentFeedback(ctx, tx, a, opID, task, entry)
+		// The original question identifies guidance even after the first answer.
+		// An edit or follow-up must never become implicit approval or rework.
+		if a.Founder && parent.IsDirectionQuestion() && slices.Contains(parent.Mentions, a.ID) {
+			if strings.TrimSpace(entry.Body) == "" {
+				return domain.Fail(domain.Invalid, "Founder direction requires a written answer")
+			}
+			if w := task.Waiting; action == "create" && w != nil && w.Kind == "direction" &&
+				slices.Contains(w.RequestedIDs, a.ID) && slices.Contains(w.QuestionIDs, parent.ID) {
+				task.Waiting = nil
+				if task.Status == domain.Completed {
+					if err := s.notifyVerifier(ctx, tx, *task, parent, *entry); err != nil {
+						return err
+					}
+					task.Waiting = &domain.Waiting{Kind: domain.VerificationRun, QuestionIDs: []string{parent.ID},
+						Reason: "Founder replied. Inspect the prior run and external effects before deciding.", Since: s.timestamp()}
+				}
+				if _, err := tx.ExecContext(ctx, "UPDATE attention SET state='handled' WHERE agent_id=? AND entry_id=? AND generation=? AND state='pending'", a.ID, parent.ID, parent.Generation); err != nil {
+					return err
+				}
+			}
+			return s.persistEntryWithTask(ctx, tx, entry, task, a.ID, action, "founder-reply")
+		}
+		resumed, err := s.prepareCommentFeedback(ctx, tx, a, req.OperationID, task, entry)
 		if err != nil {
 			return err
 		}
@@ -202,6 +352,9 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		if req.Kind != "comment" && req.Kind != "worklog" {
 			return e, domain.Fail(domain.Invalid, "entry kind must be comment or worklog")
 		}
+		if req.Informational && req.Kind != "comment" {
+			return e, domain.Fail(domain.Invalid, "only a readiness comment can be informational")
+		}
 		hasFiles := req.AttachmentIDs != nil && len(*req.AttachmentIDs) != 0
 		if err := domain.CheckText(req.Body, "entry body", 65536, !hasFiles); err != nil {
 			return e, err
@@ -210,14 +363,8 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		if err != nil {
 			return e, err
 		}
-		if req.ParentID != "" {
-			parent, err := get[domain.Entry](ctx, tx, "entries", req.ParentID)
-			if err != nil {
-				return e, err
-			}
-			if parent.TaskID != taskID || parent.Kind != "comment" || req.Kind != "comment" {
-				return e, domain.Fail(domain.Invalid, "replies must reference a comment in this task")
-			}
+		if req.Informational && req.ExpectedRevision != 0 && req.ExpectedRevision != task.Revision {
+			return e, domain.Fail(domain.Conflict, "task changed before the readiness update")
 		}
 		e = domain.Entry{ID: domain.NewID(req.Kind), TaskID: taskID, Kind: req.Kind, Body: req.Body,
 			ParentID: req.ParentID, AuthorID: a.ID, Generation: 1, Revision: 1,
@@ -232,7 +379,7 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		if err := checkInlineAttachments(e.Body, e.Attachments); err != nil {
 			return e, err
 		}
-		if err := s.saveCommentOrWorklog(ctx, tx, a, req.OperationID, &task, &e, "create"); err != nil {
+		if err := s.saveCommentOrWorklog(ctx, tx, a, req, &task, &e, "create"); err != nil {
 			return e, err
 		}
 		return e, nil
@@ -250,6 +397,9 @@ func (s *Store) EditEntry(ctx context.Context, actor, id string, req domain.Entr
 		}
 		if err := expect(e.Revision, req.ExpectedRevision); err != nil {
 			return e, err
+		}
+		if req.Informational {
+			return e, domain.Fail(domain.Invalid, "an edit cannot opt out of attention")
 		}
 		if (req.Kind != "" && req.Kind != e.Kind) || (req.ParentID != "" && req.ParentID != e.ParentID) {
 			return e, domain.Fail(domain.Invalid, "kind and reply parent are immutable")
@@ -270,13 +420,16 @@ func (s *Store) EditEntry(ctx context.Context, actor, id string, req domain.Entr
 		if err != nil {
 			return e, err
 		}
+		if e.IsDirectionQuestion() {
+			return e, domain.Fail(domain.Prerequisite, "the Founder question must match its original notification")
+		}
 		if e.Review != nil && e.Review.Decision == "feedback" {
 			e.Review = nil
 		}
 		e.Body, e.UpdatedAt = req.Body, s.timestamp()
 		e.Generation++
 		e.Revision++
-		if err := s.saveCommentOrWorklog(ctx, tx, a, req.OperationID, &task, &e, "edit"); err != nil {
+		if err := s.saveCommentOrWorklog(ctx, tx, a, req, &task, &e, "edit"); err != nil {
 			return e, err
 		}
 		return e, nil
@@ -291,6 +444,16 @@ func (s *Store) Entry(ctx context.Context, actor, id string) (domain.Entry, erro
 }
 
 func (s *Store) Entries(ctx context.Context, actor, taskID, after string, limit int) (domain.Page[domain.Entry], error) {
+	return s.entries(ctx, actor, taskID, after, limit, false)
+}
+
+// ContextEntries bounds repeated automated readiness feedback in a worker's
+// discussion snapshot. Entries and direct entry lookup keep the complete record.
+func (s *Store) ContextEntries(ctx context.Context, actor, taskID, after string, limit int) (domain.Page[domain.Entry], error) {
+	return s.entries(ctx, actor, taskID, after, limit, true)
+}
+
+func (s *Store) entries(ctx context.Context, actor, taskID, after string, limit int, compact bool) (domain.Page[domain.Entry], error) {
 	page := domain.Page[domain.Entry]{Items: []domain.Entry{}}
 	if _, err := s.actor(ctx, s.db, actor); err != nil {
 		return page, err
@@ -302,11 +465,15 @@ func (s *Store) Entries(ctx context.Context, actor, taskID, after string, limit 
 	if err != nil {
 		return page, err
 	}
-	last, err := readCursor(after, actor, "entries:"+taskID)
+	key, query := "entries:"+taskID, "SELECT data FROM entries WHERE task_id = ? AND id > ? ORDER BY id LIMIT ?"
+	if compact {
+		key, query = "context-entries:"+taskID, contextEntriesQuery
+	}
+	last, err := readCursor(after, actor, key)
 	if err != nil {
 		return page, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT data FROM entries WHERE task_id = ? AND id > ? ORDER BY id LIMIT ?", taskID, last, limit+1)
+	rows, err := s.db.QueryContext(ctx, query, taskID, last, limit+1)
 	if err != nil {
 		return page, err
 	}
@@ -316,7 +483,7 @@ func (s *Store) Entries(ctx context.Context, actor, taskID, after string, limit 
 	}
 	if len(page.Items) > limit {
 		page.Items = page.Items[:limit]
-		page.NextCursor = makeCursor(actor, "entries:"+taskID, page.Items[limit-1].ID)
+		page.NextCursor = makeCursor(actor, key, page.Items[limit-1].ID)
 	}
 	return page, nil
 }
@@ -338,8 +505,9 @@ func (s *Store) Attention(ctx context.Context, actor, after string, limit int) (
 FROM entries e JOIN tasks t ON t.id=e.task_id
 LEFT JOIN attention a ON a.agent_id=? AND a.entry_id=e.id AND a.generation=json_extract(e.data,'$.generation')
 WHERE e.kind='comment' AND e.author_id<>? AND e.id>? AND coalesce(a.state,'pending')='pending'
-AND (t.assignee_id=? OR EXISTS(SELECT 1 FROM json_each(e.data,'$.mentions') WHERE value=?))
-ORDER BY e.id LIMIT ?`, actor, actor, last, actor, actor, limit+1)
+AND ((t.assignee_id=? AND json_extract(e.data,'$.review.decision') IS NOT ?)
+     OR EXISTS(SELECT 1 FROM json_each(e.data,'$.mentions') WHERE value=?))
+ORDER BY e.id LIMIT ?`, actor, actor, last, actor, domain.FounderDirection, actor, limit+1)
 	if err != nil {
 		return page, err
 	}

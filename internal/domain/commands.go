@@ -96,6 +96,8 @@ type TaskChange struct {
 	RetryPolicy           *RetryPolicy            `json:"retry_policy,omitempty"`
 	SpecGeneration        int64                   `json:"spec_generation,omitempty"`
 	ResultGeneration      int64                   `json:"result_generation,omitempty"`
+	ProjectEpoch          int64                   `json:"project_epoch,omitempty"`
+	EffectsInspected      bool                    `json:"external_effects_inspected,omitempty"`
 	Decision              string                  `json:"decision,omitempty"`
 	RunID                 string                  `json:"run_id,omitempty"`
 	Attempt               int                     `json:"attempt,omitempty"`
@@ -111,6 +113,7 @@ type EntryRequest struct {
 	Kind          string    `json:"kind"`
 	Body          string    `json:"body"`
 	ParentID      string    `json:"parent_id,omitempty"`
+	Informational bool      `json:"informational,omitempty"`
 }
 
 type AttentionRequest struct {

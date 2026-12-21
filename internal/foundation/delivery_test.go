@@ -95,6 +95,14 @@ func deliveryKey(t *testing.T) ([]byte, []byte) {
 }
 
 func TestImprovementHostedGitIndependentIntegrationAndCustody(t *testing.T) {
+	testHostedIntegration(t, false)
+}
+
+func TestImprovementHostedGitIntegrationAfterFounderDirection(t *testing.T) {
+	testHostedIntegration(t, true)
+}
+
+func testHostedIntegration(t *testing.T, askFounder bool) {
 	f := newFixture(t)
 	ctx := context.Background()
 	task := f.ready(t)
@@ -176,12 +184,48 @@ func TestImprovementHostedGitIndependentIntegrationAndCustody(t *testing.T) {
 	_, err = f.s.ChangeTask(ctx, f.other.ID, task.ID, verify)
 	assertCode(t, err, domain.Prerequisite)
 	reviewToken := domain.NewToken()
-	review := domain.ClaimRequest{Command: op(), Kind: domain.VerificationRun, SpecGeneration: task.SpecGeneration,
-		ResultGeneration: task.ResultGeneration, ProjectEpoch: project.Epoch, TokenHash: domain.Hash(reviewToken), Provider: "codex"}
-	review.ExpectedRevision = task.Revision
-	reviewRun, err := f.s.Claim(ctx, f.other.ID, task.ID, review)
+	reviewRun, err := f.s.Claim(ctx, f.other.ID, task.ID, reviewClaim(task, project, reviewToken))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if askFounder {
+		paused, err := f.s.Report(ctx, f.other.ID, task.ID, domain.ReportRequest{
+			Command: op(), RunID: reviewRun.ID, Token: reviewToken, SpecGeneration: task.SpecGeneration,
+			ResultGeneration: task.ResultGeneration, Outcome: "paused", Summary: "Awaiting rollout direction",
+			Waiting: &domain.Waiting{Kind: "direction", Reason: "Should rollout stay staged?"}})
+		if err != nil || !paused.Accepted || paused.Task.Waiting == nil || len(paused.Task.Waiting.QuestionIDs) != 1 {
+			t.Fatal("missing verification question", err)
+		}
+		_, err = f.s.CreateEntry(ctx, f.founder.ID, task.ID, domain.EntryRequest{Command: op(), Kind: "comment",
+			ParentID: paused.Task.Waiting.QuestionIDs[0], Body: "Keep the staged rollout."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, err := f.s.Task(ctx, f.other.ID, task.ID)
+		if err != nil || held.Waiting == nil || held.Waiting.Kind != domain.VerificationRun || held.ActiveRun != nil {
+			t.Fatal("Founder reply must leave verification on hold", err)
+		}
+		verify.Command = domain.Command{OperationID: op().OperationID, ExpectedRevision: held.Revision}
+		_, err = f.s.ChangeTask(ctx, f.other.ID, task.ID, verify)
+		assertCode(t, err, domain.Prerequisite)
+		_, err = f.s.Claim(ctx, f.other.ID, task.ID, reviewClaim(held, project, domain.NewToken()))
+		assertCode(t, err, domain.Prerequisite)
+
+		task = f.change(t, f.other.ID, task.ID, "requeue-verification", func(q *domain.TaskChange) {
+			q.RunID, q.SpecGeneration, q.ResultGeneration = reviewRun.ID, held.SpecGeneration, held.ResultGeneration
+			q.ProjectEpoch, q.EffectsInspected = project.Epoch, true
+			q.Reason = "Inspected the reply and repository. The contribution is unchanged and still unmerged."
+		})
+		if task.ActiveRun != nil || task.Waiting != nil || task.ResultGeneration != report.Task.ResultGeneration ||
+			!reflect.DeepEqual(task.ResultSource, report.Task.ResultSource) || !reflect.DeepEqual(task.Result, report.Task.Result) {
+			t.Fatal("explicit requeue must preserve the original hosted result and require a fresh claim")
+		}
+		previous := reviewRun.ID
+		reviewToken = domain.NewToken()
+		reviewRun, err = f.s.Claim(ctx, f.other.ID, task.ID, reviewClaim(task, project, reviewToken))
+		if err != nil || reviewRun.ID == previous {
+			t.Fatal("expected a new independent verification run", err)
+		}
 	}
 	mergeFile := readyFile(t, f, f.other.ID, workBytes, "", false)
 	merge := domain.RepositoryMerge{Command: op(), TaskID: task.ID, RunID: reviewRun.ID, SpecGeneration: task.SpecGeneration,

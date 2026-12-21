@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.86`) advances server SQL to **16**, preserving
+overwritten. Current source (`0.3.87`) uses server SQL **16**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -767,7 +767,7 @@ See [complete contracts and recovery](COMMANDS.md#files-publications-and-attachm
 | Collaboration | `comment add/edit`, `worklog add`, `discussion list`, `mention list/acknowledge`, `watch [--once]` |
 | Shared guidance | `note set/show/history/context`; company/project/agent Markdown, versioned and included in new task prompts |
 | Private communication | `message send/show/read/diagnose/inbox/receipt`, `session request/list/show/change/open`; explicit recipient `read` records the first read acknowledgement, peeking does not |
-| Local state | `knowledge put/list/show/history`, `inventory refresh/show`, `workspace bind/list/enable/disable` |
+| Local state | `knowledge put/list/show/history`, `inventory refresh/show`, `workspace bind/list/timeout/enable/disable` |
 | Providers/work | `provider status/install/update/login/link/exec`, `work prompt/status/run/recover` |
 | Native manager | `service plan/install/status`; installation requires explicit `--apply` |
 | Same-user identity process | `agent-identity --config PRIVATE_CONFIG prepare/connect/serve`; offline `--help`, not a guide command |

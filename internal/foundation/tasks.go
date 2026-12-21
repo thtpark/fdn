@@ -176,7 +176,7 @@ func invalidate(t *domain.Task) {
 	t.Readiness, t.Verification, t.RetryApproval, t.Clarity = nil, nil, nil, nil
 	t.Attempts, t.Failures, t.NextAttemptAt, t.UnsafeRetry = 0, 0, 0, false
 	t.RecoveryRunID, t.RecoveryAttempts = "", 0
-	if t.Waiting != nil && t.Waiting.Kind != "clarification" {
+	if t.Waiting != nil && t.Waiting.Kind != "clarification" && t.Waiting.Kind != "direction" {
 		t.Waiting = nil
 	}
 	if t.Status == domain.Completed || t.Status == domain.Done {
@@ -244,8 +244,10 @@ func validateChange(req domain.TaskChange) error {
 		"status":               "status", "assign": "agent_id provider model catalog", "provider": "provider model catalog",
 		"workspace": "workspace_ref", "policy": "policy", "retry-policy": "retry_policy",
 		"approve": "spec_generation", "verify": "spec_generation result_generation decision",
-		"retry-approve": "spec_generation run_id attempt", "recovery-review": "spec_generation run_id attempt", "withdraw": "",
-		"clarity": "spec_generation answer_ids", "waiting": "spec_generation waiting",
+		"requeue-verification": "spec_generation result_generation project_epoch run_id external_effects_inspected",
+		"retry-approve":        "spec_generation run_id attempt", "recovery-review": "spec_generation run_id attempt", "withdraw": "",
+		"ask-founder": "spec_generation",
+		"clarity":     "spec_generation answer_ids", "waiting": "spec_generation waiting",
 		"revert": "history_sequence", "archive": "", "stop": "", "release": "run_id stopped_acknowledged",
 		"source": "source",
 	}
@@ -498,6 +500,9 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				t.Status = domain.Completed
 			}
 		case "verify":
+			if t.Waiting != nil && t.Waiting.Kind == "direction" {
+				return t, domain.Fail(domain.Prerequisite, "awaiting a Founder reply on the delegate question")
+			}
 			if !eligibleApprover(a, p, t, true) {
 				return t, domain.Fail(domain.Denied, "actor does not satisfy current verification authority/policy")
 			}
@@ -551,6 +556,11 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			default:
 				return t, domain.Fail(domain.Invalid, "verification decision must be accept or rework")
 			}
+		case "requeue-verification":
+			if err := requeueVerification(ctx, tx, a, p, &t, req); err != nil {
+				return t, err
+			}
+			req.Reason = "Inspected external effects of " + req.RunID + ". " + req.Reason
 		case "recovery-review":
 			if err := s.authorizeRecoveryReview(ctx, tx, a, p, &t, req); err != nil {
 				return t, err
@@ -566,6 +576,8 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				return t, domain.Fail(domain.Prerequisite, "no stopped unsafe attempt awaits approval")
 			}
 			t.RetryApproval = &domain.Approval{ActorID: a.ID, SpecGeneration: t.SpecGeneration, ProjectEpoch: p.Epoch, RunID: req.RunID, Attempt: req.Attempt, At: s.timestamp(), OperationID: req.OperationID}
+		case "ask-founder":
+			return s.askFounder(ctx, tx, a, p, t, req)
 		case "clarity":
 			if a.ID != t.AssigneeID {
 				return t, domain.Fail(domain.Denied, "only the assigned worker can record understanding")
@@ -608,6 +620,9 @@ ON CONFLICT(agent_id,entry_id,generation) DO UPDATE SET state='handled'`, a.ID, 
 				t.Status = domain.Todo
 			}
 		case "waiting":
+			if t.Waiting != nil && t.Waiting.Kind == "direction" {
+				return t, domain.Fail(domain.Prerequisite, "awaiting a Founder reply on the delegate question")
+			}
 			if a.ID != t.AssigneeID {
 				return t, domain.Fail(domain.Denied, "only the assigned worker records its blockers")
 			}

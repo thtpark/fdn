@@ -1097,9 +1097,11 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 | `approve` | spec_generation; eligible current authority and complete readiness context |
 | `withdraw` | Withdraw current decisions; stop-request active work rather than stealing ownership |
 | `verify` | spec_generation, result_generation, decision accept/rework; current completed evidence and eligible verifier |
+| `requeue-verification` | After inspecting external effects, supply the stopped verification `run_id`, `spec_generation`, `result_generation`, `project_epoch`, `external_effects_inspected:true`, and an explicit `expected_revision` or `--expected-rev`. A current independent verifier must explain the inspection in `reason`. |
 | `retry-approve` | spec_generation, run_id, attempt; exact prior run and next otherwise-unsafe attempt |
 | `recovery-review` | spec_generation, run_id of the settled recovery, next recovery attempt; current project authority, one corrective inspection per interrupted execution; retains all spent counts and execution fences |
 | `clarity` | spec_generation, answer_ids; assignee's current understanding after recorded blockers resolved |
+| `ask-founder` | spec_generation and a question in reason. An independent project delegate can pause draft triage or pending readiness. The server sends a direct notification, creates a task mention and records a `direction` wait. The Founder replies to that comment to resume review. This does not grant approval. |
 | `waiting` | spec_generation, waiting object; stopped assignee with published questions |
 | `revert` | history_sequence; restore retained ordinary content, never resurrect authority |
 | `archive` | Only stopped terminal outcomes; preserve status/history |
@@ -1611,6 +1613,8 @@ are seconds. Paused assignments have no next check.
 - `github` requires a signed-in `gh` on the owner's computer and a GitHub.com
   `owner/repository`. It reads open PR metadata on the interval, ignores
   drafts and reports a blocker on incomplete reads or over 50 open PRs.
+  Each PR head must have a full 40- or 64-character lowercase hexadecimal
+  Git object ID. The check uses the entire ID when detecting changes.
   It reads no PR bodies, comments or file contents. Other triggers omit
   `repository`.
 
@@ -2099,8 +2103,17 @@ or live website/browser/provider qualification.
 | `agent-cli inventory show` | Last private inventory; unknown != absent/permission denied |
 | `agent-cli workspace bind` | `--path OWNED_DIR --allow-tools [--timeout SECONDS]`; explicit local permission |
 | `agent-cli workspace list` | Private paths/device/inode refs; do not publish |
+| `agent-cli workspace timeout` | `REF --expected-seconds OLD --seconds NEW` (both 1–86400). The installing account can change the limit for future invocations on an enabled workspace. |
 | `agent-cli workspace enable` | `REF`; explicit local re-enable, never a new ref to bypass disablement |
 | `agent-cli workspace disable` | `REF`; prevents future/bounded running admission |
+
+An existing binding retains its timeout across repeated binds and changes to
+worker defaults. Inspect `workspace list` privately before changing it. For
+example, `agent-cli workspace timeout REF --expected-seconds 900 --seconds 3600`
+raises the workspace ceiling while retaining the independent provider stall
+limit. The worker must be idle with no pending invocations, reports, maintenance
+or session fence. The command rechecks ownership, directory identity and the
+observed limit. It grants no task retry or additional tool access.
 
 Startup discovery and computer environment reporting share one private
 system-capacity inventory. Reports project its static OS/CPU/total-resource
@@ -2158,7 +2171,11 @@ not authorization to replay effects.
 
 A message can load four distinct task references. References in the request
 and its quoted parent take priority, followed by the newest history. A task ID
-in chat alone cannot authorize continuation. If a prepared reply names an
+in chat alone cannot authorize continuation. Older room history can inform
+a reply. Only the request and its quoted parent supply implicit task references
+in a new room request. Use an explicit eligible task ID for a continuation
+and ask for clarification when several paused jobs could match.
+If a prepared reply names an
 unavailable or ineligible task, the worker retains the rejected reply and lets
 unrelated work proceed. A reply already being applied keeps its recovery
 protections. No replacement task or automatic execution retry is authorized.
@@ -2455,24 +2472,44 @@ instead of bare `copilot update` to preserve managed integrity checks.
 Native sessions have no default 60-second
 command cap; an explicitly supplied global `--timeout` still applies.
 
+For routine readiness reviews, the assignee can notify available AI delegates
+first. While signoff is pending, the worker checks availability on work
+events and schedules a check after 91 seconds. If no eligible AI delegate
+remains available, the worker includes the eligible Founder once. A new
+delegate with no status gets one observation window. Named approver
+restrictions still apply.
+
 Mode `ai` enables serial automatic preparation/execution/verification/replies
 when all gates permit. An independent current project delegate selects completed
 results after its assigned work and reviews them with tools in its own authorized
 `workspace_root/PROJECT` binding. Review decisions and evidence are recorded in
 `task runs` and verifier-owned task comments. Until a completed task is accepted
-(`done`), any new or edited non-assignee task comment (including comments added
+(`done`), new or edited non-assignee feedback (including comments added
 while an execution run is finishing) or `verify` `rework` decision reopens `todo`
 with preserved valid readiness or fresh approver readiness so the assigned agent
-automatically runs feedback preflight and resumes execution; scope changes still
-invalidate approval.
+automatically runs feedback preflight and resumes execution. Scope changes still
+invalidate approval. Direct Founder answers to a delegate's direction question
+remain guidance, including later edits and follow-ups. To request rework, use
+an explicit review decision or post separate task feedback.
 Accept is applied only through an exact current verification report or `task change`
 kind `verify` decision `accept`. A required
 PR merge must be checked by the reviewer before acceptance; a provider exit or
 PR URL alone is not merge evidence. Failed or uncertain verification retains
 `completed` with waiting kind `verification` and never automatically retries
-external tools. After inspecting effects, project authority can post feedback or use an exact
-`task change` kind `verify`, decision `accept` or `rework`; recovery/acknowledgement
-alone is not a review retry authorization.
+external tools. Inspect the stopped run and external systems first. For
+example, check the current PR head, checks, reviews and merge history before
+deciding whether a further review is safe. A verifier comment may reopen
+assignee work. Use `task change` kind `verify` to accept or request rework.
+
+To request a fresh review of the same completed result, an independent
+verifier can explicitly use `requeue-verification` with the fields above.
+Identify the latest stopped verification claim. Inspect the latest task
+revision, result, specification, project authority and discussion. If the
+verifier paused for direction, the only allowed discussion changes are
+that question and direct answers or edits by the addressed Founder.
+Requeue clears only the verification wait. The next eligible reviewer may run
+authorized tools. A stale claim or unresolved external effect needs separate
+inspection. Never repeat an uncertain merge or publication.
 
 Only an explicit authenticated Founder request may place a non-Founder
 agent in `manual` or resume it; delegates and local target CLI calls cannot.

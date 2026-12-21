@@ -612,7 +612,7 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 		props["acceptance_criteria"] = map[string]any{"type": []string{"string", "null"}}
 	}
 	if phase == "verification" {
-		props["decision"] = map[string]any{"type": "string", "enum": []string{"accept", "rework"}}
+		props["decision"] = map[string]any{"type": "string", "enum": []string{"accept", "rework", ""}}
 		required = append(required, "decision")
 	}
 	if phase == "request" {

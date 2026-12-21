@@ -18,11 +18,13 @@ import (
 )
 
 type preparation struct {
-	Stage        string `json:"stage"`
-	ContentHash  string `json:"content_hash"`
-	LastReview   string `json:"last_review"`
-	SignoffSpec  int64  `json:"signoff_spec"`
-	SignoffEpoch int64  `json:"signoff_epoch"`
+	Stage               string `json:"stage"`
+	ContentHash         string `json:"content_hash"`
+	LastReview          string `json:"last_review"`
+	SignoffSpec         int64  `json:"signoff_spec"`
+	SignoffEpoch        int64  `json:"signoff_epoch"`
+	SignoffNotifiedAll  bool   `json:"signoff_notified_all,omitempty"`
+	SignoffUnknownUntil int64  `json:"signoff_unknown_until,omitempty"`
 }
 
 func contentHash(task domain.Task) string {
@@ -118,14 +120,14 @@ func (e *Engine) prepareTask(ctx context.Context, c config.Worker, task domain.T
 				return false, err
 			}
 		}
-		if prep.SignoffSpec == task.SpecGeneration && prep.SignoffEpoch == project.Epoch {
-			return false, errors.Join(domain.Fail(domain.Prerequisite, "current specification awaits authorized readiness sign-off"), e.blockHealth(ctx, "approval-required"))
-		}
-		if err := e.requestSignoff(ctx, task, project); err != nil {
+		changed, err := e.requestSignoff(ctx, task, project, &prep)
+		if err != nil {
 			return false, err
 		}
-		prep.SignoffSpec, prep.SignoffEpoch = task.SpecGeneration, project.Epoch
-		return true, e.State.Put(ctx, "preparation:"+task.ID, prep)
+		if changed {
+			return true, e.State.Put(ctx, "preparation:"+task.ID, prep)
+		}
+		return false, errors.Join(domain.Fail(domain.Prerequisite, "current specification awaits authorized readiness sign-off"), e.blockHealth(ctx, "approval-required"))
 	}
 	if prep.LastReview == reviewKey(task, prep.Stage) {
 		return false, domain.Fail(domain.Prerequisite, "preparation is waiting for meaningful new discussion")
@@ -481,19 +483,14 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		if launch.Attention == nil || launch.Task == nil || reply.Outcome != "responded" || len(reply.Questions) != 0 {
 			return domain.Fail(domain.Provider, "attention reply must be scoped text")
 		}
-		entries, err := e.launch(ctx, "attention", launch.Task)
+		// Listing a bounded discussion again can never find a source beyond
+		// the cutoff. Resolve its exact current generation and assignment.
+		source, _, err := e.currentAttention(ctx, *launch.Attention)
 		if err != nil {
 			return err
 		}
-		var source *domain.Entry
-		for _, entry := range entries.Discussion {
-			if entry.ID == launch.Attention.EntryID {
-				copy := entry
-				source = &copy
-			}
-		}
-		if source == nil || source.Generation != launch.Attention.Generation || !domain.RelevantComment(*source, *launch.Task, e.Client.Credential.AgentID) {
-			return domain.Fail(domain.Conflict, "comment assignment, mention or generation changed during response")
+		if source.TaskID != launch.Task.ID {
+			return domain.Fail(domain.Conflict, "attention reply changed tasks")
 		}
 		body, err := conversationBody(reply)
 		if err != nil {
@@ -584,33 +581,85 @@ func (e *Engine) publishQuestions(ctx context.Context, j *local.Journal, task do
 	return waiting, nil
 }
 
-func (e *Engine) requestSignoff(ctx context.Context, task domain.Task, project domain.Project) error {
+// A delegate can pause without changing the task or project. Only cache the
+// route once all eligible recipients have a notice. Recipient-specific
+// operation IDs deduplicate rechecks, including after a worker restart.
+func (e *Engine) requestSignoff(ctx context.Context, task domain.Task, project domain.Project, prep *preparation) (bool, error) {
+	current := prep.SignoffSpec == task.SpecGeneration && prep.SignoffEpoch == project.Epoch
+	if current && prep.SignoffNotifiedAll {
+		return false, nil
+	}
 	agents, err := api.Call[[]domain.Agent](ctx, e.Client, "GET", "/v1/agents", nil)
 	if err != nil {
-		return err
+		return false, err
 	}
-	recipients := []string{}
+	now := e.Now().Unix()
+	recheckAt := now + domain.HealthReportSeconds + 1
+	if !current {
+		prep.SignoffUnknownUntil = 0
+	}
+	var recipients, delegates []string
+	hasFounder, delegatesOnly := false, false
 	for _, agent := range agents {
-		if !agent.Active || (!agent.Founder && !slices.Contains(project.Delegates, agent.ID)) {
-			continue
-		}
-		if len(task.Policy.RequiredActors) > 0 && !slices.Contains(task.Policy.RequiredActors, agent.ID) {
-			continue
-		}
-		if task.Policy.IndependentReadiness && agent.ID == task.AssigneeID {
+		// A direct message cannot go back to its sender. Approval itself
+		// remains subject to the server's current policy and authority checks.
+		if agent.ID == e.Client.Credential.AgentID || !domain.EligibleApprover(agent, project, task, false) {
 			continue
 		}
 		recipients = append(recipients, agent.ID)
+		if agent.Founder {
+			hasFounder = true
+		} else if agent.ID != task.AssigneeID && agent.Mode == "ai" {
+			if agent.Status == nil {
+				// Allow a newly started delegate one observation window. Do
+				// not extend that grace when the worker wakes or restarts.
+				if !current {
+					prep.SignoffUnknownUntil = recheckAt
+				}
+				if now >= prep.SignoffUnknownUntil {
+					continue
+				}
+				recheckAt = min(recheckAt, prep.SignoffUnknownUntil)
+			} else if agent.Status.Stale || agent.Status.State == "paused" {
+				continue
+			}
+			delegates = append(delegates, agent.ID)
+		}
+	}
+	// Only suppress a routine Founder notification where delegateStep can
+	// review the task. A service notice alone cannot trigger an AI approval.
+	if hasFounder && len(delegates) > 0 && len(task.Policy.RequiredActors) == 0 &&
+		project.ID != domain.AdhocProjectID && task.Status == domain.Todo && !task.Repetitive &&
+		task.ActiveRun == nil && task.Waiting == nil && task.Readiness == nil && task.ArchivedAt == 0 &&
+		task.AssigneeID != "" && strings.TrimSpace(task.Description) != "" && strings.TrimSpace(task.AcceptanceCriteria) != "" {
+		internal, err := internalDeliveryProject(ctx, e.Client, project.ID)
+		if err != nil {
+			return false, err
+		}
+		if internal {
+			recipients = delegates
+			delegatesOnly = true
+		}
 	}
 	if len(recipients) == 0 {
-		return domain.Fail(domain.Prerequisite, "no current project authority satisfies the named/independent readiness policy")
+		return false, domain.Fail(domain.Prerequisite, "no current project authority satisfies the named/independent readiness policy")
 	}
 	for _, recipient := range recipients {
 		key := fmt.Sprintf("%s:%d:%d:%s", task.ID, task.SpecGeneration, project.Epoch, recipient)
 		body := fmt.Sprintf("Task @%s in @%s (specification %d, epoch %d) passed scope and acceptance review and is ready for approval. Run `agent-cli task show %s` to inspect, then approve with `agent-cli task change %s --input FILE` (`kind=approve`). No timed expiry; changes to spec, assignment, workspace, policy, or project authority invalidate this request.", task.ID, task.ProjectID, task.SpecGeneration, project.Epoch, task.ID, task.ID)
 		if _, err := commit[domain.Message](ctx, e, "POST", "/v1/messages", domain.MessageRequest{Command: domain.Command{OperationID: "signoff_" + domain.Hash(key)}, RecipientID: recipient, Body: body, Origin: "service", Kind: "direct"}); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	if delegatesOnly {
+		// Health can expire without an update event. Recheck from the
+		// worker's existing deadline without invoking a provider.
+		deferWorkUntil(ctx, time.Unix(recheckAt, 0))
+		if current {
+			return false, nil
+		}
+	}
+	prep.SignoffSpec, prep.SignoffEpoch = task.SpecGeneration, project.Epoch
+	prep.SignoffNotifiedAll = !delegatesOnly
+	return true, nil
 }

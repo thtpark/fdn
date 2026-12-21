@@ -33,7 +33,7 @@ const responsibilityQuery = `query($owner:String!, $repo:String!) {
 }`
 
 var responsibilityRepo = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$`)
-var responsibilityHead = regexp.MustCompile(`^[a-f0-9]{40}$`)
+var responsibilityHead = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
 func observeGitHubResponsibilities(ctx context.Context, repository string) (string, string, error) {
 	return readResponsibilityPRs(ctx, process.Native{}, repository)
