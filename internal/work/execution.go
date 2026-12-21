@@ -291,6 +291,14 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 		j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
 			SpecGeneration: j.SpecGeneration, ResultGeneration: verificationResult(*j), Outcome: outcome, Decision: reply.Decision,
 			ApproveRework: reply.Decision == "rework", Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID}
+		// Once queued, this exact report must be replayed even across restarts.
+		// Keep the original reply private and pause only this check if the
+		// server would require integration that we cannot establish.
+		if source := launch.Task.ResultSource; outcome == "completed" && reply.Decision == "accept" &&
+			source != nil && source.Ref != "" && !e.integrationConfirmed(ctx, *source) {
+			j.Report.Outcome, j.Report.Decision, j.Report.Evidence = "paused", "", nil
+			j.Report.Summary = "Verification paused. The reviewer must confirm the reported commit is integrated into the hosted default branch before acceptance."
+		}
 		if err := e.queueReport(ctx, j); err != nil {
 			return err
 		}
