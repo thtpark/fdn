@@ -143,6 +143,16 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.87
+
+Server SQL stays at 16. The S2 payload fingerprint changes for readiness
+updates and explicit verification requeues. A 0.3.86 peer cannot connect
+to a 0.3.87 peer. Use the coordinated protocol cutover below. Prepare every
+paired host and verify its encrypted backup before switching the server.
+Check that the server accepts new connections before activating workers.
+Verify the installed identities, maintenance receivers, responsibility reads
+and prior modes. Rebuild embedded clients against the same contract.
+
 ## Responsibilities upgrade
 
 0.3.86 adds SQL16 and changes the S2 payload fingerprint. Upgrading only
