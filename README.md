@@ -767,7 +767,7 @@ See [complete contracts and recovery](COMMANDS.md#files-publications-and-attachm
 | Collaboration | `comment add/edit`, `worklog add`, `discussion list`, `mention list/acknowledge`, `watch [--once]` |
 | Shared guidance | `note set/show/history/context`; company/project/agent Markdown, versioned and included in new task prompts |
 | Private communication | `message send/show/read/diagnose/inbox/receipt`, `session request/list/show/change/open`; explicit recipient `read` records the first read acknowledgement, peeking does not |
-| Local state | `knowledge put/list/show/history`, `inventory refresh/show`, `workspace bind/list/enable/disable` |
+| Local state | `knowledge put/list/show/history`, `inventory refresh/show`, `workspace bind/list/timeout/enable/disable` |
 | Providers/work | `provider status/install/update/login/link/exec`, `work prompt/status/run/recover` |
 | Native manager | `service plan/install/status`; installation requires explicit `--apply` |
 | Same-user identity process | `agent-identity --config PRIVATE_CONFIG prepare/connect/serve`; offline `--help`, not a guide command |

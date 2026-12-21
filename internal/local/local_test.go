@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/secure"
 )
 
 func TestPrivateKnowledgeInventoryAndPersistence(t *testing.T) {
@@ -59,6 +60,60 @@ func TestPrivateKnowledgeInventoryAndPersistence(t *testing.T) {
 	if err != nil || recovered.Hash() != inv.Hash() {
 		t.Fatal(recovered, err)
 	}
+}
+
+func TestWorkspaceTimeoutRequiresIdleOwner(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	s, err := Open(ctx, filepath.Join(root, "private"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(root, "project")
+	must(os.Mkdir(path, 0700))
+	b, err := s.BindWorkspace(ctx, path, true, 900, nil)
+	must(err)
+	reject := func(reason string) {
+		t.Helper()
+		if err := s.SetWorkspaceTimeout(ctx, b.Ref, 900, 3600); err == nil {
+			t.Fatal("changed timeout despite", reason)
+		}
+	}
+	lock, err := secure.Acquire(filepath.Join(s.Root, "work.lock"))
+	must(err)
+	reject("occupied worker")
+	must(lock.Close())
+	for _, key := range []string{"maintenance", "session-fence"} {
+		must(s.Put(ctx, key, map[string]bool{"active": true}))
+		reject(key)
+		must(s.Put(ctx, key, map[string]bool{"active": false}))
+	}
+	must(s.SaveJournal(ctx, Journal{ID: "test", State: "uncertain"}))
+	reject("uncertain invocation")
+	must(s.SaveJournal(ctx, Journal{ID: "test", State: "done"}))
+	must(s.Enqueue(ctx, Outbox{OperationID: "pending", Method: "POST", Path: "/report", Body: json.RawMessage(`{"operation_id":"pending"}`)}))
+	reject("pending report")
+	must(s.Acknowledge(ctx, "pending"))
+	must(s.EnableWorkspace(ctx, b.Ref, false))
+	reject("disabled binding")
+	if err := s.replaceBinding(ctx, b, b); err == nil {
+		t.Fatal("stale write undid concurrent disable")
+	}
+	must(s.EnableWorkspace(ctx, b.Ref, true))
+	must(os.Chmod(path, 0777))
+	reject("unsafe permissions")
+	must(os.Chmod(path, 0700))
+	must(s.SetWorkspaceTimeout(ctx, b.Ref, 900, 900))
+	must(os.Rename(path, path+"-old"))
+	must(os.Mkdir(path, 0700))
+	reject("changed directory identity")
 }
 
 func TestWorkspaceIdentityAndOutbox(t *testing.T) {

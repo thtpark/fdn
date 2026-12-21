@@ -2102,8 +2102,17 @@ or live website/browser/provider qualification.
 | `agent-cli inventory show` | Last private inventory; unknown != absent/permission denied |
 | `agent-cli workspace bind` | `--path OWNED_DIR --allow-tools [--timeout SECONDS]`; explicit local permission |
 | `agent-cli workspace list` | Private paths/device/inode refs; do not publish |
+| `agent-cli workspace timeout` | `REF --expected-seconds OLD --seconds NEW` (both 1–86400). The installing account can change the limit for future invocations on an enabled workspace. |
 | `agent-cli workspace enable` | `REF`; explicit local re-enable, never a new ref to bypass disablement |
 | `agent-cli workspace disable` | `REF`; prevents future/bounded running admission |
+
+An existing binding retains its timeout across repeated binds and changes to
+worker defaults. Inspect `workspace list` privately before changing it. For
+example, `agent-cli workspace timeout REF --expected-seconds 900 --seconds 3600`
+raises the workspace ceiling while retaining the independent provider stall
+limit. The worker must be idle with no pending invocations, reports, maintenance
+or session fence. The command rechecks ownership, directory identity and the
+observed limit. It grants no task retry or additional tool access.
 
 Startup discovery and computer environment reporting share one private
 system-capacity inventory. Reports project its static OS/CPU/total-resource

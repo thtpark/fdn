@@ -57,7 +57,7 @@ var AgentCommands = []string{
 	"note set", "note show", "note history", "note context",
 	"file upload", "file transfer", "file upload-status", "file download-status", "file begin", "file put-chunk", "file finalize", "file publish", "file grant", "file delete", "file downloaded", "file list", "file show", "file chunk", "file download",
 	"publication create", "publication change", "publication list", "publication show", "publication versions", "publication version",
-	"workspace bind", "workspace list", "workspace enable", "workspace disable", "screen list", "screen launch",
+	"workspace bind", "workspace list", "workspace timeout", "workspace enable", "workspace disable", "screen list", "screen launch",
 	"provider status", "provider install", "provider update", "provider login", "provider link", "provider exec", "local-model init", "local-model status", "preferences show", "preferences set",
 	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "work retention", "cleanup", "service plan", "service install", "service status",
 	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status",
@@ -140,6 +140,8 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			}
 			usage := "see README command reference; JSON changes require a reason and current generations"
 			switch key {
+			case "workspace timeout":
+				usage = "workspace timeout REF --expected-seconds OLD --seconds NEW (1-86400). Local owner only. Requires an idle worker and an enabled, unchanged workspace. See workspace list for the current limit."
 			case "work recovery-inspect":
 				usage = "work recovery-inspect --input FILE; exact invoking recovery only. Input: task_id, source_run_id, paths and optional expected_absent (1-8 total local paths; relative paths use the bound workspace). Read files/directories or verify expected output absence and retain a private source-bound inspection receipt, including explicit failed checks. Repeat the same operation/input after uncertainty. Does not repeat execution, clear fences or grant authority."
 			case "task change":
