@@ -741,6 +741,15 @@ forces `fdn-service gateway --input ROOT_CONFIG`, permits only public-key
 `fdn-api`/`fdn-join` stdio, and forbids arbitrary commands, PTYs and all
 forwarding. The gateway cannot select root maintenance.
 
+When the gateway configuration omits `max_duration` or sets it to zero,
+`fdn-api` streams last at most one hour and `fdn-join` streams last at most
+24 hours. The identity service renews 15-minute owner certificates over the
+same join connection and normally rotates its device certificate before the
+24-hour limit. Closing the join connection every hour would interrupt active
+work. An explicit shorter limit still applies. Both routes retain the default
+one-minute idle timeout and 64 MiB limit per direction. Loss of the authority
+feed still stops affected work, including during a device rotation.
+
 ```sh
 # Explicit authorized root operation on Foundation, after reviewing ROOT_CONFIG:
 fdn-service accounts serve --input /ROOT/PROTECTED/accounts.json
