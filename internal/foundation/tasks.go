@@ -244,7 +244,8 @@ func validateChange(req domain.TaskChange) error {
 		"status":               "status", "assign": "agent_id provider model catalog", "provider": "provider model catalog",
 		"workspace": "workspace_ref", "policy": "policy", "retry-policy": "retry_policy",
 		"approve": "spec_generation", "verify": "spec_generation result_generation decision",
-		"retry-approve": "spec_generation run_id attempt", "recovery-review": "spec_generation run_id attempt", "withdraw": "",
+		"requeue-verification": "spec_generation result_generation project_epoch run_id external_effects_inspected",
+		"retry-approve":        "spec_generation run_id attempt", "recovery-review": "spec_generation run_id attempt", "withdraw": "",
 		"ask-founder": "spec_generation",
 		"clarity":     "spec_generation answer_ids", "waiting": "spec_generation waiting",
 		"revert": "history_sequence", "archive": "", "stop": "", "release": "run_id stopped_acknowledged",
@@ -555,6 +556,11 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			default:
 				return t, domain.Fail(domain.Invalid, "verification decision must be accept or rework")
 			}
+		case "requeue-verification":
+			if err := requeueVerification(ctx, tx, a, p, &t, req); err != nil {
+				return t, err
+			}
+			req.Reason = "Inspected external effects of " + req.RunID + ". " + req.Reason
 		case "recovery-review":
 			if err := s.authorizeRecoveryReview(ctx, tx, a, p, &t, req); err != nil {
 				return t, err

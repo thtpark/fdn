@@ -183,7 +183,7 @@ intake, delegate triage/readiness and priority ordering without maintenance
 limits, exact Git source/integration, build output shapes, signing,
 adoption/consumer compatibility, server-first rollout, backup/uncertain replay
 and unchanged modes/identities. Typed DTO changes require current native ledger
-generation. Server SQL15 is ordered after immutable SQL14; local SQL1 and
+generation. Server SQL16 is ordered after immutable SQL15; local SQL1 and
 API/native versions remain separate.
 
 Provider/model defaults use the existing agent JSON record and independent
@@ -430,7 +430,7 @@ resources untouched. An `operator-required` result is not a successful reset.
 Server, local-worker and guidance formats have separate responsibilities.
 `PRAGMA user_version` tracks each SQLite schema. The current API/schema contract
 version is **2**; native message protocol is **2**, server SQLite migration is
-**15**, local SQLite remains **1**, and the locked payload schema is verified
+**16**, local SQLite remains **1**, and the locked payload schema is verified
 with `go run ./tools/protocol --check`. Existing SQL5 is the server-state floor;
 SQL5 databases upgrade transactionally, while a SQL5 binary cannot open a SQL6
 database and a SQL6 binary cannot open SQL7. SQL6 adds notes, SQL7 adds Founder
@@ -439,8 +439,11 @@ observer/history indexes; SQL9 appends shared publications/private files while
 preserving all business records and shipped SQL1-SQL8. SQL10 adds a pinned
 filesystem content store and durable exact-UID ACL reconciliation; SQL11 adds
 private unified-sharing selection; SQL12 adds internal software/Git/builds;
-SQL13 adds Messenger rooms; SQL14 adds credit usage ledgers; and SQL15 adds
-recurring `task_occurrences` and retention indexes.
+SQL13 adds Messenger rooms; SQL14 adds credit usage ledgers; SQL15 adds
+recurring `task_occurrences` and retention indexes. SQL16 adds responsibilities
+and deduplicated task links. Run the responsibility suites across store, native
+message, worker, CLI and client layers. Use simulated providers and fixture
+GitHub metadata. No live API or inference account is required.
 SQL9 migration/backup rehydration must verify durable bytes before BLOB retirement.
 Snapshots hold the process-shared writer lock and re-embed verified file bytes
 only in an isolated archive DB, preserving manifest2 recovery/quarantine.

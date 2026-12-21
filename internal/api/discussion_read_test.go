@@ -43,3 +43,30 @@ func TestNativeDiscussionEntryReadRetainsOriginalParentAndKind(t *testing.T) {
 		t.Fatal("missing entry did not fail explicitly", err)
 	}
 }
+
+func TestNativeCompactEntryQueryAndReadinessNotice(t *testing.T) {
+	f := newAuthenticationAPIFixture(t)
+	ctx := context.Background()
+	task, err := f.store.CreateTask(ctx, f.founder.ID, domain.TaskRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")}, ProjectID: f.project.ID,
+		Title: "Readiness notice", Description: "Test native compact entries.", AcceptanceCriteria: "Preserve requests.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := messageFixtureClient(t, f.server, f.target.ID)
+	endpoint := Path("tasks", task.ID, "entries")
+	_, err = Call[domain.Entry](ctx, client, "POST", endpoint, domain.EntryRequest{
+		Command: domain.Command{OperationID: domain.NewID("invocation") + ".readiness-feedback", ExpectedRevision: task.Revision}, Kind: "comment", Informational: true, Body: "No longer a current review.",
+	})
+	if domain.AsFault(err).Code != domain.Conflict {
+		t.Fatal("native request dropped informational flag", err)
+	}
+	page, err := Call[domain.Page[domain.Entry]](ctx, client, "GET", endpoint+"?compact=true&limit=200", nil)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatal("compact query failed or posted a stale update", page, err)
+	}
+	if _, err := Call[domain.Page[domain.Entry]](ctx, client, "GET", endpoint+"?compact=invalid", nil); domain.AsFault(err).Code != domain.Invalid {
+		t.Fatal("invalid compact flag was accepted", err)
+	}
+}

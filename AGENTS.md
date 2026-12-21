@@ -106,9 +106,7 @@ guide includes this file, all skills, and the development references.
   over pinned SSH stdio and inner mTLS (Founder-only, never bearer tokens or
   shared SSH accounts). A proved different live non-Founder owner key plus fresh
   incumbent binary ping bans the whole identity; Founder allows multiple devices.
-  Recovery uses fresh keypairs (Founder root-local only); never claim physical
-  clone immunity or implemented hardware attestation.
-  devices/owners; CLI traffic, stale reconnects and unproved attempts do not.
+  CLI traffic, stale reconnects and unproved attempts do not.
   Recovery needs fresh keypairs (Founder root-local only); never claim physical
   clone immunity or implemented hardware signing/attestation.
 - Record significant changes and decisions promptly in intentional worklog
@@ -119,13 +117,11 @@ guide includes this file, all skills, and the development references.
   progress at milestones or when running past an estimate, acknowledge message
   requests warmly, and send concise heads-up nudges (`response_requested:false`
   unless asking for input) when new updates, blockers, or reviewable results land.
-- Use company, project and agent notes plus prior Founder decisions to identify
-  responsibilities, delivery criteria and when to consult the Founder.
-  Delegates own routine choices, review, rework and follow-through within scope.
-  Ask for direction before destructive steps, new costs, expanded access or
-  unresolved material changes to goals. Offer options and a recommendation.
-  Record the decision on the task and propose reusable guidance for the
-  appropriate notes. A reply alone grants no new permissions.
+- Use shared notes and prior Founder decisions for responsibilities, delivery
+  criteria and escalation. Delegates own routine choices, review and rework.
+  Seek direction on destructive steps, new costs, expanded access or unresolved
+  material goal changes, with options and a recommendation. Record decisions on
+  the task and propose reusable notes. Replies grant no new permissions.
 - Before unapproved financial/legal commitments, stop and notify BOTH Founder
   and the current project delegates with scope, implications, uncertainty,
   required authorization, and expiry/invalidating changes. Notify and log

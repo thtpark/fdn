@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -117,6 +118,7 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 			return err
 		}
 		launch.Room = &room
+		launch.ScopedRoomReferences = true
 		if room.ProjectID != "" {
 			project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", room.ProjectID), nil)
 			if err != nil {
@@ -201,13 +203,17 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 		if err != nil {
 			return err
 		}
-		if launch.Task == nil || source.Generation != item.Generation || !domain.RelevantComment(source, *launch.Task, launch.AgentID) {
+		if launch.Task == nil || item.TaskID != launch.Task.ID || source.ID != item.EntryID || source.TaskID != item.TaskID ||
+			source.Generation != item.Generation || !domain.RelevantComment(source, *launch.Task, launch.AgentID) {
 			return domain.Fail(domain.Conflict, "comment no longer targets this assignee or mentioned actor")
 		}
 		body, author = source.Body, source.AuthorID
-		if !slices.ContainsFunc(launch.Discussion, func(entry domain.Entry) bool { return entry.ID == source.ID }) {
-			launch.Discussion = append(launch.Discussion, source)
-		}
+		// Pin the exact source and its closest ancestors before spending the
+		// remaining budget on other entries. A paged listing may omit them or
+		// contain an older generation. Keep one copy of each record.
+		history := slices.Clone(launch.Discussion)
+		launch.Discussion = []domain.Entry{source}
+		seen := map[string]bool{source.ID: true}
 		parent := source.ParentID
 		size, err := entryContextSize(source)
 		if err != nil {
@@ -222,7 +228,7 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 			if err != nil {
 				return err
 			}
-			if entry.TaskID != source.TaskID {
+			if entry.ID != parent || seen[entry.ID] || entry.TaskID != source.TaskID {
 				return domain.Fail(domain.Conflict, "comment ancestor belongs to another task")
 			}
 			entrySize, err := entryContextSize(entry)
@@ -234,10 +240,28 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 				break
 			}
 			size += entrySize
-			if !slices.ContainsFunc(launch.Discussion, func(value domain.Entry) bool { return value.ID == entry.ID }) {
-				launch.Discussion = append(launch.Discussion, entry)
-			}
+			seen[entry.ID] = true
+			launch.Discussion = append(launch.Discussion, entry)
 			parent = entry.ParentID
+		}
+		slices.SortStableFunc(history, func(a, b domain.Entry) int {
+			return cmp.Compare(b.CreatedAt, a.CreatedAt)
+		})
+		for _, entry := range history {
+			if seen[entry.ID] {
+				continue
+			}
+			n, err := entryContextSize(entry)
+			if err != nil {
+				return err
+			}
+			if size+n > 128<<10 {
+				launch.ContextIncomplete = true
+				continue
+			}
+			size += n
+			seen[entry.ID] = true
+			launch.Discussion = append(launch.Discussion, entry)
 		}
 	}
 	if author != "" {
@@ -247,14 +271,7 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 		}
 		launch.Requester = &requester
 	}
-	contextBodies := []string{body}
-	for _, message := range launch.Thread {
-		contextBodies = append(contextBodies, message.Body)
-	}
-	for _, message := range launch.RoomHistory {
-		contextBodies = append(contextBodies, message.Body)
-	}
-	for _, id := range conversationTaskID.FindAllString(strings.Join(contextBodies, "\n"), -1) {
+	for _, id := range conversationReferences(launch, body) {
 		if (launch.Task != nil && launch.Task.ID == id) || slices.ContainsFunc(launch.ReferencedTasks, func(task domain.Task) bool { return task.ID == id }) {
 			continue
 		}
@@ -276,6 +293,32 @@ func (e *Engine) conversationContext(ctx context.Context, launch *Launch) error 
 		}
 	}
 	return nil
+}
+
+// Keep the transcript chronological for the model. Spend the limited task
+// lookups on the request and its quoted parent first, then on recent history.
+func conversationReferences(launch *Launch, body string) []string {
+	bodies := []string{body, ""}
+	add := func(id, text, current, parent string) {
+		switch id {
+		case current:
+			return
+		case parent:
+			bodies[1] = text
+		default:
+			bodies = append(bodies, text)
+		}
+	}
+	if source := launch.RoomMessage; source != nil {
+		for _, item := range slices.Backward(launch.RoomHistory) {
+			add(item.ID, item.Body, source.ID, source.ReplyToID)
+		}
+	} else if source := launch.Message; source != nil {
+		for _, item := range slices.Backward(launch.Thread) {
+			add(item.ID, item.Body, source.ID, source.ReplyToID)
+		}
+	}
+	return conversationTaskID.FindAllString(strings.Join(bodies, "\n"), -1)
 }
 
 func conversationParts(reply provider.Reply) ([]string, error) {

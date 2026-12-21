@@ -283,13 +283,23 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 				return err
 			}
 		} else {
-			if _, err := commit[domain.Entry](ctx, e, http.MethodPost, api.Path("tasks", launch.Task.ID, "entries"), domain.EntryRequest{
+			// A missing flag (including legacy journals) is ordinary feedback.
+			// Only an explicitly informational update uses the reviewed revision.
+			feedback := domain.EntryRequest{
 				Command: domain.Command{OperationID: journal.ID + ".readiness-feedback"}, Kind: "comment", Body: reply.Summary,
-			}); err != nil {
+			}
+			if !reply.RequestsResponse() && len(reply.Questions) == 0 && launch.Task.Result == nil &&
+				launch.ExecutorAgent != nil && !launch.ExecutorAgent.Founder &&
+				!strings.ContainsAny(reply.Summary, "?？؟") && !strings.Contains(reply.Summary, "@{") {
+				feedback.Informational = true
+				feedback.ExpectedRevision = launch.Task.Revision
+			}
+			if _, err := commit[domain.Entry](ctx, e, http.MethodPost, api.Path("tasks", launch.Task.ID, "entries"), feedback); err != nil {
 				return err
 			}
-			// Don't immediately review our own feedback. A subsequent reply
-			// or concurrent comment still changes this key.
+			// A committed comment advances discussion exactly once. Count only
+			// our own feedback from the original snapshot, including on replay.
+			// Using a fresh task here could hide another author's racing reply.
 			discussion++
 		}
 		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, discussion, launch.Project.Epoch)

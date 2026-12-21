@@ -54,7 +54,9 @@ func invocationPrompt(context []byte) (string, error) {
 		}
 		contract += "FDN_CURRENT_CLARIFICATION_REVIEW\n" + string(review) + "\n"
 	}
-	contract += "You may deliberately change your own default provider/model with preferred_model={provider,model,reason} in a valid structured reply. For that optional preference change, choose only from fresh authenticated_model_options for this computer; credentials-present-unverified and signed-out providers are not eligible choices. An empty model delegates model selection to that authenticated provider. This changes only your default for future calls, never the pinned task/provider/model, mode, identity, approval, spending, retry budgets or retained/in-flight journals. Do not claim a preference was saved until Foundation acknowledges the exact proposal. If no authenticated options are reported, omit preferred_model rather than inventing a choice. An unavailable optional catalog is not itself a blocker for otherwise admitted work with its existing pinned provider/model; the native controller independently enforces actual authentication and fallback.\n"
+	if launch.Phase != "responsibility" {
+		contract += "You may deliberately change your own default provider/model with preferred_model={provider,model,reason} in a valid structured reply. For that optional preference change, choose only from fresh authenticated_model_options for this computer; credentials-present-unverified and signed-out providers are not eligible choices. An empty model delegates model selection to that authenticated provider. This changes only your default for future calls, never the pinned task/provider/model, mode, identity, approval, spending, retry budgets or retained/in-flight journals. Do not claim a preference was saved until Foundation acknowledges the exact proposal. If no authenticated options are reported, omit preferred_model rather than inventing a choice. An unavailable optional catalog is not itself a blocker for otherwise admitted work with its existing pinned provider/model; the native controller independently enforces actual authentication and fallback.\n"
+	}
 	if launch.ConversationID != "" && launch.Phase != domain.RecoveryRun {
 		contract += "This is the tool-enabled execution of a recorded Adhoc conversation action, not a text acknowledgement. Inspect applicable local/project skills and retrieve relevant current thread, task, notes, knowledge and workspace context before acting or answering. Reference actual records and checks in evidence. Perform the retained action only within the recipient's current authority and existing workspace/OS permissions; an Adhoc record does not authorize another project's unapproved work, root changes, protected consent, spending, contracts or disclosure. Report actual results or concrete blockers concisely like a human teammate—omit non-essential background unless asked, and optionally split multi-part room/direct replies into 2-6 short chat bubbles via messages=[...] while keeping summary brief. Never report a promise or invented success, and do not retry prior uncertain effects. response_requested defaults to true; set false only when a further response is unnecessary.\n"
 		contract += "Before entering any step expected to take over ~1 minute (builds, test suites, multi-file refactors, browser/document investigations), update agent-cli agent status with what you are doing and a rough estimate (for example, \"Running integration suite (~4 min)\"). If the work spans multiple stages, takes longer than estimated, or surfaces an important mid-run finding, send a brief, human-friendly progress update to the source room (agent-cli room send ROOM_ID --input FILE with response_requested=false and reply_to_id) or thread (agent-cli message send with response_requested=false) and log milestones via worklog add.\n"
@@ -98,40 +100,45 @@ type Status struct {
 }
 
 type Launch struct {
-	CandidateAgents    []domain.Agent                     `json:"candidate_agents,omitempty"`
-	Phase              string                             `json:"phase"`
-	AgentID            string                             `json:"agent_id"`
-	ExecutorAgent      *domain.Agent                      `json:"executor_agent,omitempty"`
-	Recovery           *TaskRecoveryContext               `json:"recovery,omitempty"`
-	Task               *domain.Task                       `json:"task,omitempty"`
-	Project            *domain.Project                    `json:"project,omitempty"`
-	Discussion         []domain.Entry                     `json:"discussion"`
-	Capabilities       []local.Observation                `json:"capabilities"`
-	Knowledge          []local.Knowledge                  `json:"selected_private_knowledge"`
-	SharedNotes        []domain.Note                      `json:"shared_notes"`
-	Message            *domain.Message                    `json:"message,omitempty"`
-	Room               *domain.MessageRoom                `json:"message_room,omitempty"`
-	RoomMessage        *domain.RoomMessage                `json:"room_message,omitempty"`
-	RoomDelivery       *domain.RoomDelivery               `json:"room_delivery,omitempty"`
-	RoomHistory        []domain.RoomMessage               `json:"room_history,omitempty"`
-	RoomHistoryCursor  string                             `json:"room_history_cursor,omitempty"`
-	RoomMembers        []domain.Agent                     `json:"room_members,omitempty"`
-	RequestParent      *domain.Message                    `json:"request_parent,omitempty"`
-	Attention          *domain.Attention                  `json:"attention,omitempty"`
-	InventoryHash      string                             `json:"inventory_hash,omitempty"`
-	SystemCapabilities *local.SystemCapabilities          `json:"system_capabilities,omitempty"`
-	ActionKey          string                             `json:"action_key,omitempty"`
-	Continuation       *provider.Reply                    `json:"continuation,omitempty"`
-	Thread             []domain.Message                   `json:"message_thread,omitempty"`
-	ThreadCursor       string                             `json:"thread_cursor,omitempty"`
-	ContextIncomplete  bool                               `json:"context_incomplete,omitempty"`
-	ReferencedTasks    []domain.Task                      `json:"referenced_tasks,omitempty"`
-	ReferencedProjects []domain.Project                   `json:"referenced_projects,omitempty"`
-	Requester          *domain.Agent                      `json:"requester,omitempty"`
-	ConversationID     string                             `json:"conversation_action_id,omitempty"`
-	ActionInstructions string                             `json:"action_instructions,omitempty"`
-	ModelOptions       *domain.ProviderCatalogObservation `json:"authenticated_model_options,omitempty"`
-	PinnedPublications []domain.PublicationVersion        `json:"pinned_publications,omitempty"`
+	Phase              string                 `json:"phase"`
+	AgentID            string                 `json:"agent_id"`
+	SharedNotes        []domain.Note          `json:"shared_notes"`
+	Attention          *domain.Attention      `json:"attention,omitempty"`
+	ContextIncomplete  bool                   `json:"context_incomplete,omitempty"`
+	Requester          *domain.Agent          `json:"requester,omitempty"`
+	ConversationID     string                 `json:"conversation_action_id,omitempty"`
+	ActionInstructions string                 `json:"action_instructions,omitempty"`
+	Responsibility     *responsibilityContext `json:"responsibility,omitempty"`
+	CandidateAgents    []domain.Agent         `json:"candidate_agents,omitempty"`
+	ExecutorAgent      *domain.Agent          `json:"executor_agent,omitempty"`
+	Recovery           *TaskRecoveryContext   `json:"recovery,omitempty"`
+	Task               *domain.Task           `json:"task,omitempty"`
+	Project            *domain.Project        `json:"project,omitempty"`
+	Capabilities       []local.Observation    `json:"capabilities"`
+	Knowledge          []local.Knowledge      `json:"selected_private_knowledge"`
+	Message            *domain.Message        `json:"message,omitempty"`
+	Room               *domain.MessageRoom    `json:"message_room,omitempty"`
+	RoomMessage        *domain.RoomMessage    `json:"room_message,omitempty"`
+	RoomDelivery       *domain.RoomDelivery   `json:"room_delivery,omitempty"`
+	// Older journal snapshots used the entire room as a thread. Never
+	// reinterpret a blocked legacy plan as authorization for a new task.
+	ScopedRoomReferences bool                               `json:"scoped_room_references,omitempty"`
+	RoomHistory          []domain.RoomMessage               `json:"room_history,omitempty"`
+	RoomHistoryCursor    string                             `json:"room_history_cursor,omitempty"`
+	RoomMembers          []domain.Agent                     `json:"room_members,omitempty"`
+	RequestParent        *domain.Message                    `json:"request_parent,omitempty"`
+	InventoryHash        string                             `json:"inventory_hash,omitempty"`
+	SystemCapabilities   *local.SystemCapabilities          `json:"system_capabilities,omitempty"`
+	ActionKey            string                             `json:"action_key,omitempty"`
+	Continuation         *provider.Reply                    `json:"continuation,omitempty"`
+	Thread               []domain.Message                   `json:"message_thread,omitempty"`
+	ThreadCursor         string                             `json:"thread_cursor,omitempty"`
+	ReferencedTasks      []domain.Task                      `json:"referenced_tasks,omitempty"`
+	ReferencedProjects   []domain.Project                   `json:"referenced_projects,omitempty"`
+	ModelOptions         *domain.ProviderCatalogObservation `json:"authenticated_model_options,omitempty"`
+	PinnedPublications   []domain.PublicationVersion        `json:"pinned_publications,omitempty"`
+	// Keep source identity and instructions ahead of large discussions in provider input.
+	Discussion []domain.Entry `json:"discussion"`
 }
 
 type Engine struct {
@@ -145,6 +152,8 @@ type Engine struct {
 	ProgressNotifyAfter    time.Duration
 	ProgressRepeatInterval time.Duration
 	lastBusyAt             atomic.Int64
+	nextResponsibilityAt   atomic.Int64
+	responsibilityRetry    map[string]time.Time // accessed only while holding the worker slot
 	configMu               sync.RWMutex
 	statusWake             chan struct{}
 	projectionMu           sync.Mutex
@@ -480,6 +489,13 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		status.State = "urgent-message"
 		return status, nil
 	}
+	if c.Mode == "ai" && !me.Founder {
+		acted, checkErr := e.checkResponsibilities(ctx, c, me.ID, manual)
+		if checkErr != nil || acted {
+			status.State = "responsibility"
+			return status, checkErr
+		}
+	}
 	tasks, err := e.assigned(ctx, me.ID)
 	if err != nil {
 		return status, err
@@ -702,8 +718,9 @@ func (e *Engine) launch(ctx context.Context, phase string, task *domain.Task) (L
 	launch.Project = &project
 	cursor := ""
 	size := 0
+	var checks repeatedChecks
 	for {
-		path := api.Path("tasks", task.ID, "entries") + "?limit=200"
+		path := api.Path("tasks", task.ID, "entries") + "?limit=200&compact=true"
 		if cursor != "" {
 			path += "&cursor=" + cursor
 		}
@@ -717,6 +734,17 @@ func (e *Engine) launch(ctx context.Context, phase string, task *domain.Task) (L
 				return launch, err
 			}
 			size += entrySize
+			if phase != "attention" && (checks != nil || size > 256<<10) {
+				// Keep all original replies on ordinary threads. On oversized
+				// reviews, retain each distinct check and point to its first copy.
+				if checks == nil {
+					checks = make(repeatedChecks)
+					for i := range launch.Discussion {
+						size -= checks.compact(&launch.Discussion[i], task.AssigneeID)
+					}
+				}
+				size -= checks.compact(&entry, task.AssigneeID)
+			}
 			if size > 256<<10 && phase != "attention" {
 				return launch, domain.Fail(domain.Prerequisite, "discussion exceeds the bounded review context; consolidate the current specification")
 			}
@@ -897,11 +925,15 @@ func (e *Engine) text(ctx context.Context, c config.Worker, launch Launch, manua
 	if err != nil {
 		return local.Journal{}, err
 	}
-	if err := e.refreshNotes(ctx, &launch); err != nil {
-		return local.Journal{}, err
-	}
-	if err := e.refreshModelContext(ctx, &launch); err != nil {
-		return local.Journal{}, err
+	// Responsibility checks already loaded and validated the exact notes for
+	// their signal. A second fetch here could bind different notes to a retry.
+	if launch.Responsibility == nil {
+		if err := e.refreshNotes(ctx, &launch); err != nil {
+			return local.Journal{}, err
+		}
+		if err := e.refreshModelContext(ctx, &launch); err != nil {
+			return local.Journal{}, err
+		}
 	}
 	j, err := e.newJournal(launch, health, model)
 	if err != nil {

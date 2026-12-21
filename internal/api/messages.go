@@ -96,10 +96,14 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"project"}
 	case "GET /v1/software-releases":
 		names = []string{"product", "cursor", "limit"}
+	case "GET /v1/responsibilities":
+		names = []string{"project", "owner", "cursor", "limit"}
 	case "GET /v1/notes":
 		names = []string{"scope", "target"}
 	case "GET /v1/note-context":
 		names = []string{"project"}
+	case "GET /v1/announcements/audience":
+		names = []string{"scope", "project"}
 	case "GET /v1/tasks":
 		names = []string{"project", "assignee", "status", "include_archived", "limit", "cursor"}
 	case "GET /v1/task-summary":
@@ -120,7 +124,9 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"cursor", "limit", "folder", "state", "peer"}
 	case "GET /v1/messages/{id}/thread-page":
 		names = []string{"cursor", "limit"}
-	case "GET /v1/attention", "GET /v1/tasks/{id}/entries", "GET /v1/tasks/{id}/occurrences", "GET /v1/agent-operations":
+	case "GET /v1/tasks/{id}/entries":
+		names = []string{"cursor", "limit", "compact"}
+	case "GET /v1/attention", "GET /v1/tasks/{id}/occurrences", "GET /v1/agent-operations":
 		names = []string{"cursor", "limit"}
 	case "GET /v1/usage":
 		names = []string{"start", "end", "agent", "cursor", "limit"}
@@ -236,6 +242,7 @@ func messageCatalog() map[string]*messageOperation {
 	catalogOnce.Do(func() {
 		s := &Server{mux: http.NewServeMux()}
 		s.routes()
+		s.responsibilityRoutes()
 		s.publicationRoutes()
 		s.deliveryRoutes()
 		s.identityRoutes()

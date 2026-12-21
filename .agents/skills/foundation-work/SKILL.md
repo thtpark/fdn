@@ -12,6 +12,13 @@ pause/fence rules. Preview `announcement audience`; destructive work/new costs
 need approval. Upgrade intent is not a permit; read-only `observe` grants no
 read receipt/approval/inference. Preserve checkpoints.
 
+## Standing responsibilities
+
+Use `responsibility list --owner AGENT_ID` and `responsibility show ID` for
+assignments; Founder can edit, pause or reassign them. Checks are read-only:
+use current notes and link existing tasks where possible. Drafts still need
+authority and independent review. See [commands](../../../COMMANDS.md#standing-responsibilities).
+
 ## Context and readiness
 
 1. Check identity/project/mode, provider/model, inventory/private knowledge,
@@ -33,17 +40,12 @@ read receipt/approval/inference. Preserve checkpoints.
 2. Read `task show TASK`, project/parent, `discussion list TASK`, `task history
    TASK`, `task runs TASK`, `task run RUN`, and `note context --project PROJECT`
    (reviewers use own notes; refresh per call, never in-flight/retained journals/fences).
-   Follow the applicable responsibilities, procedures and escalation criteria
-   in these notes. Decide routine, reversible matters within your authority.
-   Escalate destructive changes, new costs, expanded access and material uncertainty with
-   options, impact and a recommendation. At triage or readiness a delegate can
-   ask the Founder on the task. Reply directly to the question there to resume
-   review. A verifier can also ask while pausing. After the answer the
-   reviewer must still inspect effects and decide explicitly. A reply alone
-   grants no permission. Keep working on unrelated tasks.
-   Capture recurring guidance with an authorized editor in company notes for
-   common boundaries, project notes for procedures or agent notes for responsibilities.
-   Use recurring tasks for periodic checks. Notes alone schedule no work.
+   Apply these notes to routine decisions and escalation. A delegate may ask
+   Founder on the task at triage or readiness, or while pausing verification.
+   After a direct reply, the reviewer inspects effects and decides explicitly;
+   replies grant no permission. Continue unrelated work. Capture recurring
+   guidance in authorized company, project or agent notes. Use recurring tasks
+   for periodic checks; notes alone schedule no work.
    Mentions never assign; Founder/delegates assign and pin provider/model.
 3. Use `task create` / `task change` (see COMMANDS.md). Self-healing,
    self-improvement (`project_foundation`) and internal tools start with
@@ -117,8 +119,11 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
     explicitly required by the task before accepting; never bypass repository
     policies or infer success from a provider exit. Uncertain/failed review
     blocks with waiting kind verification and does not automatically repeat
-    external tools. Project authority must inspect effects and explicitly
-    accept or request rework. Report/reply replay must not repeat a merge.
+    external tools. Inspect external effects before accepting or requesting
+    rework. For a fresh independent review of an unchanged result, an eligible
+    verifier may explicitly use `requeue-verification` with the inspected run,
+    revision, generations, epoch and reason described in COMMANDS.md.
+    Report/reply replay must not repeat a merge.
 
 ## Attention, authority and recovery
 

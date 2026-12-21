@@ -5,6 +5,10 @@ description: "Use when installing Foundation, agents, new internal tools or adop
 
 # Install or upgrade Foundation
 
+For 0.3.86, read [Responsibilities upgrade](../../../DEPLOYMENT.md#responsibilities-upgrade)
+before activation. SQL16 and the new native payload require coordinated
+preparation of all paired services before the server switches.
+
 For first-time setup of a new Foundation server over SSH and the initial Founder
 agent on the current computer, follow
 [foundation-onboard](../../../.agents/skills/foundation-onboard/SKILL.md).
@@ -161,7 +165,9 @@ commands.
    `/var/lib/fdn-files`, 0711). Provision it outside private state with traversable
    ancestors, sandbox write access and an exact native `backup_paths` entry
    before cutover. No private HOME/state permissions may be weakened.
-   Current server SQL11 adds private sharing selection while retaining SQL10
+   Current server SQL16 adds responsibilities after SQL15 recurring tasks,
+   SQL14 credit ledgers, SQL13 Messenger and SQL12 internal software.
+   SQL11 adds private sharing selection while retaining SQL10
    file storage, SQL9 publications/file metadata and
    SQL8 indexes, SQL7's independently keyed Founder devices and concurrent
    owner records after SQL6 shared company/project/agent notes from the SQL5

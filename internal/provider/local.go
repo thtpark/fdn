@@ -584,6 +584,8 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 		outcomes = []string{"responded"}
 	case "request":
 		outcomes = []string{"responded"}
+	case "responsibility":
+		outcomes = []string{"clear", "blocked", "reviewed"}
 	case "research":
 		outcomes = []string{"researched", "blocked", "paused"}
 	case "task-triage":
@@ -632,6 +634,23 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 				"instructions":        map[string]any{"type": "string"},
 				"workspace_ref":       map[string]any{"type": "string"},
 				"task_id":             map[string]any{"type": "string"},
+			},
+		}
+	}
+	if phase == "responsibility" {
+		props["follow_up"] = map[string]any{
+			"type": []string{"object", "null"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"task_id": map[string]any{"type": "string"},
+				"draft": map[string]any{
+					"type": "object", "additionalProperties": false,
+					"required": []string{"title", "description", "acceptance_criteria"},
+					"properties": map[string]any{
+						"title":               map[string]any{"type": "string"},
+						"description":         map[string]any{"type": "string"},
+						"acceptance_criteria": map[string]any{"type": "string"},
+					},
+				},
 			},
 		}
 	}

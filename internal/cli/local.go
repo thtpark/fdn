@@ -221,6 +221,21 @@ func (a *app) localCommand(ctx context.Context, r *resources, group string, args
 				return nil, domain.Fail(domain.Invalid, "--path is required")
 			}
 			return r.state.BindWorkspace(ctx, *path, *allow, *timeout, []string{filepath.Dir(a.configFile), filepath.Dir(r.config.CredentialFile), filepath.Dir(r.config.CAFile)})
+		case "timeout":
+			ref, tail, err := idArgs(args[1:])
+			if err != nil {
+				return nil, err
+			}
+			fs := flag.NewFlagSet("workspace timeout", flag.ContinueOnError)
+			expected := fs.Int("expected-seconds", 0, "current workspace time limit")
+			seconds := fs.Int("seconds", 0, "new workspace time limit")
+			if err := parse(fs, tail); err != nil {
+				return nil, err
+			}
+			if err := r.state.SetWorkspaceTimeout(ctx, ref, *expected, *seconds); err != nil {
+				return nil, err
+			}
+			return map[string]int{"timeout_seconds": *seconds}, nil
 		case "enable", "disable":
 			if err := requireArgs(args, 2); err != nil {
 				return nil, err

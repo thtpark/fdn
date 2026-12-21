@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
@@ -109,7 +110,27 @@ func (e *Engine) resolveConversationContinuation(ctx context.Context, action *co
 	if action.Plan.TaskID != "" || (action.Source.Message == nil && action.Source.RoomMessage == nil) {
 		return nil
 	}
+	// The room transcript is context for the model, not a list of jobs
+	// that every new request implicitly resumes. A typed plan can still
+	// select one eligible interrupted action through the normal checks.
+	var roomRefs []string
+	scoped := action.Source.RoomMessage != nil && action.Source.ScopedRoomReferences
+	if scoped {
+		source := action.Source.RoomMessage
+		roomRefs = conversationTaskID.FindAllString(source.Body, -1)
+		if source.ReplyToID != "" {
+			for _, quoted := range action.Source.RoomHistory {
+				if quoted.ID == source.ReplyToID && quoted.RoomID == source.RoomID {
+					roomRefs = append(roomRefs, conversationTaskID.FindAllString(quoted.Body, -1)...)
+					break
+				}
+			}
+		}
+	}
 	for _, task := range action.Source.ReferencedTasks {
+		if scoped && !slices.Contains(roomRefs, task.ID) {
+			continue
+		}
 		if task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
 			task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.LastRunID == "" {
 			continue
@@ -136,25 +157,31 @@ func (e *Engine) resolveConversationContinuation(ctx context.Context, action *co
 			continue
 		}
 		if action.Plan.TaskID != "" && action.Plan.TaskID != task.ID {
-			return domain.Fail(domain.Prerequisite, "multiple interrupted actions share this thread; the plan must identify the intended existing task")
+			return domain.Fail(domain.Provider, "multiple interrupted actions match this request. The plan must name the intended task")
 		}
 		action.Plan.TaskID = task.ID
 	}
 	return nil
 }
 
-func (e *Engine) bindConversationContinuation(ctx context.Context, action *conversationAction) error {
-	var task *domain.Task
-	for index := range action.Source.ReferencedTasks {
-		if action.Source.ReferencedTasks[index].ID == action.Plan.TaskID {
-			task = &action.Source.ReferencedTasks[index]
-			break
+// continuationTask only checks the immutable context supplied to the provider.
+// Missing local history and later source changes are separate binding errors.
+func (e *Engine) continuationTask(action *conversationAction) *domain.Task {
+	for i := range action.Source.ReferencedTasks {
+		task := &action.Source.ReferencedTasks[i]
+		if task.ID != action.Plan.TaskID {
+			continue
 		}
+		if task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
+			task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.ActiveRun != nil {
+			return nil
+		}
+		return task
 	}
-	if task == nil || task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
-		task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.ActiveRun != nil {
-		return domain.Fail(domain.Prerequisite, "a continuation must name the current stopped owned Adhoc task from its actual thread")
-	}
+	return nil
+}
+
+func (e *Engine) bindConversationContinuation(ctx context.Context, action *conversationAction, task *domain.Task) error {
 	var parentID string
 	found, err := e.State.Get(ctx, "conversation-task:"+task.ID, &parentID)
 	if err != nil {
@@ -216,6 +243,9 @@ func (e *Engine) refreshActionContext(ctx context.Context, launch *Launch, sourc
 	}
 	if err := e.conversationContext(ctx, &source); err != nil {
 		return err
+	}
+	if source.Attention != nil {
+		launch.Discussion = source.Discussion
 	}
 	launch.Thread, launch.ThreadCursor, launch.ContextIncomplete = source.Thread, source.ThreadCursor, source.ContextIncomplete
 	launch.Room, launch.RoomHistory, launch.RoomHistoryCursor, launch.RoomMembers = source.Room, source.RoomHistory, source.RoomHistoryCursor, source.RoomMembers

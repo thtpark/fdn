@@ -51,6 +51,7 @@ func New(store *foundation.Store, log *slog.Logger) (*Server, error) {
 	s.identity = newIdentityServer(s)
 	s.relayOwners = newOwnerRelayRegistry()
 	s.routes()
+	s.responsibilityRoutes()
 	s.publicationRoutes()
 	s.deliveryRoutes()
 	s.identityRoutes()
@@ -469,7 +470,17 @@ func (s *Server) routes() {
 		if err != nil {
 			return domain.Page[domain.Entry]{}, err
 		}
-		return s.Store.Entries(r.Context(), a.ID, r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
+		q := r.URL.Query()
+		if raw := q.Get("compact"); raw != "" {
+			compact, err := strconv.ParseBool(raw)
+			if err != nil {
+				return domain.Page[domain.Entry]{}, domain.Fail(domain.Invalid, "invalid compact boolean")
+			}
+			if compact {
+				return s.Store.ContextEntries(r.Context(), a.ID, r.PathValue("id"), q.Get("cursor"), limit)
+			}
+		}
+		return s.Store.Entries(r.Context(), a.ID, r.PathValue("id"), q.Get("cursor"), limit)
 	})
 	body(s, "POST /v1/tasks/{id}/entries", false, func(r *operationRequest, a domain.Agent, q domain.EntryRequest) (domain.Entry, error) {
 		return s.Store.CreateEntry(r.Context(), a.ID, r.PathValue("id"), q)

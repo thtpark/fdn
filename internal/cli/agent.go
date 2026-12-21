@@ -118,6 +118,8 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 		return a.deviceCommand(ctx, r, tail)
 	case "project":
 		return a.projectCommand(ctx, r, tail)
+	case "responsibility":
+		return a.responsibilityCommand(ctx, r, tail)
 	case "note":
 		return a.noteCommand(ctx, r, tail)
 	case "file":
@@ -597,6 +599,9 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		}
 		if err := a.metadata(&req.Command); err != nil {
 			return nil, err
+		}
+		if req.Kind == "requeue-verification" && req.ExpectedRevision < 1 {
+			return nil, domain.Fail(domain.Invalid, "requeue-verification requires the inspected task's explicit expected_revision or --expected-rev")
 		}
 		raw, err := a.write(ctx, r, api.Path("tasks", id, "change"), req, api.Path("tasks", id))
 		if err == nil && (req.Kind == "assign" || req.Kind == "approve") {

@@ -141,13 +141,28 @@ func (e *Engine) queueConversationAction(ctx context.Context, journal *local.Jou
 	} else {
 		retained = conversationAction{Version: 1, ID: id, State: "queued", Source: launch, Plan: plan, Read: reply.MessageRead, ResponseRequested: reply.ResponseRequested}
 		if err := e.resolveConversationContinuation(ctx, &retained); err != nil {
+			if domain.AsFault(err).Code == domain.Provider && journal.State == "reply-prepared" {
+				return e.rejectTextResponse(ctx, journal, launch, err)
+			}
 			return err
 		}
 		if retained.Plan.TaskID != "" {
-			if err := e.bindConversationContinuation(ctx, &retained); err != nil {
+			task := e.continuationTask(&retained)
+			if task == nil {
+				const reason = "a continuation must name the current stopped owned Adhoc task from its actual thread"
+				if journal.State == "reply-prepared" && reply.Action.TaskID != "" {
+					return e.rejectTextResponse(ctx, journal, launch, domain.Fail(domain.Provider, reason))
+				}
+				return domain.Fail(domain.Prerequisite, reason)
+			}
+			if err := e.bindConversationContinuation(ctx, &retained, task); err != nil {
 				return err
 			}
 		}
+	}
+	// Validate the action before publishing any preference from this reply.
+	if err := e.applyPreferredModel(ctx, journal, reply.Preferences); err != nil {
+		return err
 	}
 	if journal.State == "reply-prepared" {
 		journal.State = "applying"
@@ -229,16 +244,9 @@ func (e *Engine) validateConversationSource(ctx context.Context, launch Launch) 
 		return nil
 	}
 	if item := launch.Attention; item != nil {
-		entry, err := api.Call[domain.Entry](ctx, e.Client, "GET", api.Path("entries", item.EntryID), nil)
+		_, task, err := e.currentAttention(ctx, *item)
 		if err != nil {
 			return err
-		}
-		task, err := api.Call[domain.Task](ctx, e.Client, "GET", api.Path("tasks", entry.TaskID), nil)
-		if err != nil {
-			return err
-		}
-		if entry.Generation != item.Generation || !domain.RelevantComment(entry, task, actor) {
-			return domain.Fail(domain.Conflict, "source comment generation, assignment or mention changed")
 		}
 		project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", task.ProjectID), nil)
 		if err != nil {

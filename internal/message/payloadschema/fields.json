@@ -1714,6 +1714,10 @@
       "id": 2,
       "name": "expected_revision"
     },
+    "Informational": {
+      "id": 7,
+      "name": "informational"
+    },
     "Kind": {
       "id": 3,
       "name": "kind"
@@ -4499,6 +4503,226 @@
       "name": "public"
     }
   },
+  "Responsibility": {
+    "Fingerprint": {
+      "id": 16,
+      "name": "fingerprint"
+    },
+    "History": {
+      "id": 17,
+      "name": "history"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "Instructions": {
+      "id": 5,
+      "name": "instructions"
+    },
+    "IntervalMinutes": {
+      "id": 8,
+      "name": "interval_minutes"
+    },
+    "LastCheckedAt": {
+      "id": 11,
+      "name": "last_checked_at"
+    },
+    "LastOutcome": {
+      "id": 13,
+      "name": "last_outcome"
+    },
+    "LastSummary": {
+      "id": 14,
+      "name": "last_summary"
+    },
+    "LastTaskID": {
+      "id": 15,
+      "name": "last_task_id"
+    },
+    "NextCheckAt": {
+      "id": 12,
+      "name": "next_check_at"
+    },
+    "OwnerID": {
+      "id": 3,
+      "name": "owner_id"
+    },
+    "Paused": {
+      "id": 9,
+      "name": "paused"
+    },
+    "ProjectID": {
+      "id": 2,
+      "name": "project_id"
+    },
+    "RecentTasks": {
+      "id": 18,
+      "name": "recent_tasks"
+    },
+    "Repository": {
+      "id": 7,
+      "name": "repository"
+    },
+    "Revision": {
+      "id": 10,
+      "name": "revision"
+    },
+    "Title": {
+      "id": 4,
+      "name": "title"
+    },
+    "Trigger": {
+      "id": 6,
+      "name": "trigger"
+    }
+  },
+  "ResponsibilityCheck": {
+    "CheckedAt": {
+      "id": 1,
+      "name": "checked_at"
+    },
+    "Outcome": {
+      "id": 3,
+      "name": "outcome"
+    },
+    "OwnerID": {
+      "id": 2,
+      "name": "owner_id"
+    },
+    "Summary": {
+      "id": 4,
+      "name": "summary"
+    },
+    "TaskID": {
+      "id": 5,
+      "name": "task_id"
+    }
+  },
+  "ResponsibilityDraft": {
+    "AcceptanceCriteria": {
+      "id": 3,
+      "name": "acceptance_criteria"
+    },
+    "Description": {
+      "id": 2,
+      "name": "description"
+    },
+    "Title": {
+      "id": 1,
+      "name": "title"
+    }
+  },
+  "ResponsibilityReport": {
+    "Draft": {
+      "id": 7,
+      "name": "draft"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "Fingerprint": {
+      "id": 3,
+      "name": "fingerprint"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Outcome": {
+      "id": 4,
+      "name": "outcome"
+    },
+    "Summary": {
+      "id": 5,
+      "name": "summary"
+    },
+    "TaskID": {
+      "id": 6,
+      "name": "task_id"
+    }
+  },
+  "ResponsibilityRequest": {
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "ID": {
+      "id": 3,
+      "name": "id"
+    },
+    "Instructions": {
+      "id": 7,
+      "name": "instructions"
+    },
+    "IntervalMinutes": {
+      "id": 10,
+      "name": "interval_minutes"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "OwnerID": {
+      "id": 5,
+      "name": "owner_id"
+    },
+    "Paused": {
+      "id": 11,
+      "name": "paused"
+    },
+    "ProjectID": {
+      "id": 4,
+      "name": "project_id"
+    },
+    "Reason": {
+      "id": 12,
+      "name": "reason"
+    },
+    "Repository": {
+      "id": 9,
+      "name": "repository"
+    },
+    "Title": {
+      "id": 6,
+      "name": "title"
+    },
+    "Trigger": {
+      "id": 8,
+      "name": "trigger"
+    }
+  },
+  "ResponsibilityTask": {
+    "AssigneeID": {
+      "id": 6,
+      "name": "assignee_id"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "Revision": {
+      "id": 4,
+      "name": "revision"
+    },
+    "Status": {
+      "id": 3,
+      "name": "status"
+    },
+    "Summary": {
+      "id": 7,
+      "name": "summary"
+    },
+    "Title": {
+      "id": 2,
+      "name": "title"
+    },
+    "UpdatedAt": {
+      "id": 5,
+      "name": "updated_at"
+    }
+  },
   "Result": {
     "Evidence": {
       "id": 4,
@@ -6746,6 +6970,10 @@
       "id": 6,
       "name": "description"
     },
+    "EffectsInspected": {
+      "id": 34,
+      "name": "external_effects_inspected"
+    },
     "ExpectedRevision": {
       "id": 2,
       "name": "expected_revision"
@@ -6781,6 +7009,10 @@
     "Priority": {
       "id": 8,
       "name": "priority"
+    },
+    "ProjectEpoch": {
+      "id": 33,
+      "name": "project_epoch"
     },
     "Provider": {
       "id": 12,

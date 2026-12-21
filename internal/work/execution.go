@@ -297,6 +297,14 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 			}
 			j.Report.Waiting = &domain.Waiting{Kind: "direction", Reason: reply.Questions[0].Body}
 		}
+		// Once queued, this exact report must be replayed even across restarts.
+		// Keep the original reply private and pause only this check if the
+		// server would require integration that we cannot establish.
+		if source := launch.Task.ResultSource; outcome == "completed" && reply.Decision == "accept" &&
+			source != nil && source.Ref != "" && !e.integrationConfirmed(ctx, *source) {
+			j.Report.Outcome, j.Report.Decision, j.Report.Evidence = "paused", "", nil
+			j.Report.Summary = "Verification paused. The reviewer must confirm the reported commit is integrated into the hosted default branch before acceptance."
+		}
 		if err := e.queueReport(ctx, j); err != nil {
 			return err
 		}

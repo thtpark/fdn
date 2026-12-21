@@ -186,6 +186,22 @@ func pendingDirection(task domain.Task, entryID string) bool {
 	return w != nil && w.Kind == "direction" && slices.Contains(w.QuestionIDs, entryID)
 }
 
+func (e *Engine) currentAttention(ctx context.Context, item domain.Attention) (domain.Entry, domain.Task, error) {
+	entry, err := api.Call[domain.Entry](ctx, e.Client, "GET", api.Path("entries", item.EntryID), nil)
+	if err != nil {
+		return domain.Entry{}, domain.Task{}, err
+	}
+	task, err := api.Call[domain.Task](ctx, e.Client, "GET", api.Path("tasks", item.TaskID), nil)
+	if err != nil {
+		return domain.Entry{}, domain.Task{}, err
+	}
+	if entry.ID != item.EntryID || entry.TaskID != item.TaskID || task.ID != item.TaskID ||
+		entry.Generation != item.Generation || !domain.RelevantComment(entry, task, e.Client.Credential.AgentID) {
+		return domain.Entry{}, domain.Task{}, domain.Fail(domain.Conflict, "source comment generation, assignment or mention changed")
+	}
+	return entry, task, nil
+}
+
 func (e *Engine) attention(ctx context.Context, c config.Worker, manual bool) (bool, error) {
 	cursor := ""
 	retired := false

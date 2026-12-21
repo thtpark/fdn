@@ -28,6 +28,9 @@ func requestedAction(ctx context.Context, launch Launch) string {
 	if operation, _ := ctx.Value(requestedActionContext{}).(string); operation != "" {
 		return "explicit:" + operation
 	}
+	if r := launch.Responsibility; r != nil {
+		return "responsibility:" + r.ID + ":" + r.Signal
+	}
 	if launch.RoomMessage != nil {
 		rev := int64(1)
 		if launch.RoomDelivery != nil && launch.RoomDelivery.Revision > 0 {

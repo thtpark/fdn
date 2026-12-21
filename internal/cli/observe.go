@@ -189,6 +189,10 @@ func (s observationSource) snapshot(ctx context.Context, q observe.Query) (any, 
 		return a.roomCommand(ctx, r, append([]string{"messages", q.ID}, page...))
 	case "roomMessage":
 		return a.roomCommand(ctx, r, []string{"message", q.ID})
+	case "responsibilities":
+		return a.responsibilityCommand(ctx, r, append([]string{"list", "--project", q.Project, "--owner", q.Owner}, page...))
+	case "responsibility":
+		return a.responsibilityCommand(ctx, r, []string{"show", q.ID})
 	case "note", "noteHistory":
 		args := []string{"show", q.Scope}
 		if q.Kind == "noteHistory" {

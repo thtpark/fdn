@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,9 +13,12 @@ import (
 )
 
 var (
-	mentionPattern   = regexp.MustCompile(`@\{([^{}\r\n]{1,128})\}`)
-	mentionIDPattern = regexp.MustCompile(`^agent_[0-9a-f]{32}$`)
+	mentionPattern           = regexp.MustCompile(`@\{([^{}\r\n]{1,128})\}`)
+	mentionIDPattern         = regexp.MustCompile(`^agent_[0-9a-f]{32}$`)
+	readinessFeedbackPattern = regexp.MustCompile(`^invocation_[0-9a-f]{32}\.readiness-feedback$`)
 )
+
+const readinessUpdate = "readiness-update"
 
 func resolveMentions(ctx context.Context, tx *sql.Tx, body, author string) ([]string, error) {
 	out := []string{}
@@ -67,7 +71,7 @@ func (s *Store) persistEntry(ctx context.Context, tx *sql.Tx, entry *domain.Entr
 	return s.persistEntryWithTask(ctx, tx, entry, nil, actor, action, "discussion")
 }
 
-func (s *Store) persistEntryWithTask(ctx context.Context, tx *sql.Tx, entry *domain.Entry, preparedTask *domain.Task, actor, action, taskAction string) error {
+func (s *Store) persistEntryWithTask(ctx context.Context, tx *sql.Tx, entry *domain.Entry, preparedTask *domain.Task, actor, action, taskAction string, reasons ...string) error {
 	data, err := encode(entry)
 	if err != nil {
 		return err
@@ -93,7 +97,7 @@ ON CONFLICT(id) DO UPDATE SET data=excluded.data`, entry.ID, data, entry.TaskID,
 			}
 		}
 	}
-	if err := s.history(ctx, tx, entry.ID, actor, action, entry); err != nil {
+	if err := s.history(ctx, tx, entry.ID, actor, action, entry, reasons...); err != nil {
 		return err
 	}
 	var task domain.Task
@@ -256,13 +260,50 @@ func (s *Store) notifyVerifier(ctx context.Context, tx *sql.Tx, task domain.Task
 	return s.directionNotice(ctx, tx, answer.AuthorID, reviewer.ID, notice)
 }
 
-func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.Agent, opID string, task *domain.Task, entry *domain.Entry, action string) error {
+// Only the independent reviewer's explicit status update can opt out of
+// implicit attention. The operation name alone never classifies a comment.
+// Uncertain intent stays visible as normal feedback. A stale status update
+// must never reopen completed work or interrupt a run or clarification.
+func readinessUpdateContext(ctx context.Context, tx *sql.Tx, a domain.Agent, task *domain.Task, req domain.EntryRequest, entry *domain.Entry) (string, error) {
+	if !req.Informational || a.Founder || !readinessFeedbackPattern.MatchString(req.OperationID) ||
+		entry.Kind != "comment" || entry.Generation != 1 || entry.ParentID != "" || entry.Review != nil ||
+		len(entry.Mentions) != 0 || len(entry.Attachments) != 0 || strings.Contains(entry.Body, "@{") || strings.ContainsAny(entry.Body, "?？؟") {
+		return "", nil
+	}
+	if err := expect(task.Revision, req.ExpectedRevision); err != nil {
+		return "", err
+	}
+	project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	if task.Status != domain.Todo || task.ActiveRun != nil || task.Waiting != nil || task.Result != nil ||
+		task.Readiness != nil || task.ArchivedAt != 0 || task.Repetitive || task.AssigneeID == "" ||
+		task.AssigneeID == a.ID || !eligibleApprover(a, project, *task, false) {
+		return "", domain.Fail(domain.Conflict, "informational readiness review is no longer current")
+	}
+	return fmt.Sprintf("Specification %d, project epoch %d, assignee %s", task.SpecGeneration, project.Epoch, task.AssigneeID), nil
+}
+
+func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.Agent, req domain.EntryRequest, task *domain.Task, entry *domain.Entry, action string) error {
 	mentions, err := resolveMentions(ctx, tx, entry.Body, entry.AuthorID)
 	if err != nil {
 		return err
 	}
 	entry.Mentions = mentions
 	taskAction := "discussion"
+	contextKey, err := readinessUpdateContext(ctx, tx, a, task, req, entry)
+	if err != nil {
+		return err
+	}
+	if contextKey != "" {
+		if err := s.persistEntryWithTask(ctx, tx, entry, task, a.ID, readinessUpdate, taskAction, contextKey); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO attention(agent_id,entry_id,generation,task_id,state) VALUES(?,?,?,?,'deferred')`,
+			task.AssigneeID, entry.ID, entry.Generation, task.ID)
+		return err
+	}
 	if entry.Kind == "comment" {
 		// A reply reopens review only. It cannot grant readiness or spending authority.
 		if w := task.Waiting; action == "create" && w != nil && w.Kind == "direction" && a.Founder &&
@@ -281,7 +322,7 @@ func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.A
 			}
 			return s.persistEntryWithTask(ctx, tx, entry, task, a.ID, action, "founder-reply")
 		}
-		resumed, err := s.prepareCommentFeedback(ctx, tx, a, opID, task, entry)
+		resumed, err := s.prepareCommentFeedback(ctx, tx, a, req.OperationID, task, entry)
 		if err != nil {
 			return err
 		}
@@ -298,6 +339,9 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		if req.Kind != "comment" && req.Kind != "worklog" {
 			return e, domain.Fail(domain.Invalid, "entry kind must be comment or worklog")
 		}
+		if req.Informational && req.Kind != "comment" {
+			return e, domain.Fail(domain.Invalid, "only a readiness comment can be informational")
+		}
 		hasFiles := req.AttachmentIDs != nil && len(*req.AttachmentIDs) != 0
 		if err := domain.CheckText(req.Body, "entry body", 65536, !hasFiles); err != nil {
 			return e, err
@@ -305,6 +349,9 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		task, err := get[domain.Task](ctx, tx, "tasks", taskID)
 		if err != nil {
 			return e, err
+		}
+		if req.Informational && req.ExpectedRevision != 0 && req.ExpectedRevision != task.Revision {
+			return e, domain.Fail(domain.Conflict, "task changed before the readiness update")
 		}
 		if req.ParentID != "" {
 			parent, err := get[domain.Entry](ctx, tx, "entries", req.ParentID)
@@ -328,7 +375,7 @@ func (s *Store) CreateEntry(ctx context.Context, actor, taskID string, req domai
 		if err := checkInlineAttachments(e.Body, e.Attachments); err != nil {
 			return e, err
 		}
-		if err := s.saveCommentOrWorklog(ctx, tx, a, req.OperationID, &task, &e, "create"); err != nil {
+		if err := s.saveCommentOrWorklog(ctx, tx, a, req, &task, &e, "create"); err != nil {
 			return e, err
 		}
 		return e, nil
@@ -346,6 +393,9 @@ func (s *Store) EditEntry(ctx context.Context, actor, id string, req domain.Entr
 		}
 		if err := expect(e.Revision, req.ExpectedRevision); err != nil {
 			return e, err
+		}
+		if req.Informational {
+			return e, domain.Fail(domain.Invalid, "an edit cannot opt out of attention")
 		}
 		if (req.Kind != "" && req.Kind != e.Kind) || (req.ParentID != "" && req.ParentID != e.ParentID) {
 			return e, domain.Fail(domain.Invalid, "kind and reply parent are immutable")
@@ -375,7 +425,7 @@ func (s *Store) EditEntry(ctx context.Context, actor, id string, req domain.Entr
 		e.Body, e.UpdatedAt = req.Body, s.timestamp()
 		e.Generation++
 		e.Revision++
-		if err := s.saveCommentOrWorklog(ctx, tx, a, req.OperationID, &task, &e, "edit"); err != nil {
+		if err := s.saveCommentOrWorklog(ctx, tx, a, req, &task, &e, "edit"); err != nil {
 			return e, err
 		}
 		return e, nil
@@ -390,6 +440,16 @@ func (s *Store) Entry(ctx context.Context, actor, id string) (domain.Entry, erro
 }
 
 func (s *Store) Entries(ctx context.Context, actor, taskID, after string, limit int) (domain.Page[domain.Entry], error) {
+	return s.entries(ctx, actor, taskID, after, limit, false)
+}
+
+// ContextEntries bounds repeated automated readiness feedback in a worker's
+// discussion snapshot. Entries and direct entry lookup keep the complete record.
+func (s *Store) ContextEntries(ctx context.Context, actor, taskID, after string, limit int) (domain.Page[domain.Entry], error) {
+	return s.entries(ctx, actor, taskID, after, limit, true)
+}
+
+func (s *Store) entries(ctx context.Context, actor, taskID, after string, limit int, compact bool) (domain.Page[domain.Entry], error) {
 	page := domain.Page[domain.Entry]{Items: []domain.Entry{}}
 	if _, err := s.actor(ctx, s.db, actor); err != nil {
 		return page, err
@@ -401,11 +461,15 @@ func (s *Store) Entries(ctx context.Context, actor, taskID, after string, limit 
 	if err != nil {
 		return page, err
 	}
-	last, err := readCursor(after, actor, "entries:"+taskID)
+	key, query := "entries:"+taskID, "SELECT data FROM entries WHERE task_id = ? AND id > ? ORDER BY id LIMIT ?"
+	if compact {
+		key, query = "context-entries:"+taskID, contextEntriesQuery
+	}
+	last, err := readCursor(after, actor, key)
 	if err != nil {
 		return page, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT data FROM entries WHERE task_id = ? AND id > ? ORDER BY id LIMIT ?", taskID, last, limit+1)
+	rows, err := s.db.QueryContext(ctx, query, taskID, last, limit+1)
 	if err != nil {
 		return page, err
 	}
@@ -415,7 +479,7 @@ func (s *Store) Entries(ctx context.Context, actor, taskID, after string, limit 
 	}
 	if len(page.Items) > limit {
 		page.Items = page.Items[:limit]
-		page.NextCursor = makeCursor(actor, "entries:"+taskID, page.Items[limit-1].ID)
+		page.NextCursor = makeCursor(actor, key, page.Items[limit-1].ID)
 	}
 	return page, nil
 }
