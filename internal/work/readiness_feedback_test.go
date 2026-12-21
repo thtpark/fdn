@@ -95,6 +95,7 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	calls := 0
 	outcome := "blocked"
 	duringReview := false
+	var respond *bool
 	engine := New(conf, "", client, state, scriptedWorkExecutor{reply: func(inv provider.Invocation) (provider.Reply, error) {
 		calls++
 		if inv.Coding {
@@ -103,6 +104,9 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 		if duringReview {
 			duringReview = false
 			comment("New evidence arrived during the review.")
+		}
+		if respond != nil {
+			return provider.Reply{Outcome: outcome, Summary: "Waiting for the budget decision.", ResponseRequested: respond}, nil
 		}
 		return provider.Reply{Outcome: outcome, Summary: "Clarify the retry budget."}, nil
 	}})
@@ -124,6 +128,8 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	}
 	comment("Use two retries.")
 	outcome = "paused"
+	fyi := false
+	respond = &fyi
 	check(true)
 	check(false)
 
@@ -144,6 +150,15 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	}
 	check(true)
 	check(false)
+
+	// The initial actionable request is still pending. None of the later
+	// status updates (including a lost acknowledgement) should wake Worker.
+	attention, err := store.Attention(ctx, worker.ID, "", 200)
+	must(err)
+	if len(attention.Items) != 1 {
+		t.Fatal("status-only feedback or replay changed actionable attention", attention)
+	}
+	respond = nil
 
 	// A specification edit and a project epoch change independently invalidate
 	// the review. Concurrent input arriving before our comment remains unread.

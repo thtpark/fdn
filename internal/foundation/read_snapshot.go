@@ -3,7 +3,7 @@ package foundation
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"database/sql/driver"
 )
 
 // database.Open uses immediate write transactions. Explicit deferred BEGIN on a
@@ -18,12 +18,23 @@ func (s *Store) readSnapshot(ctx context.Context) (*readSnapshot, error) {
 		return nil, err
 	}
 	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
-		return nil, errors.Join(err, conn.Close())
+		discardSnapshotConn(conn)
+		return nil, err
 	}
 	return &readSnapshot{Conn: conn}, nil
 }
 
 func (r *readSnapshot) Close() error {
-	_, err := r.Conn.ExecContext(context.Background(), "ROLLBACK")
-	return errors.Join(err, r.Conn.Close())
+	if _, err := r.Conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		discardSnapshotConn(r.Conn)
+		return err
+	}
+	return r.Conn.Close()
+}
+
+// Cancellation can race a successful BEGIN. database/sql cannot see our
+// explicit transaction, so Close alone could pool a still-open transaction.
+// Raw with ErrBadConn releases the lease and discards the underlying connection.
+func discardSnapshotConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }

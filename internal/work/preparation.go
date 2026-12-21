@@ -481,19 +481,14 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		if launch.Attention == nil || launch.Task == nil || reply.Outcome != "responded" || len(reply.Questions) != 0 {
 			return domain.Fail(domain.Provider, "attention reply must be scoped text")
 		}
-		entries, err := e.launch(ctx, "attention", launch.Task)
+		// Listing a bounded discussion again can never find a source beyond
+		// the cutoff. Resolve its exact current generation and assignment.
+		source, _, err := e.currentAttention(ctx, *launch.Attention)
 		if err != nil {
 			return err
 		}
-		var source *domain.Entry
-		for _, entry := range entries.Discussion {
-			if entry.ID == launch.Attention.EntryID {
-				copy := entry
-				source = &copy
-			}
-		}
-		if source == nil || source.Generation != launch.Attention.Generation || !domain.RelevantComment(*source, *launch.Task, e.Client.Credential.AgentID) {
-			return domain.Fail(domain.Conflict, "comment assignment, mention or generation changed during response")
+		if source.TaskID != launch.Task.ID {
+			return domain.Fail(domain.Conflict, "attention reply changed tasks")
 		}
 		body, err := conversationBody(reply)
 		if err != nil {

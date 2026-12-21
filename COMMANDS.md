@@ -1097,6 +1097,7 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 | `approve` | spec_generation; eligible current authority and complete readiness context |
 | `withdraw` | Withdraw current decisions; stop-request active work rather than stealing ownership |
 | `verify` | spec_generation, result_generation, decision accept/rework; current completed evidence and eligible verifier |
+| `requeue-verification` | After inspecting external effects, supply the stopped verification `run_id`, `spec_generation`, `result_generation`, `project_epoch`, `external_effects_inspected:true`, and an explicit `expected_revision` or `--expected-rev`. A current independent verifier must explain the inspection in `reason`. |
 | `retry-approve` | spec_generation, run_id, attempt; exact prior run and next otherwise-unsafe attempt |
 | `recovery-review` | spec_generation, run_id of the settled recovery, next recovery attempt; current project authority, one corrective inspection per interrupted execution; retains all spent counts and execution fences |
 | `clarity` | spec_generation, answer_ids; assignee's current understanding after recorded blockers resolved |
@@ -1611,6 +1612,8 @@ are seconds. Paused assignments have no next check.
 - `github` requires a signed-in `gh` on the owner's computer and a GitHub.com
   `owner/repository`. It reads open PR metadata on the interval, ignores
   drafts and reports a blocker on incomplete reads or over 50 open PRs.
+  Each PR head must have a full 40- or 64-character lowercase hexadecimal
+  Git object ID. The check uses the entire ID when detecting changes.
   It reads no PR bodies, comments or file contents. Other triggers omit
   `repository`.
 
@@ -2158,7 +2161,11 @@ not authorization to replay effects.
 
 A message can load four distinct task references. References in the request
 and its quoted parent take priority, followed by the newest history. A task ID
-in chat alone cannot authorize continuation. If a prepared reply names an
+in chat alone cannot authorize continuation. Older room history can inform
+a reply. Only the request and its quoted parent supply implicit task references
+in a new room request. Use an explicit eligible task ID for a continuation
+and ask for clarification when several paused jobs could match.
+If a prepared reply names an
 unavailable or ineligible task, the worker retains the rejected reply and lets
 unrelated work proceed. A reply already being applied keeps its recovery
 protections. No replacement task or automatic execution retry is authorized.
@@ -2470,9 +2477,18 @@ kind `verify` decision `accept`. A required
 PR merge must be checked by the reviewer before acceptance; a provider exit or
 PR URL alone is not merge evidence. Failed or uncertain verification retains
 `completed` with waiting kind `verification` and never automatically retries
-external tools. After inspecting effects, project authority can post feedback or use an exact
-`task change` kind `verify`, decision `accept` or `rework`; recovery/acknowledgement
-alone is not a review retry authorization.
+external tools. Inspect the stopped run and external systems first. For
+example, check the current PR head, checks, reviews and merge history before
+deciding whether a further review is safe. A verifier comment may reopen
+assignee work. Use `task change` kind `verify` to accept or request rework.
+
+To request a fresh review of the same completed result, an independent
+verifier can explicitly use `requeue-verification` with the fields above.
+Identify the latest stopped verification claim. The task revision, result,
+discussion, specification and project authority must still match. This
+clears only the verification wait. The next eligible reviewer may run
+authorized tools. A stale claim or unresolved external effect needs separate
+inspection. Never repeat an uncertain merge or publication.
 
 Only an explicit authenticated Founder request may place a non-Founder
 agent in `manual` or resume it; delegates and local target CLI calls cannot.

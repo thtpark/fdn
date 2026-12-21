@@ -600,6 +600,9 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		if err := a.metadata(&req.Command); err != nil {
 			return nil, err
 		}
+		if req.Kind == "requeue-verification" && req.ExpectedRevision < 1 {
+			return nil, domain.Fail(domain.Invalid, "requeue-verification requires the inspected task's explicit expected_revision or --expected-rev")
+		}
 		raw, err := a.write(ctx, r, api.Path("tasks", id, "change"), req, api.Path("tasks", id))
 		if err == nil && (req.Kind == "assign" || req.Kind == "approve") {
 			a.warnTaskAssigneeState(ctx, r, raw)

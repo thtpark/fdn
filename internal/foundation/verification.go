@@ -5,9 +5,53 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
+
+// requeueVerification clears only the hold on an inspected result. The usual
+// independent claim, workspace and acceptance checks still govern the review.
+func requeueVerification(ctx context.Context, tx *sql.Tx, a domain.Agent, p domain.Project, t *domain.Task, req domain.TaskChange) error {
+	if a.ID == t.AssigneeID || !eligibleApprover(a, p, *t, true) {
+		return domain.Fail(domain.Denied, "only a current independent project verifier may requeue a review")
+	}
+	if !req.EffectsInspected || req.RunID == "" {
+		return domain.Fail(domain.Invalid, "identify the stopped verification run and confirm inspection of its external effects")
+	}
+	if req.ProjectEpoch != p.Epoch || req.SpecGeneration != t.SpecGeneration || req.ResultGeneration != t.ResultGeneration {
+		return domain.Fail(domain.Conflict, "project authority, specification or result changed")
+	}
+	if t.Status != domain.Completed || t.Repetitive || t.Waiting == nil || t.Waiting.Kind != "verification" ||
+		t.ActiveRun != nil || t.UnsafeRetry || t.RetryApproval != nil || t.Verification != nil ||
+		t.Result == nil || t.Result.SpecGeneration != t.SpecGeneration || t.Result.RunID == "" || t.Result.RunID != t.LastRunID {
+		return domain.Fail(domain.Prerequisite, "requires an unverified completed result held only for stopped verification")
+	}
+	// LastRunID identifies execution, not verification. Claims insert one row
+	// and reports update it in place. Use claim order even for same-second
+	// reviews of the same result, including holds from before this command.
+	var latest string
+	err := tx.QueryRowContext(ctx, "SELECT id FROM runs WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", t.ID).Scan(&latest)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && latest != req.RunID) {
+		return domain.Fail(domain.Conflict, "the requested run is not the latest claim on this task")
+	}
+	if err != nil {
+		return err
+	}
+	run, err := get[domain.Run](ctx, tx, "runs", latest)
+	if err != nil {
+		return err
+	}
+	if run.ID != req.RunID || run.TaskID != t.ID || run.Kind != domain.VerificationRun ||
+		run.SpecGeneration != t.SpecGeneration || run.ResultGeneration != t.ResultGeneration ||
+		run.ProjectEpoch != p.Epoch || run.DiscussionGeneration != t.DiscussionGeneration ||
+		run.FinishedAt <= 0 || run.FinishedAt > t.Waiting.Since || run.Decision != "" ||
+		!slices.Contains([]string{"paused", "failed", "interrupted", "stopped"}, run.State) {
+		return domain.Fail(domain.Prerequisite, "the stopped review must match the current result, project authority and discussion")
+	}
+	t.Waiting = nil
+	return nil
+}
 
 func (s *Store) reportVerification(ctx context.Context, tx *sql.Tx, a domain.Agent, t domain.Task, run domain.Run, req domain.ReportRequest) (domain.ReportOutcome, error) {
 	var outcome domain.ReportOutcome

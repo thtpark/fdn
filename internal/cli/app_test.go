@@ -36,6 +36,18 @@ func invoke(t *testing.T, role string, args []string, input any) (api.Envelope, 
 	return envelope, code
 }
 
+func TestRequeueVerificationRequiresInspectedRevisionBeforeTransport(t *testing.T) {
+	a := app{operation: domain.NewID("op"), in: strings.NewReader(`{
+		"kind":"requeue-verification","reason":"Verified no external writes.",
+		"run_id":"run_fixture","project_epoch":2,"spec_generation":1,
+		"result_generation":1,"external_effects_inspected":true
+	}`)}
+	_, err := a.taskCommand(context.Background(), nil, []string{"change", domain.NewID("task"), "--input", "-"})
+	if err == nil || domain.AsFault(err).Code != domain.Invalid || !strings.Contains(err.Error(), "expected_revision") {
+		t.Fatalf("requeue must reject missing expected_revision before fetching a newer revision: %v", err)
+	}
+}
+
 func TestEveryCLILeafHasOfflineHelp(t *testing.T) {
 	for _, role := range []string{"agent", "foundation", "service"} {
 		for _, command := range commands(role) {

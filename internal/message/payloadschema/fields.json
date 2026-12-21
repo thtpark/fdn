@@ -1714,6 +1714,10 @@
       "id": 2,
       "name": "expected_revision"
     },
+    "Informational": {
+      "id": 7,
+      "name": "informational"
+    },
     "Kind": {
       "id": 3,
       "name": "kind"
@@ -6966,6 +6970,10 @@
       "id": 6,
       "name": "description"
     },
+    "EffectsInspected": {
+      "id": 34,
+      "name": "external_effects_inspected"
+    },
     "ExpectedRevision": {
       "id": 2,
       "name": "expected_revision"
@@ -7001,6 +7009,10 @@
     "Priority": {
       "id": 8,
       "name": "priority"
+    },
+    "ProjectEpoch": {
+      "id": 33,
+      "name": "project_epoch"
     },
     "Provider": {
       "id": 12,
