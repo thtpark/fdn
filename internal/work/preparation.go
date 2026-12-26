@@ -59,6 +59,11 @@ func (e *Engine) prepareTask(ctx context.Context, c config.Worker, task domain.T
 	if project.Archived {
 		return false, domain.Fail(domain.Prerequisite, "project is archived")
 	}
+	// A comment may already need a reply even if the assignee has not yet
+	// filed a wait. Skip preparation and leave attention processing available.
+	if domain.HasOpenQuestions(launch.Discussion) {
+		return false, errors.Join(domain.Fail(domain.Prerequisite, "awaiting a reply in the task discussion"), e.waitingActivity(ctx, "clarification"))
+	}
 	ready := task.Readiness != nil && task.Readiness.SpecGeneration == task.SpecGeneration && task.Readiness.ProjectEpoch == project.Epoch
 	if task.Waiting != nil {
 		switch task.Waiting.Kind {
@@ -153,17 +158,25 @@ func clarificationReview(task domain.Task, entries []domain.Entry) clarification
 		return review
 	}
 	review.Required = true
-	for _, question := range task.Waiting.QuestionIDs {
-		answers := []string{}
-		for _, entry := range entries {
-			if entry.TaskID == task.ID && entry.Kind == "comment" && entry.ParentID == question &&
-				slices.Contains(task.Waiting.RequestedIDs, entry.AuthorID) {
-				answers = append(answers, entry.ID)
-			}
+	questions := make(map[string]domain.Entry, len(task.Waiting.QuestionIDs))
+	for _, questionID := range task.Waiting.QuestionIDs {
+		review.AnswersByQuestion[questionID] = []string{}
+	}
+	for _, entry := range entries {
+		if _, waiting := review.AnswersByQuestion[entry.ID]; waiting && entry.TaskID == task.ID {
+			questions[entry.ID] = entry
 		}
-		review.AnswersByQuestion[question] = answers
-		if len(answers) == 0 {
-			review.MissingQuestionIDs = append(review.MissingQuestionIDs, question)
+	}
+	// RequestedIDs is the union across questions. A reply from someone
+	// addressed only on another question cannot settle this one.
+	for _, reply := range entries {
+		if q, ok := questions[reply.ParentID]; ok && domain.AnswersQuestion(q, reply) && slices.Contains(task.Waiting.RequestedIDs, reply.AuthorID) {
+			review.AnswersByQuestion[q.ID] = append(review.AnswersByQuestion[q.ID], reply.ID)
+		}
+	}
+	for _, questionID := range task.Waiting.QuestionIDs {
+		if len(review.AnswersByQuestion[questionID]) == 0 {
+			review.MissingQuestionIDs = append(review.MissingQuestionIDs, questionID)
 		}
 	}
 	return review

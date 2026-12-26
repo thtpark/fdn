@@ -96,6 +96,32 @@ func TestDelegatePromptsUseNotesWithinExistingAuthority(t *testing.T) {
 	}
 }
 
+func TestTaskClarificationPromptSeparatesCommentsAndReports(t *testing.T) {
+	for _, phase := range []string{"scope", "acceptance", "preflight", "task-triage", "task-readiness", domain.ExecutionRun, domain.VerificationRun} {
+		data, err := json.Marshal(Launch{Phase: phase, Task: &domain.Task{ID: "task_plan"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := invocationPrompt(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(prompt, "sends the Founder a direct notification") {
+			t.Errorf("%s requests duplicate private delivery", phase)
+		}
+		for _, fragment := range []string{"affected task's comments", "structured questions", "link to existing task questions", "General priority questions", "protected help"} {
+			if !strings.Contains(prompt, fragment) {
+				t.Errorf("%s omitted %q", phase, fragment)
+			}
+		}
+		if phase == "task-triage" || phase == "task-readiness" {
+			if !strings.Contains(prompt, "Never move it to todo or approve readiness with an unanswered question") {
+				t.Errorf("missing delegate discussion rule for %s", phase)
+			}
+		}
+	}
+}
+
 func TestWebInvestigationPromptsSeparateWebsiteSignInFromProtectedAuthentication(t *testing.T) {
 	for _, phase := range []string{"message", "attention", domain.ExecutionRun, domain.VerificationRun} {
 		launch := Launch{Phase: phase, Message: &domain.Message{

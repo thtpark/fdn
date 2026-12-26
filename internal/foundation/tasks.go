@@ -37,6 +37,9 @@ func validateContent(t domain.Task, requireSpec bool) error {
 }
 
 func (s *Store) saveTask(ctx context.Context, tx *sql.Tx, t *domain.Task, actor, action string, reasons ...string) error {
+	if err := checkDiscussion(ctx, tx, *t, action); err != nil {
+		return err
+	}
 	t.Revision++
 	t.UpdatedAt = s.timestamp()
 	data, err := encode(t)

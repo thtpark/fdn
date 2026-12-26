@@ -40,12 +40,11 @@ authority and independent review. See [commands](../../../COMMANDS.md#standing-r
 2. Read `task show TASK`, project/parent, `discussion list TASK`, `task history
    TASK`, `task runs TASK`, `task run RUN`, and `note context --project PROJECT`
    (reviewers use own notes; refresh per call, never in-flight/retained journals/fences).
-   Apply these notes to routine decisions and escalation. A delegate may ask
-   Founder on the task at triage or readiness, or while pausing verification.
-   After a direct reply, the reviewer inspects effects and decides explicitly;
-   replies grant no permission. Continue unrelated work. Capture recurring
-   guidance in authorized company, project or agent notes. Use recurring tasks
-   for periodic checks; notes alone schedule no work.
+   Apply notes to decisions. At triage, readiness or paused verification,
+   ask Founder in task comments. After a reply inspect effects and decide
+   explicitly. Replies grant no permission. Continue unrelated work. Record
+   guidance in authorized notes. Use recurring tasks for scheduled reports.
+   Notes alone do not schedule work.
    Mentions never assign; Founder/delegates assign and pin provider/model.
 3. Use `task create` / `task change` (see COMMANDS.md). Self-healing,
    self-improvement (`project_foundation`) and internal tools start with
@@ -56,8 +55,9 @@ authority and independent review. See [commands](../../../COMMANDS.md#standing-r
    disabled binding.
 5. Review scope and acceptance/risk separately; ask only decision-changing
    questions naming active respondents via `@{NAME}` or `@{AGENT_ID}` (use ID if
-   ambiguous). Record waiting IDs, incorporate actual replies into task text,
-   re-review, and obtain independent eligible signoff on the changed spec.
+   ambiguous). Record waiting IDs. Resolve every open thread before To Do.
+   Incorporate answers into task text, re-review and get independent eligible
+   signoff on changed specs.
 
 ### Shared guidance, files and publications
 

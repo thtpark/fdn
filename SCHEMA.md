@@ -849,10 +849,23 @@ No database migration or mention backfill is performed.
 The server marks each immutable Founder question with `review.decision=direction`
 and addresses it to the Founder. A verification question also identifies
 its run and result. Only the addressed recipient gets attention for the
-question, even if the task changes hands. The first direct answer clears
-the question. The answer, its edits and further direct replies from that
-Founder remain visible as guidance without authorizing work or rework.
+question, even if the task changes hands. The comment is the request. The
+server does not copy it into a private message. A pending readiness question
+returns the task to draft and retains its assignment. The first direct
+answer in the comment thread clears the direction wait. The answer, its
+edits and further direct replies from that Founder remain visible as
+guidance without authorizing work or rework.
 For verification, the hold retains the question ID for explicit inspection.
+
+Before promotion to To Do, approval, claim or recurrence generation, the
+server checks the current discussion for unresolved questions. Explicit
+waits apply even without punctuation. For ordinary comments, the server
+looks for a question mark with a mention or a question at the end of an
+unaddressed comment, including a follow-up. Quoted examples, code and URL
+query strings are excluded. Acknowledging a mention or sending a private
+message cannot resolve a comment. An answer must be a reply to that comment
+from an addressed respondent or, for an unaddressed question, another
+participant. Reviewers still assess whether the reply resolves the issue.
 
 A blocked or paused readiness reviewer can explicitly return
 `response_requested:false` for a status update requiring no action.

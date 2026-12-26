@@ -298,8 +298,9 @@ func TestVerificationDirectionPreservesInspectionHold(t *testing.T) {
 		}
 		id = paused.Task.Waiting.QuestionIDs[0]
 	}
-	if inbox, err := f.s.Inbox(ctx, f.founder.ID, "", 100, false); err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, id) {
-		t.Fatalf("missing or duplicate notice: %+v %v", inbox, err)
+	assertNoDirectionDM(t, f)
+	if attention, err := f.s.Attention(ctx, f.founder.ID, "", 100); err != nil || len(attention.Items) != 1 || attention.Items[0].EntryID != id {
+		t.Fatalf("missing or duplicate task mention: %+v %v", attention, err)
 	}
 	answer, err := f.s.CreateEntry(ctx, f.founder.ID, task.ID, domain.EntryRequest{Command: op(), Kind: "comment", ParentID: id, Body: "Preserve all existing records."})
 	if err != nil {

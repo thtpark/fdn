@@ -7,6 +7,14 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
+func assertNoDirectionDM(t *testing.T, f *fixture) {
+	t.Helper()
+	messages, err := f.s.Inbox(t.Context(), f.founder.ID, "", 10, false)
+	if err != nil || len(messages.Items) != 0 {
+		t.Fatalf("expected only a task mention for Founder, got %d inbox messages, err %v", len(messages.Items), err)
+	}
+}
+
 func TestDirectionQuestionStaysWithFounderAcrossAssignments(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
@@ -32,6 +40,7 @@ func TestDirectionQuestionStaysWithFounderAcrossAssignments(t *testing.T) {
 	}
 	checkInbox(f.founder.ID, question.ID)
 	checkInbox(f.worker.ID)
+	assertNoDirectionDM(t, f)
 	answer, err := f.s.CreateEntry(ctx, f.founder.ID, task.ID, domain.EntryRequest{
 		Command: op(), Kind: "comment", ParentID: question.ID, Body: "Keep existing records.",
 	})
@@ -74,6 +83,7 @@ func TestVerificationDirectionFollowUpsAndDiscussionFence(t *testing.T) {
 				t.Fatal("missing verification question", err)
 			}
 			question := paused.Task.Waiting.QuestionIDs[0]
+			assertNoDirectionDM(t, f)
 			post := func(actor, parent, body string) domain.Entry {
 				t.Helper()
 				entry, err := f.s.CreateEntry(ctx, actor, task.ID, domain.EntryRequest{Command: op(), Kind: "comment", ParentID: parent, Body: body})

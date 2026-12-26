@@ -145,6 +145,9 @@ func (s *Store) prepareCommentFeedback(ctx context.Context, tx *sql.Tx, a domain
 			return false, nil
 		}
 	}
+	if open, err := hasOpenQuestions(ctx, tx, *task); err != nil || open {
+		return false, err
+	}
 	if _, err := activeIdentitySubject(ctx, tx, task.AssigneeID); err != nil {
 		var fault *domain.Fault
 		if errors.As(err, &fault) && (fault.Code == domain.Denied || fault.Code == domain.NotFound) {
@@ -182,7 +185,7 @@ func (s *Store) prepareCommentFeedback(ctx context.Context, tx *sql.Tx, a domain
 }
 
 // A delegate can stop one review for direction. The server selects the recipient
-// and commits the question, wait and notification in the same operation.
+// and commits the question, task mention and wait in the same operation.
 func (s *Store) askFounder(ctx context.Context, tx *sql.Tx, a domain.Agent, p domain.Project, t domain.Task, req domain.TaskChange) (domain.Task, error) {
 	if a.Founder || !slices.Contains(p.Delegates, a.ID) || a.ID == t.AssigneeID || p.ID == domain.AdhocProjectID {
 		return t, domain.Fail(domain.Denied, "a current independent project delegate is required")
@@ -197,6 +200,9 @@ func (s *Store) askFounder(ctx context.Context, tx *sql.Tx, a domain.Agent, p do
 	if t.Status == domain.Todo && !eligibleApprover(a, p, t, false) {
 		return t, domain.Fail(domain.Denied, "current readiness reviewer required")
 	}
+	// Keep the assignment but return pending readiness to triage. The reply
+	// provides context for a fresh review, never an implicit TODO transition.
+	t.Status = domain.Draft
 	return s.publishDirection(ctx, tx, a, t, "", req.Reason)
 }
 
@@ -222,22 +228,11 @@ func (s *Store) publishDirection(ctx context.Context, tx *sql.Tx, a domain.Agent
 	if err := s.persistEntryWithTask(ctx, tx, &question, &t, a.ID, "create", "ask-founder"); err != nil {
 		return t, err
 	}
-	notice := body + "\n\nPlease reply to @" + question.ID + " on @" + t.ID + " so I can review your direction."
-	if err := s.directionNotice(ctx, tx, a.ID, founder.ID, notice); err != nil {
-		return t, err
-	}
 	return get[domain.Task](ctx, tx, "tasks", t.ID)
 }
 
-// Service notices identify the discussion and never start an automatic
-// conversation, re-run tools or delegate authority.
-func (s *Store) directionNotice(ctx context.Context, tx *sql.Tx, from, to, body string) error {
-	id := domain.NewOrderedID("message")
-	_, err := insertMessage(ctx, tx, domain.Message{ID: id, ThreadID: id, SenderID: from, RecipientID: to, Body: body,
-		Origin: "service", Kind: "direct", State: "pending", CreatedAt: s.timestamp(), Revision: 1})
-	return err
-}
-
+// The reviewer may no longer own the task. Notify them of an answer without
+// copying the question or response into a private conversation.
 func (s *Store) notifyVerifier(ctx context.Context, tx *sql.Tx, task domain.Task, question, answer domain.Entry) error {
 	project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
 	if err != nil {
@@ -254,7 +249,10 @@ func (s *Store) notifyVerifier(ctx context.Context, tx *sql.Tx, task domain.Task
 		return nil
 	}
 	notice := "Founder replied at @" + answer.ID + " on @" + task.ID + ". Check the current result against the agreed criteria. Inspect the prior review, discussion and external effects before accepting, requesting rework or using requeue-verification for a fresh review. Do not repeat an uncertain action."
-	return s.directionNotice(ctx, tx, answer.AuthorID, reviewer.ID, notice)
+	id := domain.NewOrderedID("message")
+	_, err = insertMessage(ctx, tx, domain.Message{ID: id, ThreadID: id, SenderID: answer.AuthorID, RecipientID: reviewer.ID, Body: notice,
+		Origin: "service", Kind: "direct", State: "pending", CreatedAt: s.timestamp(), Revision: 1})
+	return err
 }
 
 // Only the independent reviewer's explicit status update can opt out of
@@ -334,6 +332,11 @@ func (s *Store) saveCommentOrWorklog(ctx context.Context, tx *sql.Tx, a domain.A
 				}
 			}
 			return s.persistEntryWithTask(ctx, tx, entry, task, a.ID, action, "founder-reply")
+		}
+		// Asking or answering a question is not a rework request. In particular
+		// do not reopen a completed task or grant readiness through a reply.
+		if entry.IsDiscussionQuestion() || parent.IsDiscussionQuestion() {
+			return s.persistEntryWithTask(ctx, tx, entry, task, a.ID, action, taskAction)
 		}
 		resumed, err := s.prepareCommentFeedback(ctx, tx, a, req.OperationID, task, entry)
 		if err != nil {
@@ -577,6 +580,9 @@ func (s *Store) validateWaiting(ctx context.Context, tx *sql.Tx, task domain.Tas
 		if e.TaskID != task.ID || e.Kind != "comment" || e.AuthorID != actor {
 			return domain.Fail(domain.Invalid, "blocking questions must be this worker's comments on this task")
 		}
+		if !slices.ContainsFunc(e.Mentions, func(id string) bool { return slices.Contains(waiting.RequestedIDs, id) }) {
+			return domain.Fail(domain.Invalid, "each blocking question must mention a requested respondent")
+		}
 		mentioned = append(mentioned, e.Mentions...)
 	}
 	for _, id := range waiting.RequestedIDs {
@@ -587,7 +593,7 @@ func (s *Store) validateWaiting(ctx context.Context, tx *sql.Tx, task domain.Tas
 			return domain.Fail(domain.Invalid, "every requested respondent must be literally mentioned in a blocking question")
 		}
 	}
-	return nil
+	return preserveClarification(ctx, tx, task, waiting)
 }
 
 func (s *Store) validateAnswers(ctx context.Context, tx *sql.Tx, task domain.Task, ids []string) error {
@@ -602,6 +608,22 @@ func (s *Store) validateAnswers(ctx context.Context, tx *sql.Tx, task domain.Tas
 		}
 		if e.TaskID != task.ID || e.Kind != "comment" || !slices.Contains(task.Waiting.RequestedIDs, e.AuthorID) || !slices.Contains(task.Waiting.QuestionIDs, e.ParentID) {
 			return domain.Fail(domain.Prerequisite, "answer must be a current reply from a requested respondent to a blocking question")
+		}
+		question, err := get[domain.Entry](ctx, tx, "entries", e.ParentID)
+		if err != nil {
+			return err
+		}
+		if len(question.Mentions) == 0 || !domain.AnswersQuestion(question, e) {
+			return domain.Fail(domain.Prerequisite, "each answer must come from a respondent named on that question")
+		}
+		if question.Generation > 1 && question.UpdatedAt == e.UpdatedAt {
+			var current bool
+			if err := tx.QueryRowContext(ctx, "SELECT (SELECT max(sequence) FROM histories WHERE source_id=?) > (SELECT max(sequence) FROM histories WHERE source_id=?)", e.ID, question.ID).Scan(&current); err != nil {
+				return err
+			}
+			if !current {
+				return domain.Fail(domain.Prerequisite, "this answer predates the edited question")
+			}
 		}
 		if _, err := activeIdentitySubject(ctx, tx, e.AuthorID); err != nil {
 			return err

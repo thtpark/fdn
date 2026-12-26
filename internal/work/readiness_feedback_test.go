@@ -60,10 +60,11 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	}
 	change(domain.TaskChange{Kind: "assign", AgentID: worker.ID})
 	change(domain.TaskChange{Kind: "status", Status: domain.Todo})
-	comment := func(body string) {
+	comment := func(body string) domain.Entry {
 		t.Helper()
-		_, err := store.CreateEntry(ctx, worker.ID, task.ID, domain.EntryRequest{Command: domain.Command{OperationID: domain.NewID("feedback")}, Kind: "comment", Body: body})
+		entry, err := store.CreateEntry(ctx, worker.ID, task.ID, domain.EntryRequest{Command: domain.Command{OperationID: domain.NewID("feedback")}, Kind: "comment", Body: body})
 		must(err)
+		return entry
 	}
 
 	srv, err := api.NewAuthenticated(store, nil, func(r *http.Request) (domain.Agent, error) { return testidentity.Authenticate(store, r) })
@@ -133,9 +134,16 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	check(true)
 	check(false)
 
+	// A new question suspends review until its thread gets an answer.
+	question := comment("Do we also need a timeout?")
+	check(false)
+	answer, err := store.CreateEntry(ctx, founder.ID, task.ID, domain.EntryRequest{
+		Command: domain.Command{OperationID: domain.NewID("answer")}, Kind: "comment",
+		ParentID: question.ID, Body: "Yes, specify a timeout.",
+	})
+	must(err)
 	// The response is lost after the server accepts our feedback. Another
 	// author updates the task before the exact journal is replayed.
-	comment("Do we also need a timeout?")
 	loseAck.Store(true)
 	_, _, err = engine.delegateStep(ctx, conf, false, reviewer)
 	if err == nil || loseAck.Load() || calls != 3 {
@@ -151,11 +159,11 @@ func TestDelegateReadinessOnlyRechecksNewInput(t *testing.T) {
 	check(true)
 	check(false)
 
-	// The initial actionable request is still pending. None of the later
-	// status updates (including a lost acknowledgement) should wake Worker.
+	// Only the initial actionable request and the Founder's actual reply
+	// should wake Worker, never a status update or its replay.
 	attention, err := store.Attention(ctx, worker.ID, "", 200)
 	must(err)
-	if len(attention.Items) != 1 {
+	if len(attention.Items) != 2 || (attention.Items[0].EntryID != answer.ID && attention.Items[1].EntryID != answer.ID) {
 		t.Fatal("status-only feedback or replay changed actionable attention", attention)
 	}
 	respond = nil

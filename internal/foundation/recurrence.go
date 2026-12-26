@@ -395,6 +395,15 @@ AND status NOT IN ('done','wont-do','cancelled') ORDER BY id LIMIT 1`, parent.ID
 		return status, nil
 	}
 
+	// Older templates may have recorded clarity before comment questions
+	// were checked. Inspect only a due, otherwise eligible parent's own thread.
+	if open, err := hasOpenQuestions(ctx, q, parent); err != nil {
+		return status, err
+	} else if open {
+		status.BlockedCode = "waiting"
+		status.BlockedReason = "the recurring task has unanswered questions in its discussion"
+		return status, nil
+	}
 	status.Eligible = true
 	return status, nil
 }
