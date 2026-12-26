@@ -356,6 +356,13 @@ func (s *Store) applyRunFeedback(ctx context.Context, tx *sql.Tx, project domain
 	if !completed || t.Result == nil || t.ArchivedAt != 0 || project.Archived || t.Repetitive || t.AssigneeID == "" {
 		return clearPending()
 	}
+	// Keep the result and clear transient feedback instead of failing the
+	// worker's final report or reopening execution during an open discussion.
+	if open, err := hasOpenQuestions(ctx, tx, *t); err != nil {
+		return err
+	} else if open {
+		return clearPending()
+	}
 	if _, err := activeIdentitySubject(ctx, tx, t.AssigneeID); err != nil {
 		var fault *domain.Fault
 		if errors.As(err, &fault) && (fault.Code == domain.Denied || fault.Code == domain.NotFound) {

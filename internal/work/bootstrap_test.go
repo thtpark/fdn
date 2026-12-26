@@ -27,11 +27,27 @@ func clarificationFixture() Launch {
 		Waiting: &domain.Waiting{Kind: "clarification", QuestionIDs: []string{"question_one", "question_two"},
 			RequestedIDs: []string{"agent_founder"}}}
 	return Launch{Phase: "preflight", Task: &task, Discussion: []domain.Entry{
-		{ID: "answer_one", TaskID: task.ID, Kind: "comment", ParentID: "question_one", AuthorID: "agent_founder"},
-		{ID: "answer_two", TaskID: task.ID, Kind: "comment", ParentID: "question_two", AuthorID: "agent_founder"},
-		{ID: "foreign", TaskID: "task_other", Kind: "comment", ParentID: "question_two", AuthorID: "agent_founder"},
-		{ID: "wrong_actor", TaskID: task.ID, Kind: "comment", ParentID: "question_two", AuthorID: "agent_other"},
+		{ID: "question_one", TaskID: task.ID, Kind: "comment", AuthorID: "agent_worker", Mentions: []string{"agent_founder"}, Body: "Target date?"},
+		{ID: "question_two", TaskID: task.ID, Kind: "comment", AuthorID: "agent_worker", Mentions: []string{"agent_founder"}, Body: "Which build?"},
+		{ID: "answer_one", TaskID: task.ID, Kind: "comment", ParentID: "question_one", AuthorID: "agent_founder", Body: "Friday."},
+		{ID: "answer_two", TaskID: task.ID, Kind: "comment", ParentID: "question_two", AuthorID: "agent_founder", Body: "Current build."},
+		{ID: "foreign", TaskID: "task_other", Kind: "comment", ParentID: "question_two", AuthorID: "agent_founder", Body: "Another build."},
+		{ID: "wrong_actor", TaskID: task.ID, Kind: "comment", ParentID: "question_two", AuthorID: "agent_other", Body: "Previous build."},
 	}}
+}
+
+func TestPreparationRequiresTheRespondentForEachQuestion(t *testing.T) {
+	launch := clarificationFixture()
+	launch.Task.Waiting.RequestedIDs = append(launch.Task.Waiting.RequestedIDs, "agent_delegate")
+	launch.Discussion[1].Mentions = []string{"agent_delegate"}
+	review := clarificationReview(*launch.Task, launch.Discussion)
+	if !slices.Equal(review.MissingQuestionIDs, []string{"question_two"}) || len(review.AnswersByQuestion["question_two"]) != 0 {
+		t.Fatal("an answer from a different question's respondent cleared the second question", review)
+	}
+	launch.Discussion[3].AuthorID = "agent_delegate"
+	if !hasAnswers(*launch.Task, launch.Discussion) {
+		t.Fatal("missing the second question's intended respondent")
+	}
 }
 
 func TestPreparationUsesActualCurrentAnswerReferencesBeforeEffects(t *testing.T) {

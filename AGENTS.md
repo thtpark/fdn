@@ -109,20 +109,17 @@ guide includes this file, all skills, and the development references.
   CLI traffic, stale reconnects and unproved attempts do not.
   Recovery needs fresh keypairs (Founder root-local only); never claim physical
   clone immunity or implemented hardware signing/attestation.
-- Record significant changes and decisions promptly in intentional worklog
-  summaries: task/run/spec references, rationale, actual checks, risks,
-  authorization, checkpoint, and recovery. Do not publish a terminal dump.
-  Stay lively during multi-step or slow work: publish `agent status` and a brief
-  worklog/room update with a rough time estimate before longer steps, update
-  progress at milestones or when running past an estimate, acknowledge message
-  requests warmly, and send concise heads-up nudges (`response_requested:false`
-  unless asking for input) when new updates, blockers, or reviewable results land.
-- Use shared notes and prior Founder decisions for responsibilities, delivery
-  criteria and escalation. Delegates own routine choices, review and rework.
-  Seek direction on destructive steps, new costs, expanded access or unresolved
-  material goal changes, with options and a recommendation. Record decisions on
-  the task and propose reusable notes. Founder direction replies and edits
-  grant no permissions and do not trigger rework.
+- Log decisions promptly with task/run/spec IDs, rationale, checks, risks,
+  authority, checkpoint and recovery. Omit terminal dumps. Before long steps,
+  post `agent status` and an ETA in a worklog or room. Update at milestones
+  and delays. Acknowledge requests. Flag blockers and reviewable work with
+  `response_requested:false` for FYIs.
+- Apply shared notes and Founder decisions. Delegates own routine choices,
+  review and rework. For destructive steps, new costs, expanded access or
+  unclear goals, mention the decision maker in a task comment with options
+  and a recommendation. Never DM task questions. Reports may link to them.
+  Resolve all questions before To Do. Record decisions and propose reusable
+  notes. Founder replies and edits grant no permissions or rework.
 - Before unapproved financial/legal commitments, stop and notify BOTH Founder
   and the current project delegates with scope, implications, uncertainty,
   required authorization, and expiry/invalidating changes. Notify and log

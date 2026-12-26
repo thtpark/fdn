@@ -186,6 +186,17 @@ func pendingDirection(task domain.Task, entryID string) bool {
 	return w != nil && w.Kind == "direction" && slices.Contains(w.QuestionIDs, entryID)
 }
 
+// A Founder mention can be an ordinary update. Reserve only questions for
+// the human, including structured clarifications without a question mark.
+func founderQuestion(me domain.Agent, task domain.Task, entry domain.Entry) bool {
+	if !me.Founder || !slices.Contains(entry.Mentions, me.ID) {
+		return false
+	}
+	w := task.Waiting
+	return entry.IsDiscussionQuestion() || (w != nil && w.Kind == "clarification" &&
+		slices.Contains(w.QuestionIDs, entry.ID) && slices.Contains(w.RequestedIDs, me.ID))
+}
+
 func (e *Engine) currentAttention(ctx context.Context, item domain.Attention) (domain.Entry, domain.Task, error) {
 	entry, err := api.Call[domain.Entry](ctx, e.Client, "GET", api.Path("entries", item.EntryID), nil)
 	if err != nil {
@@ -256,6 +267,11 @@ func (e *Engine) attention(ctx context.Context, c config.Worker, manual bool) (b
 			}
 			if err := e.conversationContext(ctx, &launch); err != nil {
 				return false, err
+			}
+			// conversationContext pins the exact attention entry first even
+			// when the paged discussion was too large to include it.
+			if founderQuestion(*launch.ExecutorAgent, task, launch.Discussion[0]) {
+				continue
 			}
 			_, err = e.text(ctx, c, launch, manual)
 			var fenced textResponseFenced

@@ -104,6 +104,11 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 			if err != nil {
 				return false, "", err
 			}
+			// A directed comment can predate a formal wait. Leave this task
+			// alone and review other candidates without spending a model call.
+			if domain.HasOpenQuestions(launch.Discussion) {
+				continue
+			}
 			agents, err := api.Call[[]domain.Agent](ctx, e.Client, http.MethodGet, "/v1/agents", nil)
 			if err != nil {
 				return false, "", err
@@ -147,6 +152,9 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 			launch, err := e.launch(ctx, "task-readiness", &task)
 			if err != nil {
 				return false, "", err
+			}
+			if domain.HasOpenQuestions(launch.Discussion) {
+				continue
 			}
 			_, err = e.text(ctx, c, launch, manual)
 			var fenced textResponseFenced

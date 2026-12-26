@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.87`) uses server SQL **16**, preserving
+overwritten. Current source (`0.3.88`) uses server SQL **16**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -525,8 +525,14 @@ Previous versions remain. Updates serialize with work; failed staging leaves
 the active version unchanged. Automatic checks are daily; explicit executable
 overrides are not updated. No silent fallback to another provider/model occurs.
 
-Codex's local login status is honestly reported as
-`credentials-present-unverified`, not live authentication proof. Copilot uses
+Use `agent-cli provider login --provider codex` in a human terminal or open
+the worker's protected sign-in terminal. Press Return for ChatGPT or choose
+**2** for an [OpenAI API key](COMMANDS.md#codex-account-or-api-key) when
+offered. Wait for the hidden prompt. Switching replaces the Codex profile's
+saved login. OpenAI bills API usage separately from your ChatGPT plan.
+
+Codex reports saved credentials as `credentials-present-unverified`.
+Access still depends on the provider. Copilot uses
 bounded read-only authentication/model-catalog RPC. No inference is used to
 guess prices, rank unknown model costs, or test authentication.
 

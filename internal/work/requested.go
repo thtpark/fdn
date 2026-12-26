@@ -129,6 +129,16 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 		if pendingDirection(task, item.EntryID) {
 			continue
 		}
+		// A question for the human does not need a provider sign-in.
+		if me.Founder {
+			entry, err := api.Call[domain.Entry](ctx, e.Client, "GET", api.Path("entries", item.EntryID), nil)
+			if err != nil {
+				return err
+			}
+			if founderQuestion(me, task, entry) {
+				continue
+			}
+		}
 		launches = append(launches, Launch{Task: &task, Attention: item})
 	}
 	reviews, _, err := e.verificationCandidates(ctx, me)
