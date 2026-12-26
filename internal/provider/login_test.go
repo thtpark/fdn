@@ -84,3 +84,29 @@ func TestLoginCommandProbeFailureNeverStartsLogin(t *testing.T) {
 		t.Fatal("unsupported provider started a process", err)
 	}
 }
+
+func TestCodexKeyLoginRequiresAdvertisedStdinSwitch(t *testing.T) {
+	for _, tt := range []struct {
+		name, help string
+		ok         bool
+	}{
+		{"codex", "Options:\n      --with-api-key\n          Read the API key from stdin\n      --device-auth\n", true},
+		{"codex", "Usage: codex login [--with-api-key]", true},
+		{"codex", "Options: --with-api-key  Read key from stdin", true},
+		{"codex", "--with-api-key-file", false},
+		{"codex", "This version does not support --with-api-key yet", false},
+		{"codex", "--with-api-key=VALUE", false},
+		{"codex", "--with-api-key <SECRET>", false},
+		{"codex", "--with-access-token", false},
+		{"codex", "--device-auth", false},
+		{"copilot", "--with-api-key", false},
+	} {
+		runner := &loginHelpRunner{help: tt.help}
+		c := config.DefaultWorker(t.TempDir())
+		c.ProviderPaths = map[string]string{tt.name: "/fixture/provider"}
+		plan, err := (&Manager{Config: c, Runner: runner}).PlanLogin(t.Context(), tt.name)
+		if err != nil || plan.OpenAIKey != tt.ok || len(runner.specs) != 1 || slices.Contains(plan.Args, "--with-api-key") {
+			t.Errorf("login plan for %q: %+v, %v", tt.help, plan, err)
+		}
+	}
+}

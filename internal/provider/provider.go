@@ -352,6 +352,30 @@ func (m *Manager) capture(ctx context.Context, path, dir string, args ...string)
 	return data, errors.Join(err, outputErr, diagnosticErr)
 }
 
+// Codex login status can print an API key preview on either stream. Only the
+// exit status matters. Drain each stream with the normal probe limits without
+// retaining the preview, even in a diagnostic buffer.
+type statusOutputBudget int
+
+func (b *statusOutputBudget) Write(p []byte) (int, error) {
+	if len(p) > int(*b) {
+		*b = -1
+	} else {
+		*b -= statusOutputBudget(len(p))
+	}
+	return len(p), nil
+}
+
+func (m *Manager) codexLoginStatus(ctx context.Context, path string) error {
+	stdout, stderr := statusOutputBudget(256<<10), statusOutputBudget(32<<10)
+	err := m.Runner.Run(ctx, process.Spec{Path: path, Args: []string{"login", "status"},
+		Env: process.Environment(), Stdout: &stdout, Stderr: &stderr})
+	if stdout < 0 || stderr < 0 {
+		return errors.Join(err, domain.Fail(domain.Provider, "provider login status exceeded its output limit"))
+	}
+	return err
+}
+
 func (m *Manager) compatibility(ctx context.Context, name, path string) error {
 	if name == "antigravity" {
 		return m.antigravityCompatibility(ctx, path)
@@ -465,7 +489,7 @@ func (m *Manager) checkPath(ctx context.Context, name, path string) (Health, err
 		}
 		return health, nil
 	}
-	_, err = m.capture(ctx, path, "", "login", "status")
+	err = m.codexLoginStatus(ctx, path)
 	if err == nil {
 		health.Authentication = "credentials-present-unverified"
 		health.Models, err = m.codexModels(ctx, path)

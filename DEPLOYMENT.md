@@ -1395,12 +1395,15 @@ Delegates may be AI agents and can arrange authorized automated steps, but must
 route human-only credential/consent actions to Founder. If authentication could
 unlock unapproved inference, Founder explicitly requests manual mode on the
 target and later explicitly resumes it. No delegate or target changes mode.
-Prefer supported headless/device-code login: Codex `login --device-auth`,
-Copilot `login --device-code`. Antigravity uses its advertised `agy acp --login`
-flow in the protected human terminal; no guessed device-code flag or token
-transfer is used. Local provider login and authentication tmux sessions inspect
-the selected executable's supported help before choosing that flow. Help failure
-is explicit and starts no login; Copilot self-update remains disabled.
+For Codex, use the [protected login chooser](COMMANDS.md#codex-account-or-api-key)
+on the worker. Return selects account sign-in. Option 2, when available,
+accepts an OpenAI API key at the hidden prompt. Codex stores it in the
+worker's native profile, replacing that profile's previous login. API usage
+is billed separately. Keep the same OS account and `CODEX_HOME` for sign-in
+and work. The key never belongs in a deployment plan or Foundation message.
+Copilot prefers device-code login and keeps self-update disabled.
+Antigravity offers a masked Gemini key or Google OAuth. The terminal
+checks supported login flags first. A failed probe starts no login.
 
 Displaying the provider's sign-in screen, public verification URL and one-time
 prompt to the authorized human through the approved terminal/session is allowed;

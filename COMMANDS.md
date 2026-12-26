@@ -1187,7 +1187,7 @@ project_id/task_id, and for VNC screen_id/application_id plus desktop_fallback.
 The server sends protected private notices to active Founder and current relevant
 delegates. This does not create a grant, open a viewer, launch an app or start
 login/inference. General human desktop help uses purpose terminal; headless
-provider sign-in normally uses tmux/device-code instead of VNC.
+provider sign-in normally uses the protected tmux terminal.
 
 Founder issues the matching `assistance grant` with screen_id, application_id
 and explicit desktop_fallback if the inventory reports whole-desktop scope.
@@ -2137,7 +2137,7 @@ Foundation state/configuration. Assignment alone cannot grant tools.
 | `agent-cli provider status` | `[--provider codex\|copilot\|antigravity\|local]`; bounded version/capability/auth probes without inference |
 | `agent-cli provider install` | `--provider NAME --version EXACT`; staged integrity/signature/capability checks under the shared local slot |
 | `agent-cli provider update` | `[--provider NAME]`; explicit latest resolution, retains previous version on staging failure |
-| `agent-cli provider login` | `[--provider NAME] [--gemini-api-key\|--oauth\|--clear-api-key]`; actual human TTY only; probes login help and prefers supported device-code/headless flow (or masked `GEMINI_API_KEY` / OAuth selection for `antigravity`), otherwise native login; local models need no vendor login |
+| `agent-cli provider login` | `[--provider NAME] [--openai-api-key\|--gemini-api-key\|--oauth\|--clear-api-key]`; actual human TTY only; offers supported Codex account or API key login, Copilot device code, or Antigravity key / OAuth; local models need no vendor login |
 | `agent-cli provider link` | Repair/install this account's stable codex/copilot/agy launchers and login PATH without downloading, authenticating or running a provider |
 | `agent-cli provider exec` | `--provider NAME -- NATIVE_ARGUMENTS`; resolve the active managed version, preserve native output/exit status; interactive commands require a human terminal and the shared local slot |
 | `agent-cli local-model init` | `[AGENT_ID] [--agent AGENT_ID] [--model qwen3.8:27b] [--quantized] [--quantization auto\|q4_K_M\|q8_0\|bf16] [--set-preference] [--reason REASON] [--input FILE]`; initialize Qwen 3.8 27B locally under `work.lock` or, when Founder names `AGENT_ID`, queue a 60-minute `local-model-init` `AgentOperation` so the target downloads verified runtime/weights, checks GPU VRAM or system RAM constraints, publishes `model-options` and optionally sets `agent preferences` |
@@ -2352,6 +2352,30 @@ independent. Polling, restart, replies and receipts never renew requests or prov
 authentication. A later successful readiness observation resolves the episode;
 a subsequent confirmed sign-out can create a new one. Founder must remain an
 active human-help recipient; an AI delegate is not a replacement.
+
+### Codex account or API key
+
+Run `agent-cli provider login --provider codex` in the installing user's
+terminal. A remote worker offers the same options in the authorized
+authentication terminal. Press Return or 1 for account sign-in. If the
+installed Codex advertises `login --with-api-key`, choose 2 for an OpenAI
+API key. To go straight to the hidden prompt locally, run
+
+```sh
+agent-cli provider login --provider codex --openai-api-key
+```
+
+The flag takes no key value. Never put a key in chat, notes, a task, arguments,
+JSON or a sign-in reason. The human enters it only at the hidden prompt.
+Foundation passes it to the native Codex CLI on stdin and discards the child
+output. On older Codex versions explicit key login stops before key entry.
+
+This changes the active credential for other clients using the same Codex
+profile on this computer. API use is billed separately from a ChatGPT plan.
+Confirm spending authority before enabling work. To switch back, run the
+first command and choose account sign-in. Both coding and text jobs reuse
+the saved profile. `agent-cli provider status --provider codex` checks for
+saved credentials without sending a prompt or confirming vendor access.
 
 ### Agent and task model preferences
 
