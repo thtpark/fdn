@@ -143,6 +143,16 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.88
+
+From 0.3.87, server SQL stays at 16 and the native session payload contract
+is unchanged. Upgrade the server first for recurring tasks and discussions,
+then upgrade workers for clarification handling and the protected Codex
+login chooser. Existing Codex logins remain active. A human can opt into
+separately billed API access on a worker with a compatible Codex CLI.
+See [Codex account or API key](COMMANDS.md#codex-account-or-api-key).
+For older versions, check the coordination requirements below first.
+
 ## Upgrade to 0.3.87
 
 Server SQL stays at 16. The S2 payload fingerprint changes for readiness
