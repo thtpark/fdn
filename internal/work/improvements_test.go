@@ -371,8 +371,15 @@ func TestDelegateDirectionOnlyPausesAffectedReview(t *testing.T) {
 	post(founder.ID, "", "Unrelated comment")
 	step("")
 	inbox, err := store.Inbox(ctx, founder.ID, "", 100, false)
-	if err != nil || len(inbox.Items) != 1 || !strings.Contains(inbox.Items[0].Body, q) || !strings.Contains(inbox.Items[0].Body, target.ID) || inbox.Items[0].ResponseRequest {
-		t.Fatalf("expected one linked notification: %+v %v", inbox, err)
+	if err != nil || len(inbox.Items) != 0 {
+		t.Fatalf("triage question escaped the task discussion: %+v %v", inbox, err)
+	}
+	update, err := store.SendMessage(ctx, delegate.ID, domain.MessageRequest{
+		Command: domain.Command{OperationID: "team-update"}, Origin: "ai", Kind: "direct", RecipientID: founder.ID,
+		Body: "The team is waiting for your input on @" + target.ID + ".",
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	response = accept
 	other := create("Plan a reversible change")
@@ -391,8 +398,15 @@ func TestDelegateDirectionOnlyPausesAffectedReview(t *testing.T) {
 	response = provider.Reply{Outcome: "blocked", Summary: "Cost decision", Questions: []provider.Question{{Body: "The archive costs $30 per month. Should we use existing disk instead?"}}}
 	step(target.ID)
 	pending = read()
-	if pending.Waiting == nil || pending.Status != domain.Todo || pending.Readiness != nil {
-		t.Fatal("readiness question failed to hold approval")
+	if pending.Waiting == nil || pending.Status != domain.Draft || pending.AssigneeID != worker.ID || pending.Readiness != nil {
+		t.Fatal("readiness question did not return the assigned task to discussion")
+	}
+	if len(pending.Waiting.QuestionIDs) != 1 || !slices.Equal(pending.Waiting.RequestedIDs, []string{founder.ID}) {
+		t.Fatalf("readiness question lost the Founder mention: %+v", pending.Waiting)
+	}
+	inbox, err = store.Inbox(ctx, founder.ID, "", 100, false)
+	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].ID != update.ID || !strings.Contains(inbox.Items[0].Body, target.ID) {
+		t.Fatalf("expected only the daily update in direct messages: %+v %v", inbox, err)
 	}
 	if _, err := store.ChangeTask(ctx, delegate.ID, target.ID, domain.TaskChange{Command: domain.Command{OperationID: "premature-approve", ExpectedRevision: pending.Revision}, Kind: "approve", SpecGeneration: pending.SpecGeneration, Reason: "Skip decision"}); err == nil {
 		t.Fatal("approved despite open question")
@@ -400,9 +414,11 @@ func TestDelegateDirectionOnlyPausesAffectedReview(t *testing.T) {
 	post(founder.ID, q, "Additional context on the previous decision.")
 	step("")
 	post(founder.ID, pending.Waiting.QuestionIDs[0], "Use existing disk only.")
-	if read().Readiness != nil {
-		t.Fatal("answer auto-approved work")
+	if task := read(); task.Readiness != nil || task.Status != domain.Draft || task.Waiting != nil {
+		t.Fatal("answer should reopen triage without promoting or approving work")
 	}
+	response = accept
+	step(target.ID)
 	response = provider.Reply{Outcome: "blocked", Summary: "Please document the disk capacity."}
 	step(target.ID)
 	step("") // Ordinary feedback must not trigger its own review.
@@ -411,6 +427,125 @@ func TestDelegateDirectionOnlyPausesAffectedReview(t *testing.T) {
 	step(target.ID)
 	if ready := read().Readiness; ready == nil || ready.ActorID != delegate.ID {
 		t.Fatal("delegate did not resume review")
+	}
+}
+
+func TestDelegateSkipsOpenQuestionsBeforeInvokingProvider(t *testing.T) {
+	ctx := context.Background()
+	store, founder, delegate, worker, makeEngine := newDelegateFixture(t)
+	create := func(name string) domain.Task {
+		t.Helper()
+		task, err := store.CreateTask(ctx, worker.ID, domain.TaskRequest{
+			Command: domain.Command{OperationID: domain.NewID("op")}, ProjectID: domain.FoundationProjectID,
+			Title: name, Description: "Review the capacity plan.", AcceptanceCriteria: "Document storage costs.",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	task := create("Confirm cost limit")
+	post := func(actor, parent, body string) domain.Entry {
+		t.Helper()
+		entry, err := store.CreateEntry(ctx, actor, task.ID, domain.EntryRequest{
+			Command: domain.Command{OperationID: domain.NewID("op")}, Kind: "comment", ParentID: parent, Body: body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	var calls int
+	reply := provider.Reply{Outcome: "reviewed", Summary: "Ready for assessment", Triage: &provider.TaskTriageChoice{Decision: "accept", AssigneeID: worker.ID}}
+	engine := makeEngine(delegate, scriptedWorkExecutor{reply: func(provider.Invocation) (provider.Reply, error) {
+		calls++
+		return reply, nil
+	}})
+	step := func(want string) {
+		t.Helper()
+		before := calls
+		acted, id, err := engine.delegateStep(ctx, engine.Config, false, delegate)
+		if err != nil || id != want || acted != (want != "") || (calls > before) != acted {
+			t.Fatalf("want review %q, got %q acted=%v calls=%d err=%v", want, id, acted, calls-before, err)
+		}
+	}
+	q := post(worker.ID, "", "@{Founder} What is our storage budget?")
+	post(delegate.ID, q.ID, "Try $10.")
+	post(founder.ID, "", "This is important.")
+	step("")
+	unrelated := create("Document local capacity")
+	step(unrelated.ID)
+	accept := reply
+	reply = provider.Reply{Outcome: "clear", Summary: "Proceed."}
+	step(unrelated.ID)
+	step("")
+	post(founder.ID, q.ID, "Use existing capacity.")
+	reply = accept
+	step(task.ID)
+	q = post(worker.ID, "", "@{Founder} Which location should we use?")
+	step("")
+	assigned, err := store.Task(ctx, worker.ID, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignee := makeEngine(worker, scriptedWorkExecutor{reply: func(provider.Invocation) (provider.Reply, error) {
+		t.Fatal("preparation invoked a provider despite a pending Founder question")
+		return provider.Reply{}, nil
+	}})
+	if acted, err := assignee.prepare(ctx, assignee.Config, assigned, false); acted || err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+		t.Fatalf("assignee continued while waiting for a reply: acted=%v err=%v", acted, err)
+	}
+	post(founder.ID, q.ID, "Use the secondary site.")
+	reply = provider.Reply{Outcome: "clear", Summary: "Proceed."}
+	step(task.ID)
+}
+
+func TestFounderWorkerLeavesQuestionsForHumanAndRepliesToUpdates(t *testing.T) {
+	ctx := context.Background()
+	store, founder, _, worker, makeEngine := newDelegateFixture(t)
+	task, err := store.CreateTask(ctx, worker.ID, domain.TaskRequest{
+		Command: domain.Command{OperationID: domain.NewID("op")}, ProjectID: domain.FoundationProjectID,
+		Title: "Storage plan", Description: "Choose a location.", AcceptanceCriteria: "Record a decision.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment := func(text string) domain.Entry {
+		t.Helper()
+		entry, err := store.CreateEntry(ctx, worker.ID, task.ID, domain.EntryRequest{
+			Command: domain.Command{OperationID: domain.NewID("op")}, Kind: "comment", Body: "@{Founder} " + text,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	q := comment("Which site should we use?")
+	var answered []string
+	engine := makeEngine(founder, scriptedWorkExecutor{reply: func(inv provider.Invocation) (provider.Reply, error) {
+		var launch Launch
+		_, raw, _ := cutPromptContext(inv.Prompt)
+		if err := json.Unmarshal([]byte(raw), &launch); err != nil {
+			return provider.Reply{}, err
+		}
+		answered = append(answered, launch.Attention.EntryID)
+		return provider.Reply{Outcome: "responded", Summary: "Thanks for the update."}, nil
+	}})
+	for _, manual := range []bool{false, true} {
+		if acted, err := engine.attention(ctx, engine.Config, manual); err != nil || acted || len(answered) != 0 {
+			t.Fatalf("a Founder decision reached the provider: %v %v %v", acted, err, answered)
+		}
+	}
+	update := comment("The storage estimate is available.")
+	if acted, err := engine.attention(ctx, engine.Config, true); err != nil || !acted || !slices.Equal(answered, []string{update.ID}) {
+		t.Fatalf("ordinary update lost its response: %v %v %v", acted, err, answered)
+	}
+	if page, err := store.Attention(ctx, founder.ID, "", 100); err != nil || len(page.Items) != 1 || page.Items[0].EntryID != q.ID {
+		t.Fatalf("Founder question did not stay pending: %+v %v", page, err)
+	}
+	task.Waiting = &domain.Waiting{Kind: "clarification", QuestionIDs: []string{update.ID}, RequestedIDs: []string{founder.ID}}
+	if !founderQuestion(founder, task, update) || founderQuestion(worker, task, update) {
+		t.Fatal("structured clarification lost its addressed human recipient")
 	}
 }
 

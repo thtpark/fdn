@@ -71,6 +71,9 @@ func (e *Engine) verify(ctx context.Context, c config.Worker, me domain.Agent, t
 	if task.AssigneeID == me.ID || !domain.EligibleApprover(me, *launch.Project, task, true) {
 		return domain.Fail(domain.Denied, "current independent verification authority is required")
 	}
+	if domain.HasOpenQuestions(launch.Discussion) {
+		return domain.Fail(domain.Prerequisite, "awaiting a reply in the task discussion")
+	}
 	return e.coding(ctx, c, task, launch, manual)
 }
 
