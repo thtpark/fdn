@@ -24,6 +24,7 @@ type modelCatalogRunner struct {
 	paginate        bool
 	unprovedCleanup bool
 	methods         []string
+	loginProbe      func(process.Spec) error
 }
 
 func (r *modelCatalogRunner) Run(ctx context.Context, spec process.Spec) (err error) {
@@ -35,6 +36,9 @@ func (r *modelCatalogRunner) Run(ctx context.Context, spec process.Spec) (err er
 		return (&fixtureRunner{}).Run(ctx, spec)
 	}
 	if slices.Contains(spec.Args, "login") {
+		if r.loginProbe != nil {
+			return r.loginProbe(spec)
+		}
 		return nil
 	}
 	lineMode := len(spec.Args) != 0 && spec.Args[0] == "app-server"
@@ -114,6 +118,62 @@ func (r *modelCatalogRunner) Run(ctx context.Context, spec process.Spec) (err er
 		if err != nil {
 			return err
 		}
+	}
+}
+
+func TestCodexSavedKeyReadinessKeepsStatusPrivate(t *testing.T) {
+	const preview = "PRIVATE_TEST_KEY_PREVIEW"
+	t.Setenv("OPENAI_API_KEY", preview)
+	t.Setenv("CODEX_API_KEY", preview)
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	for _, test := range []struct {
+		name           string
+		stdout, stderr string
+		probeErr       error
+	}{
+		{name: "saved key"},
+		{name: "probe failure", probeErr: errors.New(preview)},
+		{name: "stdout overflow", stdout: strings.Repeat("x", 256<<10)},
+		{name: "stderr overflow", stderr: strings.Repeat("y", 32<<10)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := config.DefaultWorker(filepath.Join(t.TempDir(), "state"))
+			cfg.ProviderPaths["codex"] = "/fixture/codex"
+			checks := 0
+			runner := &modelCatalogRunner{loginProbe: func(spec process.Spec) error {
+				checks++
+				if !slices.Equal(spec.Args, []string{"login", "status"}) || spec.Stdin != nil || spec.Terminal != nil ||
+					!slices.Contains(spec.Env, "CODEX_HOME="+home) || strings.Contains(strings.Join(spec.Env, "\n"), preview) {
+					t.Fatal("status must check the native credential store without injecting a key or starting login")
+				}
+				for _, writer := range []io.Writer{spec.Stdout, spec.Stderr} {
+					if _, ok := writer.(*statusOutputBudget); !ok {
+						t.Fatal("login status should count and discard private output")
+					}
+					_, _ = io.WriteString(writer, "Logged in using an API key - "+preview)
+				}
+				_, _ = io.WriteString(spec.Stdout, test.stdout)
+				_, _ = io.WriteString(spec.Stderr, test.stderr)
+				return test.probeErr
+			}}
+			manager := &Manager{Config: cfg, Runner: runner}
+			health, err := manager.Check(t.Context(), "codex")
+			if checks != 1 || strings.Contains(fmt.Sprint(health, err), preview) {
+				t.Fatal("status repeated login or leaked a key preview")
+			}
+			if test.probeErr != nil || test.stdout != "" || test.stderr != "" {
+				if err == nil || health.Authentication != "unknown" || len(runner.methods) != 0 {
+					t.Fatal("failed readiness probe allowed model selection")
+				}
+				return
+			}
+			if err != nil || health.Authentication != "credentials-present-unverified" ||
+				!slices.Equal(health.Models, []string{"available-model"}) ||
+				!slices.Equal(runner.methods, []string{"initialize", "initialized", "model/list"}) {
+				t.Fatal("saved-key presence should allow read-only model discovery without asserting live authentication")
+			}
+		})
 	}
 }
 

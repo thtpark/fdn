@@ -140,6 +140,8 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			}
 			usage := "see README command reference; JSON changes require a reason and current generations"
 			switch key {
+			case "provider login":
+				usage = "provider login --provider NAME [--openai-api-key | --gemini-api-key | --oauth | --clear-api-key]. For Codex choose device sign-in or, when supported, OpenAI API key. --openai-api-key opens the hidden prompt directly. Use a human terminal. Never put a key in arguments, JSON or chat."
 			case "workspace timeout":
 				usage = "workspace timeout REF --expected-seconds OLD --seconds NEW (1-86400). Local owner only. Requires an idle worker and an enabled, unchanged workspace. See workspace list for the current limit."
 			case "work recovery-inspect":
@@ -278,7 +280,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 	longRunning := tail[0] == "observe" || tail[0] == "serve" || tail[0] == "gateway" || tail[0] == "upgrade-helper" || tail[0] == "restart-helper" || tail[0] == "request-worker" || tail[0] == "software-helper" || tail[0] == "software-worker" || tail[0] == "software-recover" ||
 		(tail[0] == "upgrade" && len(tail) > 1 && tail[1] == "apply") ||
 		(tail[0] == "accounts" && len(tail) > 1 && tail[1] == "serve") || (tail[0] == "watch" && !slices.Contains(tail, "--once"))
-	if tail[0] == "cleanup" || (len(tail) > 1 && ((tail[0] == "provider" && tail[1] == "exec") || (tail[0] == "assistance" && tail[1] == "open") ||
+	if tail[0] == "cleanup" || (len(tail) > 1 && ((tail[0] == "provider" && (tail[1] == "exec" || tail[1] == "login")) || (tail[0] == "assistance" && tail[1] == "open") ||
 		(tail[0] == "local-model" && tail[1] == "init" && isLocalOnlyModelCommand(tail[1:])) ||
 		(tail[0] == "share" && (tail[1] == "open" || tail[1] == "stream")) || (tail[0] == "session" && tail[1] == "open"))) {
 		longRunning = true

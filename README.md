@@ -525,8 +525,14 @@ Previous versions remain. Updates serialize with work; failed staging leaves
 the active version unchanged. Automatic checks are daily; explicit executable
 overrides are not updated. No silent fallback to another provider/model occurs.
 
-Codex's local login status is honestly reported as
-`credentials-present-unverified`, not live authentication proof. Copilot uses
+Use `agent-cli provider login --provider codex` in a human terminal or open
+the worker's protected sign-in terminal. Press Return for ChatGPT or choose
+**2** for an [OpenAI API key](COMMANDS.md#codex-account-or-api-key) when
+offered. Wait for the hidden prompt. Switching replaces the Codex profile's
+saved login. OpenAI bills API usage separately from your ChatGPT plan.
+
+Codex reports saved credentials as `credentials-present-unverified`.
+Access still depends on the provider. Copilot uses
 bounded read-only authentication/model-catalog RPC. No inference is used to
 guess prices, rank unknown model costs, or test authentication.
 

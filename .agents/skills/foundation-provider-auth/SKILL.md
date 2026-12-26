@@ -138,12 +138,13 @@ after an upgrade without its exact supported stopped-process recovery.
    attachment still refuses JSON/captured credential UI. Send non-secret references/actions and
    live-session UTC expiry through messaging; protected authentication/permission/
    session kinds have response_requested=false. A message is not a grant or open action.
-8. Prefer headless/device-code authentication when the selected CLI supports
-   it: `codex login --device-auth`, `copilot login --device-code`. Foundation's
-   local provider-login and authentication tmux paths probe that executable's
-   `login --help`, use only its advertised device-flow flag and retain native
-   login if unsupported; never guess flags or substitute token transfer.
-   Copilot retains `--no-auto-update`. A failed capability probe starts no login.
+8. Codex offers account sign-in (Return) or an OpenAI API key (2) when
+   supported. `provider login --provider codex --openai-api-key` opens the
+   hidden prompt directly. Only the human enters a key there. Never request
+   it in messages or arguments. Switching replaces this profile's saved login.
+   API usage is billed separately. Local and protected tmux logins probe
+   `login --help` for supported flags. Older CLIs retain native login.
+   Copilot retains `--no-auto-update`. A failed probe starts no login.
    Device login can require enabling the provider/workspace's device-code
    permission; the human/admin handles that decision, not an automated consent.
    For graphical help, first `screen list`: only actual physical/virtual screens

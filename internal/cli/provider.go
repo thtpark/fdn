@@ -194,12 +194,16 @@ func (a *app) providerCommand(ctx context.Context, r *resources, args []string) 
 	fs := flag.NewFlagSet("provider", flag.ContinueOnError)
 	name := fs.String("provider", r.config.Provider, "codex, copilot, antigravity or local")
 	version := fs.String("version", "", "exact version for installation")
+	openAIKey := fs.Bool("openai-api-key", false, "prompt for an OpenAI API key in the protected terminal (Codex only)")
 	geminiAPIKey := fs.Bool("gemini-api-key", false, "prompt for GEMINI_API_KEY in the human terminal (antigravity only)")
 	oauthLogin := fs.Bool("oauth", false, "use browser/OAuth sign-in flow (antigravity only)")
 	clearAPIKey := fs.Bool("clear-api-key", false, "remove saved GEMINI_API_KEY (antigravity only)")
 	sessionAdmitted := fs.Bool("session-admitted", false, "internal flag when launched inside an admitted authentication session")
 	if err := parse(fs, args[1:]); err != nil {
 		return nil, err
+	}
+	if *openAIKey && (args[0] != "login" || *name != "codex" || *geminiAPIKey || *oauthLogin || *clearAPIKey) {
+		return nil, domain.Fail(domain.Invalid, "--openai-api-key is exclusive to provider login --provider codex")
 	}
 	manager := provider.New(r.config)
 	switch args[0] {
@@ -245,11 +249,23 @@ func (a *app) providerCommand(ctx context.Context, r *resources, args []string) 
 		if *geminiAPIKey || *oauthLogin || *clearAPIKey {
 			return nil, domain.Fail(domain.Invalid, "--gemini-api-key, --oauth, and --clear-api-key apply to --provider antigravity only")
 		}
-		path, arguments, err := manager.LoginCommand(ctx, *name)
+		plan, err := manager.PlanLogin(ctx, *name)
 		if err != nil {
 			return nil, err
 		}
-		err = (process.Native{}).Run(ctx, process.Spec{Path: path, Args: arguments, Dir: r.config.StateDir, Env: process.Environment(), Stdin: input, Stdout: output, Stderr: diagnostic, Terminal: input})
+		if *openAIKey && !plan.OpenAIKey {
+			return nil, domain.Fail(domain.Prerequisite, "this Codex CLI does not advertise login --with-api-key; update Codex to use API key login")
+		}
+		if plan.OpenAIKey {
+			key, err := promptCodexKey(ctx, input, output, *openAIKey)
+			if err != nil {
+				return nil, err
+			}
+			if key != "" {
+				return loginWithCodexKey(ctx, r, manager, plan.Path, key, output)
+			}
+		}
+		err = manager.Runner.Run(ctx, process.Spec{Path: plan.Path, Args: plan.Args, Dir: r.config.StateDir, Env: process.Environment(), Stdin: input, Stdout: output, Stderr: diagnostic, Terminal: input})
 		if err == nil {
 			publishCatalogBestEffort(ctx, r)
 		}
