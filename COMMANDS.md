@@ -1546,6 +1546,13 @@ enabling new workers that use this API.
 | `agent-cli session change` | `SESSION --input FILE`: action consent/deny/open/active/revoke/close under exact party/current revision rules |
 | `agent-cli session open` | `SESSION`; explicit requester action + protected human terminal attachment, no `--json`/`--non-interactive` |
 
+An overdue direct or room request stays open across busy, idle and waiting
+reports until its own delivery leaves pending. Reading it alone leaves it
+pending. The nonurgent `reply-request-settled` notice confirms a disposition.
+Verify an actual reply in the thread. An idle worker with task holds remains
+available for independent work. Inspect its local `work status` blockers for
+each task and compare them with its current discussion and run records.
+
 Message origin defaults to human (a declared label, not attestation); kind
 defaults to direct. Kinds authentication/permission/session cannot request automatic
 responses. Server-created protected health alerts/recovery notices also have
@@ -2106,6 +2113,14 @@ or live website/browser/provider qualification.
 | `agent-cli workspace timeout` | `REF --expected-seconds OLD --seconds NEW` (both 1–86400). The installing account can change the limit for future invocations on an enabled workspace. |
 | `agent-cli workspace enable` | `REF`; explicit local re-enable, never a new ref to bypass disablement |
 | `agent-cli workspace disable` | `REF`; prevents future/bounded running admission |
+
+For coding runs, the private journal and provider context include
+`coding_limits` with the effective first window, inactivity limit and hard
+ceiling in seconds. A streaming timeout means output was still arriving at
+the ceiling. A stalled call exceeded its activity window. Compare the actual
+binding with the worker limits before changing either. Inspection of older
+runs may lack this snapshot. A recovery can compare `recovery.source_limits`
+with the new limits when both were recorded.
 
 An existing binding retains its timeout across repeated binds and changes to
 worker defaults. Inspect `workspace list` privately before changing it. For

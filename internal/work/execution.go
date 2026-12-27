@@ -15,6 +15,37 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 )
 
+// CodingLimits is a private snapshot of the exact watchdog policy applied
+// to this invocation. Prior journals have no recorded limits.
+type CodingLimits struct {
+	FirstWindowSeconds int `json:"first_window_seconds"`
+	StallSeconds       int `json:"stall_seconds"`
+	CeilingSeconds     int `json:"ceiling_seconds"`
+}
+
+func codingLimits(initial, stall, ceiling time.Duration) *CodingLimits {
+	return &CodingLimits{
+		FirstWindowSeconds: int(min(initial, stall) / time.Second),
+		StallSeconds:       int(stall / time.Second),
+		CeilingSeconds:     int(ceiling / time.Second),
+	}
+}
+
+// Only expose bounded durations and the provider's normalized stage. Raw
+// failures can contain private output, executable paths or credentials.
+func codingFailureSummary(stage provider.FailureStage, limits CodingLimits) string {
+	switch stage {
+	case provider.StageTimeoutStreaming:
+		return fmt.Sprintf("The provider reached its %ds limit while still active (%s). Inspect saved changes and external effects. Split remaining work into smaller steps or review the workspace time limit before continuing.", limits.CeilingSeconds, stage)
+	case provider.StageStalled:
+		return fmt.Sprintf("The provider stopped responding (%s). The first response window was %ds and the inactivity limit was %ds. Check retained work and provider health before continuing.", stage, limits.FirstWindowSeconds, limits.StallSeconds)
+	case "":
+		return "provider failed; private evidence retained; review possible side effects before retry"
+	default:
+		return fmt.Sprintf("provider failed (%s); private evidence retained; review possible side effects before retry", stage)
+	}
+}
+
 type ReportReceipt struct {
 	TaskID   string `json:"task_id"`
 	RunID    string `json:"run_id"`
@@ -60,6 +91,8 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if err := e.refreshModelContext(ctx, &launch); err != nil {
 		return err
 	}
+	initialTimeout, stallTimeout, maxTimeout := codingInvocationTimeouts(c, binding, launch)
+	launch.CodingLimits = codingLimits(initialTimeout, stallTimeout, maxTimeout)
 	j, err := e.newJournal(launch, health, model)
 	if err != nil {
 		return err
@@ -125,8 +158,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 			return errors.Join(err, e.notStarted(ctx, &j, "source preparation could not be verified; existing files were preserved"))
 		}
 	}
-	initialTimeout, stallTimeout, maxTimeout := codingInvocationTimeouts(c, binding, launch)
-	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, int(initialTimeout/time.Second)), true); err != nil {
+	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, launch.CodingLimits.FirstWindowSeconds), true); err != nil {
 		return err
 	}
 	j.State = "invoking"
@@ -162,10 +194,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		outcome := "failed"
 		failureCode := domain.Provider
 		stage := provider.ProviderFailureStage(invokeErr)
-		summary := "provider failed; private evidence retained; review possible side effects before retry"
-		if stage != "" {
-			summary = fmt.Sprintf("provider failed (%s); private evidence retained; review possible side effects before retry", stage)
-		}
+		summary := codingFailureSummary(stage, *launch.CodingLimits)
 		if runCtx.Err() != nil {
 			stage = ""
 			outcome = "stopped"

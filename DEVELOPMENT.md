@@ -378,6 +378,13 @@ observations, not a sign-in command's exit status. Project delegates receive
 scoped server-created health messages, not general access to another agent or
 unrelated private message diagnostics. Redact private journals/raw errors/paths.
 
+Test the oldest pending reply across idle, blocked, busy and restart
+boundaries. Repeated observations must yield a single urgent alert for
+that delivery. Check exact disposition for both room and direct requests,
+concurrent service incidents, distinct new work and protected controls.
+Verify that ordinary task holds allow independent work and that the
+scheduler skips exhausted recovery calls before fetching their context.
+
 Focused CLI regressions cover typed bodyless GET routes, strict arity, existing
 enrollment and error envelopes, unknown/stale observations without a healthy
 fallback, offline help and command discovery. Run them with embedded guidance

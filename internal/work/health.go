@@ -200,7 +200,7 @@ func (e *Engine) extendInvocationDeadline(ctx context.Context, journalID string,
 
 func (e *Engine) blockHealth(ctx context.Context, blocker string) error {
 	return e.changeHealth(ctx, func(state *workerHealthState) {
-		if blocker == "work-prerequisite" && concreteStepBlocker(state.StepBlocker) {
+		if (blocker == "work-prerequisite" || blocker == "approval-required") && concreteStepBlocker(state.StepBlocker) {
 			return
 		}
 		h := &state.Health
@@ -271,6 +271,12 @@ func (e *Engine) finishHealth(ctx context.Context, status Status, stepErr error)
 			h.Phase, h.Activity, blocker = "paused", "paused", "founder-paused"
 		case status.State == "session-pending":
 			h.Phase, h.Activity, blocker = "session", "session", "session-active"
+		// The local status lists each task that could not run. A clean scan
+		// with only task holds leaves the worker available. Drop the last
+		// inspected task's references instead of attributing all waits to it.
+		case status.State == "blocked" && blocker == "" && len(status.Blockers) > 0 &&
+			!slices.ContainsFunc(status.Blockers, func(b Blocker) bool { return b.TaskID == "" }):
+			h.Phase, h.Activity, blocker = "idle", "task-readiness", ""
 		case status.State == "blocked" || (status.State == "idle" && concreteStepBlocker(blocker)):
 			h.Phase = "blocked"
 			if blocker == "" {
