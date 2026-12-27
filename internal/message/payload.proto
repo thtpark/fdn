@@ -1139,6 +1139,7 @@ message Go_ProjectRequest {
 message Go_ProviderCatalogBinding {
   String binding_id = 1;
   Signed generation = 2;
+  Bool allow_unverified_codex = 3;
 }
 
 message Go_ProviderCatalogObservation {
@@ -1166,6 +1167,7 @@ message Go_ProviderModelCatalog {
   List_String models = 5;
   String problem_code = 6;
   String model_problem = 7;
+  List_String suggested_models = 8;
 }
 
 message Go_ProviderObservation {

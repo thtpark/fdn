@@ -3714,6 +3714,10 @@
     }
   },
   "ProviderCatalogBinding": {
+    "AllowUnverifiedCodex": {
+      "id": 3,
+      "name": "allow_unverified_codex"
+    },
     "BindingID": {
       "id": 1,
       "name": "binding_id"
@@ -3785,6 +3789,10 @@
     "Provider": {
       "id": 1,
       "name": "provider"
+    },
+    "SuggestedModels": {
+      "id": 8,
+      "name": "suggested_models"
     },
     "Version": {
       "id": 2,

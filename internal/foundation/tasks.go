@@ -411,7 +411,7 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			}
 			t.Provider, t.Model = req.Provider, req.Model
 			if req.Catalog != nil {
-				if err := s.validateModelChoice(ctx, tx, t.AssigneeID, *req.Catalog, t.Provider, t.Model); err != nil {
+				if err := s.validateModelChoice(ctx, tx, a, t.AssigneeID, *req.Catalog, t.Provider, t.Model); err != nil {
 					return t, err
 				}
 			}

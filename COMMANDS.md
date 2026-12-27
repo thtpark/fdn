@@ -453,7 +453,7 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli agent repair` | `AGENT_ID --input FILE`; Founder-only `SessionRecoveryRequest` for one exact closed session and fresh observed fence SHA256; returns `AgentOperation`, never accepts caller cleanup proof |
 | `agent-cli agent operation` | Exactly `REQUEST_ID` from `data.id`; bodyless GET of the common diagnostic-refresh/session-recovery state and safe result, visible only to its requester Founder or target |
 | `agent-cli agent mode` | `AGENT --input FILE`: mode ai/manual, reason and revision; Founder alone pauses/resumes any target |
-| `agent-cli agent preferences` | `AGENT [--input FILE]`; Founder or self may set optional `provider`/`model` with required `reason`; optional `catalog:{binding_id,generation}` pins currently authenticated computer/model choices; independent revision/exact replay, no mode or running-call changes |
+| `agent-cli agent preferences` | `AGENT [--input FILE]` lets Founder or self set `provider`/`model` with a required `reason`. An optional `catalog:{binding_id,generation}` pins computer/model choices. Only Founder may set `catalog.allow_unverified_codex` for saved Codex suggestions. Preferences use independent revisions and exact replay and leave mode and running calls unchanged. |
 | `agent-cli agent request-sign-in` | `AGENT --input FILE`: `provider` (codex/copilot/antigravity), required `reason`, optional `project_id`; Founder-only protected sign-in handoff request (including account/API-key change when already signed in), valid for 15 minutes; no login, inference or mode change |
 | `agent-cli agent revoke` | `AGENT`; Founder only, not Founder itself; duplicate-owner auto-ban applies only to non-Founders |
 | `agent-cli agent register` | `--input SIGNED_PUBLIC [--output PUBLIC_PROFILE]`; Founder-only new signed public-key registration |
@@ -2432,16 +2432,26 @@ computer-generation-pinned preference proposal before reporting the reply.
 Lost acknowledgements replay the same catalog/preference proposals without
 another model invocation or fresh probe.
 
-App provider/model pickers use only fresh **authenticated** catalogs from the
-selected agent computer. `credentials-present-unverified`, signed-out, missing
-and stale observations are not choices. Founder devices retain separate catalogs;
-one computer's credentials never authorize a choice on another. Authenticated
+The `models` list contains only fresh **authenticated** choices for the selected
+agent computer. Signed-out, missing and stale observations are ineligible.
+Founder devices retain separate catalogs. One computer's credentials never
+authorize a choice on another. Authenticated
 providers with unavailable model catalogs offer only explicit provider selection
 with an empty model, not invented IDs. Task creation stays inherited until an
 assignee computer can be selected. Assignment/provider changes pin the selected
 catalog with `catalog:{binding_id,generation}` and validate it transactionally.
 Explicit CLI preconfiguration without a catalog remains supported; it is not
 proof of authentication and does not bypass the pre-invocation readiness check.
+
+For a saved Codex login, the native CLI can discover model IDs without
+verifying account or API key access. The Founder can see these IDs separately
+as `suggested_models` under `credentials-present-unverified`. After an explicit
+choice, send `allow_unverified_codex: true` inside the computer's `catalog`
+binding for an agent preference, task assignment or task provider change.
+The server requires a fresh, nonempty list from the current computer generation.
+Choose an exact suggested ID or leave the model empty for Codex to choose.
+Agents cannot select these suggestions automatically. Discovery sends no
+prompt. Later API key usage can incur charges.
 
 Changing the provider clears the previous model unless a new model is supplied.
 An empty model delegates selection to the provider. An empty provider clears

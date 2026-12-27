@@ -1481,11 +1481,18 @@ rules; no automatic inference retry is introduced.
 From 0.3.42, Founder or self may change an agent's preferred defaults; changing
 another actor remains Founder-only. Computer-scoped provider catalogs are saved
 in existing settings under current device/key generations, without a SQL
-migration. Only provider-reported `authenticated` observations supply app model
-choices. Server receipt plus worker-relative probe age bounds freshness; exact
-or unchanged replay does not renew an old authentication observation. App and
+migration. Only provider-reported `authenticated` observations populate `models`.
+Saved Codex credentials can instead produce a separate `suggested_models` list
+when discovery succeeds. The lists share the 1,000-ID budget. Only Founder
+can select these suggestions by explicitly setting `allow_unverified_codex`
+on the catalog binding. The server checks the target computer and generation,
+freshness, saved credential state and membership in the current nonempty list.
+An empty model delegates selection to Codex. Worker prompts and automatic
+choices exclude suggestions. The server bounds freshness using its receipt
+time and the relative age of each probe. Exact or unchanged replay does
+not renew an old authentication observation. App and
 structured controller preference proposals bind the actual computer generation
-and validate current authentication/model membership transactionally. They
+and validate current eligibility and model membership transactionally. They
 change no task specification, authority epoch, mode, pending journal or budget.
 New catalog/binding DTOs change the locked native fingerprint and require
 compatible server, proxies, clients, workers and embedded runtime.

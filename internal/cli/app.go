@@ -249,7 +249,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "agent status":
 				usage = "agent status --input FILE; publish your own concise non-secret team-visible text (max160 characters), or explicit empty text to restore automatic activity;60-second normal coalescing, unchanged text suppressed, important controller transitions immediate; no target, priority, mode or timestamp override"
 			case "agent preferences":
-				usage = "agent preferences AGENT_ID [--input FILE]; Founder or self may change preferred defaults with a reason; optional catalog binds fresh authenticated computer/model options; changing provider clears the old model; task preferences and in-flight selections remain unchanged"
+				usage = "agent preferences AGENT_ID [--input FILE]; Founder or self may change preferred defaults with a reason; optional catalog binds fresh authenticated computer/model options; only Founder may set catalog.allow_unverified_codex for saved Codex suggestions; changing provider clears the old model; task preferences and in-flight selections remain unchanged"
 			case "agent model-options":
 				usage = "agent model-options AGENT_ID; saved computer/key-generation-bound authentication and model observations, with explicit server receipt freshness; no login or inference"
 			case "agent model-options-report":
