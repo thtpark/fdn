@@ -96,6 +96,8 @@ func (r Reply) RequestsResponse() bool {
 	return r.ResponseRequested == nil || *r.ResponseRequested
 }
 
+const maxCheckpointBytes = 256
+
 func (r Reply) Validate() error {
 	if r.FollowUp != nil {
 		f := r.FollowUp
@@ -226,7 +228,20 @@ func (r Reply) Validate() error {
 			return err
 		}
 	}
-	return domain.CheckText(r.Checkpoint, "opaque checkpoint", 256, false)
+	return domain.CheckText(r.Checkpoint, "opaque checkpoint", maxCheckpointBytes, false)
+}
+
+// A clear preparation review has no execution to resume. Some models put
+// prose in this optional field. Leave the private provider output intact
+// and omit only that unused, oversized value from the worker's reply.
+func (inv Invocation) validateReply(r *Reply) error {
+	if inv.Preparation && !inv.Coding && r.Outcome == "clear" && len(r.Checkpoint) > maxCheckpointBytes {
+		if err := domain.CheckText(r.Checkpoint, "unused checkpoint", 256<<10, false); err != nil {
+			return err
+		}
+		r.Checkpoint = ""
+	}
+	return r.Validate()
 }
 
 type Health struct {
@@ -248,6 +263,7 @@ type Invocation struct {
 	Prompt       string
 	Workspace    string
 	Coding       bool
+	Preparation  bool
 	Timeout      time.Duration
 	StallTimeout time.Duration
 	MaxTimeout   time.Duration
@@ -710,7 +726,7 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 	if err := config.Decode(response, &reply); err != nil {
 		return reply, FailProviderStage(StageReplyInvalid, "provider did not return the required structured reply")
 	}
-	if err := reply.Validate(); err != nil {
+	if err := inv.validateReply(&reply); err != nil {
 		return reply, WithFailureStage(StageReplyInvalid, err)
 	}
 	if inv.Provider != "codex" {

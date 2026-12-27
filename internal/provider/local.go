@@ -1178,7 +1178,7 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 	if err := config.Decode(data, &reply); err != nil {
 		return reply, domain.Fail(domain.Provider, "local model did not return the required structured reply")
 	}
-	if err := reply.Validate(); err != nil {
+	if err := inv.validateReply(&reply); err != nil {
 		return reply, err
 	}
 	if err := secure.Create(filepath.Join(directory, "reply.json"), data); err != nil {

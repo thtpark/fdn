@@ -47,7 +47,7 @@ func invocationPrompt(context []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if launch.Task != nil && slices.Contains([]string{"scope", "acceptance", "preflight"}, launch.Phase) {
+	if launch.isPreparation() {
 		review, err := json.Marshal(clarificationReview(*launch.Task, launch.Discussion))
 		if err != nil {
 			return "", err
@@ -989,7 +989,8 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	startedInvoke := e.Now()
 	var capturedUsage *provider.ObservedUsage
 	reply, err := e.Executor.Invoke(invocationCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: path, Model: j.Model,
-		Prompt: prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
+		Preparation: launch.isPreparation(),
+		Prompt:      prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(invocationCtx, j.ID, deadline) },
 		OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
 		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(invocationCtx, *j) }})

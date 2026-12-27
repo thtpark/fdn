@@ -346,7 +346,8 @@ func (e *Engine) tryRecoverTextInvocation(
 		var capturedUsage *provider.ObservedUsage
 		reply, invokeErr := e.Executor.Invoke(invocationCtx, provider.Invocation{
 			ID: candJournal.ID, Provider: cand.Provider, Path: cand.Path, Model: cand.Model,
-			Prompt: prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
+			Preparation: launch.isPreparation(),
+			Prompt:      prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 			OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(invocationCtx, candJournal.ID, deadline) },
 			OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
 			Started:    func(pid int) error { candJournal.PID = pid; return e.State.SaveJournal(invocationCtx, candJournal) },
