@@ -633,6 +633,22 @@ retry, resume or recovery. Founder pause, open/uncertain session, uncertain
 invocation, a different selected/required provider and permission/report blockers
 remain visible after login; authentication resolves only its own observation.
 
+Each existing per-agent health setting can hold the current worker incident
+and one separate overdue request for the oldest pending delivery. The latter
+is scoped to the recipient, identity generation and message ID, including
+room deliveries. The watchdog adopts existing overdue records. Other work,
+read receipts and new service failures cannot settle the request. A verified
+nonpending disposition produces one nonurgent update. Diagnostics prefer an
+active worker incident when both are present.
+
+A provider failure that briefly disappears during unrelated work needs
+fresh observations five minutes apart before a quiet recovery update. A
+new actionable failure can supersede it immediately. Authentication,
+permissions and safety conditions keep their own rules. Server health
+deliveries retain their existing IDs and reach UI observers. Their
+invalidation hints advance the worker cursor without starting a new
+work or login check.
+
 ## Founder diagnostic refresh and exact session recovery
 
 Both native apps retain safe diagnosis snapshots and control observations in

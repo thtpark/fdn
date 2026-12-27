@@ -113,6 +113,12 @@ func updateRoutes(update domain.Update, actor string) updateTargets {
 		}
 		return updateWork | updateSessions
 	case "message":
+		// A service health notice (or its read receipt) still invalidates the
+		// UI. Waking both parties' controllers would turn a diagnostic about
+		// an idle scan into another scan and another authentication check.
+		if domain.IsHealthMessageID(update.SourceID) {
+			return 0
+		}
 		return updateWork | updateAuthentication
 	case "session", "assistance":
 		return updateWork | updateSessions

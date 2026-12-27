@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 const (
 	WorkerHealthVersion              = 1
 	HealthHeartbeatSeconds     int64 = 90
@@ -7,6 +9,20 @@ const (
 	HealthDeadlineGraceSeconds int64 = 30
 	HealthReplyWaitSeconds     int64 = 120
 )
+
+// Only the server issues these informational notices. Keep their existing
+// stable IDs across upgrades so a repeated sweep cannot redeliver a notice.
+const healthMessagePrefix = "message_health_"
+
+func HealthMessageID(incident, state, recipient string) string {
+	return healthMessagePrefix + Hash(incident+":"+state+":"+recipient)
+}
+
+// IsHealthMessageID is a scheduling hint only, never a permission check.
+func IsHealthMessageID(id string) bool {
+	suffix, ok := strings.CutPrefix(id, healthMessagePrefix)
+	return ok && ValidHash(suffix)
+}
 
 // WorkerHealth is an observation, never work, mode, retry or recovery authority.
 type WorkerHealth struct {

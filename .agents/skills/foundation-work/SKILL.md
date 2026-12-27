@@ -186,6 +186,13 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
 - Unproved process cleanup stays fenced. Only after confirming the entire tree
   stopped use `work recover --journal INVOCATION --acknowledge-stopped`.
   This grants no retry; exact approval/backoff/failure budgets still apply.
+- For coding work, plan small verifiable steps within `coding_limits`. Keep
+  time for the final report. After a streaming timeout, check the effective
+  workspace ceiling and retained progress before the next admitted step.
+  In a repository recovery, inspect local changes, branch and commit, then
+  check any authorized remote PR, reviewed head and target history. Continue
+  from the first unperformed step only when side effects are known. A
+  timeout adjustment alone never authorizes a retry.
 - Proven joined interruptions use [bounded task reconciliation](../../../COMMANDS.md#automatic-task-reconciliation),
   not replay/new tasks. Recovery is tool-enabled; zero retries with zero failures
   is not exhausted. Use the paired `inspection_cli` and `work recovery-inspect`;

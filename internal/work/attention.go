@@ -15,7 +15,79 @@ import (
 	"github.com/thtpark/fdn/internal/local"
 )
 
+// Inbox pages are ordered by opaque ID, not age. Keep just one eligible
+// candidate across both queues, including when a much older request is hidden
+// behind the first page. Selection never acknowledges, unblocks or runs anything.
+type overdueCandidate struct {
+	before, at int64
+	id         string
+	source     Launch
+}
+
+func (e *Engine) considerOverdue(ctx context.Context, best *overdueCandidate, created int64, id string, source Launch) error {
+	if created <= 0 || created >= best.before ||
+		(best.id != "" && (created > best.at || (created == best.at && id >= best.id))) {
+		return nil
+	}
+	if pending, err := e.conversationActionPending(ctx, source); pending || err != nil {
+		return err
+	}
+	// Skip retained quarantines without consuming a turn. The regular scan
+	// owns automatic recovery; text() always checks the exact fence again.
+	source.Phase = "message"
+	var block TextResponseBlock
+	found, err := e.State.Get(ctx, "text-response:"+textActionHash(source), &block)
+	if err != nil {
+		return err
+	}
+	if found && (block.State == "blocked" || (block.State == "retry-wait" && block.RetryAt > e.Now().Unix())) {
+		return nil
+	}
+	best.at, best.id, best.source = created, id, source
+	return nil
+}
+
+func (e *Engine) overdueReply(ctx context.Context, c config.Worker, manual bool) (bool, error) {
+	best := overdueCandidate{before: e.Now().Unix() - domain.HealthReplyWaitSeconds}
+	if _, err := e.scanMessages(ctx, c, false, manual, &best); err != nil {
+		return false, err
+	}
+	if _, err := e.scanRoomMessages(ctx, c, false, manual, &best); err != nil {
+		return false, err
+	}
+	if best.id == "" {
+		return false, nil
+	}
+	return e.replyToDelivery(ctx, c, best.source, manual)
+}
+
+// Every delivery, including an overdue one, goes through the same private
+// context, authority, retained action, receipt, and provider admission path.
+func (e *Engine) replyToDelivery(ctx context.Context, c config.Worker, source Launch, manual bool) (bool, error) {
+	if pending, err := e.conversationActionPending(ctx, source); pending || err != nil {
+		return false, err
+	}
+	launch, err := e.launch(ctx, "message", nil)
+	if err != nil {
+		return false, err
+	}
+	launch.Message, launch.Room, launch.RoomMessage, launch.RoomDelivery = source.Message, source.Room, source.RoomMessage, source.RoomDelivery
+	if err := e.conversationContext(ctx, &launch); err != nil {
+		return false, err
+	}
+	_, err = e.text(ctx, c, launch, manual)
+	var fenced textResponseFenced
+	if errors.As(err, &fenced) {
+		return false, nil
+	}
+	return true, err
+}
+
 func (e *Engine) messages(ctx context.Context, c config.Worker, urgent, manual bool) (bool, error) {
+	return e.scanMessages(ctx, c, urgent, manual, nil)
+}
+
+func (e *Engine) scanMessages(ctx context.Context, c config.Worker, urgent, manual bool, best *overdueCandidate) (bool, error) {
 	cursor := ""
 	for {
 		path := "/v1/messages?limit=200"
@@ -23,7 +95,7 @@ func (e *Engine) messages(ctx context.Context, c config.Worker, urgent, manual b
 			path += "&urgent=true"
 		}
 		if cursor != "" {
-			path += "&cursor=" + cursor
+			path += "&cursor=" + url.QueryEscape(cursor)
 		}
 		page, err := api.Call[domain.Page[domain.Message]](ctx, e.Client, "GET", path, nil)
 		if err != nil {
@@ -31,6 +103,9 @@ func (e *Engine) messages(ctx context.Context, c config.Worker, urgent, manual b
 		}
 		for _, message := range page.Items {
 			if message.Request != nil {
+				if best != nil {
+					continue
+				}
 				if handled, err := e.reconcileMessageAction(ctx, message); handled || err != nil {
 					return handled, err
 				}
@@ -67,27 +142,18 @@ func (e *Engine) messages(ctx context.Context, c config.Worker, urgent, manual b
 			if message.Kind != "direct" || !message.ResponseRequest {
 				continue
 			}
-			pending, err := e.conversationActionPending(ctx, Launch{Message: &message})
-			if err != nil {
-				return false, err
-			}
-			if pending {
+			source := Launch{Message: &message}
+			if best != nil {
+				if !message.Urgent && message.State == "pending" {
+					if err := e.considerOverdue(ctx, best, message.CreatedAt, message.ID, source); err != nil {
+						return false, err
+					}
+				}
 				continue
 			}
-			launch, err := e.launch(ctx, "message", nil)
-			if err != nil {
-				return false, err
+			if acted, err := e.replyToDelivery(ctx, c, source, manual); acted || err != nil {
+				return acted, err
 			}
-			launch.Message = &message
-			if err := e.conversationContext(ctx, &launch); err != nil {
-				return false, err
-			}
-			_, err = e.text(ctx, c, launch, manual)
-			var fenced textResponseFenced
-			if errors.As(err, &fenced) {
-				continue
-			}
-			return true, err
 		}
 		cursor = page.NextCursor
 		if cursor == "" {
@@ -113,6 +179,10 @@ func (e *Engine) acknowledgeProcessingMessage(ctx context.Context, message domai
 }
 
 func (e *Engine) roomMessages(ctx context.Context, c config.Worker, urgent, manual bool) (bool, error) {
+	return e.scanRoomMessages(ctx, c, urgent, manual, nil)
+}
+
+func (e *Engine) scanRoomMessages(ctx context.Context, c config.Worker, urgent, manual bool, best *overdueCandidate) (bool, error) {
 	cursor := ""
 	for {
 		path := "/v1/room-deliveries?limit=200"
@@ -130,31 +200,18 @@ func (e *Engine) roomMessages(ctx context.Context, c config.Worker, urgent, manu
 			if delivery.State != "pending" || !delivery.ResponseRequest {
 				continue
 			}
-			msg := delivery.Message
-			room := delivery.Room
-			d := delivery
-			candidate := Launch{Room: &room, RoomMessage: &msg, RoomDelivery: &d}
-			pending, err := e.conversationActionPending(ctx, candidate)
-			if err != nil {
-				return false, err
-			}
-			if pending {
+			source := Launch{Room: &delivery.Room, RoomMessage: &delivery.Message, RoomDelivery: &delivery}
+			if best != nil {
+				if !delivery.Urgent {
+					if err := e.considerOverdue(ctx, best, delivery.Message.CreatedAt, delivery.Message.ID, source); err != nil {
+						return false, err
+					}
+				}
 				continue
 			}
-			launch, err := e.launch(ctx, "message", nil)
-			if err != nil {
-				return false, err
+			if acted, err := e.replyToDelivery(ctx, c, source, manual); acted || err != nil {
+				return acted, err
 			}
-			launch.Room, launch.RoomMessage, launch.RoomDelivery = &room, &msg, &d
-			if err := e.conversationContext(ctx, &launch); err != nil {
-				return false, err
-			}
-			_, err = e.text(ctx, c, launch, manual)
-			var fenced textResponseFenced
-			if errors.As(err, &fenced) {
-				continue
-			}
-			return true, err
 		}
 		cursor = page.NextCursor
 		if cursor == "" {

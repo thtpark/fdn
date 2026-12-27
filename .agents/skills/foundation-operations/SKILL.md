@@ -61,6 +61,13 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    Defaults have their own revision and do not invalidate running work. Ordinary
    help delivery excludes the requester; a local Founder with no other recipient
    must inspect the retained local help request rather than send a self message.
+   For “Idle with tasks on hold”, inspect each task's wait, discussion and
+   latest run under current authority. Review stale holds with the existing
+   team check. Reconcile already merged PRs against the exact main history
+   and remaining acceptance checks. Escalate new decisions once and retain
+   unanswered questions. A change of activity cannot settle an overdue
+   delivery. Check the exact pending request and its retained action before
+   responding. A settled request alone does not establish a reply.
 2. Classify the blocker: transport/trust, login, current approval/specification,
    workspace permission/identity, occupied slot, retry/backoff, journal/outbox,
    maintenance or unproven interactive cleanup. Do not replace it with a default
