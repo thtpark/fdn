@@ -100,6 +100,7 @@ type Status struct {
 }
 
 type Launch struct {
+	CodingLimits       *CodingLimits          `json:"coding_limits,omitempty"`
 	Phase              string                 `json:"phase"`
 	AgentID            string                 `json:"agent_id"`
 	SharedNotes        []domain.Note          `json:"shared_notes"`
@@ -489,6 +490,20 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		status.State = "urgent-message"
 		return status, nil
 	}
+	// Let one overdue reply compete after a productive task turn. An
+	// uninterrupted stream of ordinary replies must still yield to tasks.
+	var prior struct{ State string }
+	if _, err := e.State.Get(ctx, "work-status", &prior); err != nil {
+		return status, err
+	}
+	if slices.Contains([]string{"task", "verification", "responsibility", "attention", "research", "recurrence-generated"}, prior.State) {
+		if acted, err := e.overdueReply(ctx, c, manual); err != nil {
+			return status, err
+		} else if acted {
+			status.State = "message"
+			return status, nil
+		}
+	}
 	if c.Mode == "ai" && !me.Founder {
 		acted, checkErr := e.checkResponsibilities(ctx, c, me.ID, manual)
 		if checkErr != nil || acted {
@@ -568,9 +583,15 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 			continue
 		}
 		if task.UnsafeRetry && task.RetryApproval == nil {
-			launch, recoveryErr := e.launch(ctx, domain.RecoveryRun, &task)
+			// A known wait or exhausted budget needs no discussion, notes
+			// or workspace context. Admission rechecks these same guards.
+			recoveryErr := e.taskRecoveryEligibility(ctx, task)
 			if recoveryErr == nil {
-				recoveryErr = e.recoverTask(ctx, c, task, launch, manual)
+				var launch Launch
+				launch, recoveryErr = e.launch(ctx, domain.RecoveryRun, &task)
+				if recoveryErr == nil {
+					recoveryErr = e.recoverTask(ctx, c, task, launch, manual)
+				}
 			}
 			if recoveryErr == nil {
 				status.State, status.TaskID = "task", task.ID
@@ -634,6 +655,14 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 	} else if acted {
 		status.State = "attention"
 		return status, nil
+	}
+	if prior.State == "message" {
+		if acted, err := e.overdueReply(ctx, c, manual); err != nil {
+			return status, err
+		} else if acted {
+			status.State = "message"
+			return status, nil
+		}
 	}
 	if acted, err := e.messages(ctx, c, false, manual); err != nil {
 		return status, err

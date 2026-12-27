@@ -16,6 +16,7 @@ import (
 )
 
 type TaskRecoveryContext struct {
+	SourceLimits          *CodingLimits   `json:"source_limits,omitempty"`
 	SourceRun             domain.Run      `json:"source_run"`
 	JournalID             string          `json:"journal_id"`
 	InspectionAuthorized  bool            `json:"inspection_authorized"`
@@ -26,21 +27,30 @@ type TaskRecoveryContext struct {
 	PreviousReply         *provider.Reply `json:"previous_reply,omitempty"`
 }
 
-func (e *Engine) taskRecoveryContext(ctx context.Context, task domain.Task) (TaskRecoveryContext, error) {
-	var recovery TaskRecoveryContext
+// Reject known holds before fetching project notes, task history or private
+// recovery evidence. Recheck at admission, including the backoff timer.
+func (e *Engine) taskRecoveryEligibility(ctx context.Context, task domain.Task) error {
 	if task.Status != domain.Paused || !task.UnsafeRetry || task.Waiting == nil || task.Waiting.Kind != "retry" ||
 		task.ActiveRun != nil || task.LastRunID == "" || task.Readiness == nil {
-		return recovery, domain.Fail(domain.Prerequisite, "task is not awaiting recovery under current readiness")
+		return domain.Fail(domain.Prerequisite, "task is not awaiting recovery under current readiness")
 	}
 	if task.Failures >= task.RetryPolicy.MaxRetries+1 {
-		return recovery, domain.Fail(domain.Prerequisite, "approved failure retry budget is exhausted; recovery cannot reset it")
+		return domain.Fail(domain.Prerequisite, "approved failure retry budget is exhausted; recovery cannot reset it")
 	}
 	if task.NextAttemptAt > e.Now().Unix() {
 		deferWorkUntil(ctx, time.Unix(task.NextAttemptAt, 0))
-		return recovery, domain.Fail(domain.Prerequisite, "retry backoff has not elapsed")
+		return domain.Fail(domain.Prerequisite, "retry backoff has not elapsed")
 	}
 	if task.RecoveryAttempts >= domain.MaxTaskRecoveries {
-		return recovery, domain.Fail(domain.Prerequisite, "automatic recovery budget is exhausted; retain the exact task and evidence")
+		return domain.Fail(domain.Prerequisite, "automatic recovery budget is exhausted; retain the exact task and evidence")
+	}
+	return nil
+}
+
+func (e *Engine) taskRecoveryContext(ctx context.Context, task domain.Task) (TaskRecoveryContext, error) {
+	var recovery TaskRecoveryContext
+	if err := e.taskRecoveryEligibility(ctx, task); err != nil {
+		return recovery, err
 	}
 	runs, err := api.Call[[]domain.Run](ctx, e.Client, "GET", api.Path("tasks", task.ID, "runs"), nil)
 	if err != nil {
@@ -88,6 +98,7 @@ func (e *Engine) taskRecoveryContext(ctx context.Context, task domain.Task) (Tas
 	if _, err := e.State.Workspace(ctx, journal.WorkspaceRef); err != nil {
 		return recovery, err
 	}
+	recovery.SourceLimits = original.CodingLimits
 	recovery.JournalID = journal.ID
 	recovery.InspectionAuthorized, recovery.JoinedProcessVerified = true, true
 	recovery.FailuresRemaining = task.RetryPolicy.MaxRetries + 1 - task.Failures
