@@ -143,6 +143,37 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.89
+
+From 0.3.88, server SQL stays at 16 and the native session payload contract
+is unchanged. Upgrade the server first for alert-lifetime handling, then
+upgrade workers for reply scheduling, task-hold isolation and effective
+coding time limits.
+
+- **Alert lifetimes**: the server tracks the oldest overdue direct or room
+  reply independently of worker activity in each existing per-agent health
+  setting, adopting legacy overdue records and settling only after a
+  verified nonpending disposition with one nonurgent `reply-request-settled`
+  update (read receipts alone do not settle it). Transient provider failures
+  require fresh observations across a five-minute quiet period before a
+  quiet recovery update, while new actionable failures supersede immediately.
+  Server health notices keep stable IDs and remain visible to clients
+  without triggering a new worker scan or login check.
+- **Reply scheduling and task holds**: workers alternate overdue eligible
+  replies with productive task scans while preserving urgent work,
+  quarantines and authorization checks. Task-specific holds stay separate
+  from worker availability (`Idle with tasks on hold`), and workers skip
+  expensive preparation for tasks whose retry budget is already exhausted.
+- **Effective coding time limits**: coding runs record `coding_limits`
+  (effective first window, inactivity limit and hard ceiling in seconds) in
+  private journals and provider context, distinguishing active streaming
+  timeouts from silent stalls during recovery inspection.
+
+Existing runtime policy, database state, retry budgets, work approvals,
+recovery holds, account logins and deployment settings stay unchanged, and
+changing a timeout never authorizes a retry. For older versions, check the
+coordination requirements below first.
+
 ## Upgrade to 0.3.88
 
 From 0.3.87, server SQL stays at 16 and the native session payload contract
