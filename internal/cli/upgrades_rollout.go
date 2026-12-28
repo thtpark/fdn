@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -39,6 +40,12 @@ func rolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
 		len(plan.Items) == 0 || len(plan.Items) > 32 {
 		return req, domain.Fail(domain.Invalid, "a delegated rollout requires a complete Foundation-routed plan and a bounded window")
 	}
+	if plan.RecoveryRolloutID != "" {
+		if !domain.ValidUpgradeRolloutID(plan.RecoveryRolloutID) || plan.RecoveryRolloutID == plan.ID {
+			return req, domain.Fail(domain.Invalid, "the prior rollout must have a distinct valid ID")
+		}
+		req.OperationID = plan.ID + ".recover." + plan.RecoveryRolloutID
+	}
 	var targets upgrade.Targets
 	seen, controls := map[string]bool{}, map[string]bool{}
 	first := plan.Items[0].Proposal.Release
@@ -55,7 +62,7 @@ func rolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
 			item.Permit != nil || item.MessageID != "" || item.Result != nil || seen[target.TargetID] ||
 			c.ID != plan.ID+"."+strconv.Itoa(i) || c.InstanceID != plan.InstanceID ||
 			c.TargetID != target.TargetID || c.Role != target.Role || c.TargetID == plan.FounderID ||
-			c.Role == "foundation" && (i != 0 || c.TargetID != plan.InstanceID || c.Generation != 1) ||
+			c.Role == "foundation" && (plan.RecoveryRolloutID != "" || i != 0 || c.TargetID != plan.InstanceID || c.Generation != 1) ||
 			p.Release.Platform != target.Platform || p.Release.Version != first.Version ||
 			p.Release.Commit != first.Commit || p.BackupRecipient != plan.BackupRecipient {
 			return req, domain.Fail(domain.Conflict, "upgrade items must be distinct, unsubmitted Foundation preflights for one exact server-first release")
@@ -75,8 +82,70 @@ func rolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
 	return req, nil
 }
 
-func submitRollout(ctx context.Context, client *api.Client, authority domain.UpgradeContext, catalog upgrade.Catalog, path string, plan upgrade.Plan, window rolloutWindow) (any, error) {
+// Read the original private journal and its server receipt before writing any
+// new intent. The server checks the exact failure and pause ownership again
+// inside the transaction that admits the new rollout.
+func recoverySource(ctx context.Context, client *api.Client, path string, fresh upgrade.Plan) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	var prior upgrade.Plan
+	if err := config.Read(path, &prior); err != nil {
+		return "", err
+	}
+	if prior.State != "rollout-accepted" && prior.State != "rollout-submitting" ||
+		prior.RecoveryKey != path+".agekey" || prior.InstanceID != fresh.InstanceID || prior.FounderID != fresh.FounderID ||
+		prior.ID == fresh.ID || prior.OperationID == fresh.OperationID || prior.BackupRecipient == fresh.BackupRecipient ||
+		len(prior.Items) != len(fresh.Items) {
+		return "", domain.Fail(domain.Conflict, "use a fresh worker plan and key for the original Founder and Foundation")
+	}
+	if _, err := rolloutRequest(prior); err != nil {
+		return "", err
+	}
+	if err := verifyUpgradeRecoveryKey(prior); err != nil {
+		return "", err
+	}
+	nonces, controls := map[string]bool{}, map[string]bool{}
+	for _, item := range prior.Items {
+		nonces[item.Proposal.Challenge.Nonce], controls[item.PreflightID] = true, true
+	}
+	for i, item := range fresh.Items {
+		old := prior.Items[i]
+		c, expected := item.Proposal.Challenge, old.Proposal.Challenge
+		expected.ID, expected.Nonce, expected.ExpiresAt = c.ID, c.Nonce, c.ExpiresAt
+		if item.Target.Role != "agent" || item.Target != old.Target || item.Proposal.Release != old.Proposal.Release ||
+			c != expected || nonces[c.Nonce] || controls[item.PreflightID] {
+			return "", domain.Fail(domain.Conflict, "recovery requires fresh challenges for the same workers, order, generations, policies, sources and release")
+		}
+		nonces[c.Nonce] = true
+	}
+	record, err := readRollout(ctx, client, prior)
+	if err != nil {
+		return "", err
+	}
+	if record.State != "blocked" || record.Steps[0].State != "failed" {
+		return "", domain.Fail(domain.Conflict, "the retained rollout does not show a blocked first-worker failure")
+	}
+	for _, step := range record.Steps[1:] {
+		if step.MessageID != "" {
+			return "", domain.Fail(domain.Conflict, "a later worker already received an upgrade request")
+		}
+	}
+	return prior.ID, nil
+}
+
+func submitRollout(ctx context.Context, client *api.Client, authority domain.UpgradeContext, catalog upgrade.Catalog, path string, plan upgrade.Plan, window rolloutWindow, recoverFrom string) (any, error) {
 	plan.RolloutWindowSeconds = int64(window)
+	endpoint := "/v1/upgrades/rollouts"
+	if recoverFrom != "" {
+		previous, err := recoverySource(ctx, client, recoverFrom, plan)
+		if err != nil {
+			return nil, err
+		}
+		plan.RecoveryRolloutID = previous
+		endpoint = api.Path("upgrades", "rollouts", previous, "recover")
+	}
 	req, err := rolloutRequest(plan)
 	if err != nil {
 		return nil, err
@@ -119,7 +188,7 @@ func submitRollout(ctx context.Context, client *api.Client, authority domain.Upg
 	if err := config.Write(path, plan); err != nil {
 		return nil, err
 	}
-	record, err := api.Call[domain.UpgradeRollout](ctx, client, "POST", "/v1/upgrades/rollouts", req)
+	record, err := api.Call[domain.UpgradeRollout](ctx, client, "POST", endpoint, req)
 	if err == nil {
 		err = validateRolloutRecord(plan, record)
 	}
@@ -146,17 +215,22 @@ func rolloutStatus(ctx context.Context, client *api.Client, plan upgrade.Plan) (
 	if _, err := rolloutRequest(plan); err != nil {
 		return nil, err
 	}
-	record, err := api.Call[domain.UpgradeRollout](ctx, client, "GET", api.Path("upgrades", "rollouts", plan.ID), nil)
+	record, err := readRollout(ctx, client, plan)
 	if err != nil {
-		if domain.AsFault(err).Code == domain.NotFound {
-			return nil, domain.Fail(domain.NotFound, "Foundation has no visible rollout for this plan. Keep the plan and check status again. Do not resubmit")
-		}
-		return nil, err
-	}
-	if err := validateRolloutRecord(plan, record); err != nil {
 		return nil, err
 	}
 	return map[string]any{"plan_state": plan.State, "rollout": record}, nil
+}
+
+func readRollout(ctx context.Context, client *api.Client, plan upgrade.Plan) (domain.UpgradeRollout, error) {
+	record, err := api.Call[domain.UpgradeRollout](ctx, client, "GET", api.Path("upgrades", "rollouts", plan.ID), nil)
+	if err != nil {
+		if domain.AsFault(err).Code == domain.NotFound {
+			return record, domain.Fail(domain.NotFound, "Foundation has no visible rollout for this plan. Keep the plan and check status again. Do not resubmit")
+		}
+		return record, err
+	}
+	return record, validateRolloutRecord(plan, record)
 }
 
 func validateRolloutRecord(plan upgrade.Plan, record domain.UpgradeRollout) error {

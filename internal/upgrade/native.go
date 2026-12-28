@@ -70,7 +70,26 @@ func (n *Native) ProcessSourceChanged(ctx context.Context, version, commit strin
 	if err != nil {
 		return false, err
 	}
-	return installedVersion != version || installedCommit != commit, nil
+	if n.Policy.Role == "agent" {
+		// The agent CLI is the inventory authority, but the supervisor starts
+		// agent-service. Never yield on a partially replaced package.
+		var service struct{ Version, Commit string }
+		if err := n.jsonCommand(ctx, filepath.Join(n.Policy.BinaryDir, "agent-service"), []string{"--version"}, true, &service); err != nil {
+			return false, err
+		}
+		if service.Version != installedVersion || service.Commit != installedCommit {
+			return false, domain.Fail(domain.Conflict, "installed CLI and supervised agent service do not yet match")
+		}
+	}
+	order, err := CompareVersion(installedVersion, version)
+	if err != nil {
+		return false, err
+	}
+	if order == 0 && installedCommit != commit {
+		return false, domain.Fail(domain.Conflict, "same receiver version has a different immutable source")
+	}
+	// An operator may have staged a newer receiver ahead of activation.
+	return order > 0, nil
 }
 
 func (n *Native) checkServices(ctx context.Context) error {

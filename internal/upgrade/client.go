@@ -51,6 +51,7 @@ type Plan struct {
 	TargetsSHA256        string     `json:"targets_sha256,omitempty"`
 	BackupRecipient      string     `json:"backup_recipient,omitempty"`
 	RolloutWindowSeconds int64      `json:"rollout_window_seconds,omitempty"`
+	RecoveryRolloutID    string     `json:"recovery_rollout_id,omitempty"`
 }
 
 var operatorHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$`)

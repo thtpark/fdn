@@ -143,6 +143,39 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.92
+
+Use the [delegated rollout procedure](#upgrade-to-0391) with an explicit
+`--rollout-window`. Upgrade Foundation first or include it as the first step.
+The new server handles final checks for delegated releases from 0.3.92 onward.
+The server database stays at SQL 16. Existing immediate and operator plans
+keep their original behavior.
+
+After the last installation result, Foundation sends all included receivers
+a read-only check in parallel. The source, services, signed receipt and
+encrypted archive must agree with the installation result. Each receiver
+reads its own archive locally. The check verifies the encrypted bytes
+against their recorded digest. A restore drill is separate. The Founder
+can disconnect after approval and read the final private notice later.
+A completed step alone does not mean the rollout has finished.
+
+- The checks have 15 minutes together, starting from the last installation
+  report. They can finish after the start window closes. A failed check,
+  changed authority or timeout leaves the workers paused for inspection.
+  A missing report never triggers another installation.
+- Supervise the independent `request-worker` and, where configured,
+  `software-worker` with restart on failure or always. Point the supervisor
+  at the managed executable path that follows activation. From this release
+  either receiver detects a newer installed build between operations.
+  An older idle companion receiver can need one supervised restart to
+  load this behavior. Check pending work and preserve all outboxes first.
+- For a blocked worker-only rollout, first read the original plan's status
+  and fix the cause. Only a failure of the first worker before Foundation
+  issued any start lease can qualify for [a fresh recovery approval](COMMANDS.md#recovering-a-worker-rollout).
+  Both approvals need compatible 0.3.92 or newer server support. Prior
+  failures without that evidence, interrupted installs and changed pauses
+  require separate Founder reconciliation. Never resubmit the old plan.
+
 ## Upgrade to 0.3.91
 
 Server SQL remains at 16. Existing session version 2 and its base payload

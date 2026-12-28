@@ -20,8 +20,9 @@ reconnect after a Foundation upgrade. The new rollout operations use
 `rollout.proto`, which imports the base contract and adds only the rollout
 request, status, step and their collection types. The CLI, Founder identity
 service and Foundation server must agree on this extension to submit or read a
-rollout. The binary operation names are `command.upgrades.rollouts.<sha256>`
-and `query.upgrades.rollouts.by_id.<sha256>`. The suffix is the full lowercase
+rollout. The binary operation names are `command.upgrades.rollouts.<sha256>`,
+`query.upgrades.rollouts.by_id.<sha256>` and, from 0.3.92,
+`command.upgrades.rollouts.by_id.recover.<sha256>`. The suffix is the full lowercase
 SHA-256 hex digest of the generated `rollout.proto` file.
 
 The identity proxy and server each require an exact registered operation name

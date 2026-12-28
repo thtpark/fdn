@@ -131,6 +131,11 @@ commands.
    may add `--rollout-window 4h` to one Foundation-routed apply. Keep the plan
    and recovery key. Use read-only status after a disconnect. Never replay
    apply or extend an earlier permit.
+   For delegated 0.3.92+ upgrades, check the overall result after the
+   receivers verify services and encrypted backups. Supervise both native
+   receiver types through activation. An older idle companion can require
+   one supervised restart after confirming it is safe. Follow the
+   [rollout guidance](../../../DEPLOYMENT.md#upgrade-to-0392).
    From 0.3.39, exact minimal role/target/platform entries use Foundation-routed
    inspect/challenge/status without per-target SSH or cloud login; an explicit
    `--via-foundation` overrides older operator target files. Native policies

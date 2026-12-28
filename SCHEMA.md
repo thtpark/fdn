@@ -940,8 +940,10 @@ schema/native version numbers or SQL.
 approval with an exact plan ID, operation ID ending in `.rollout`, ordered
 proposals, matching completed Foundation preflight IDs and a window of
 900–86400 seconds. `GET /v1/upgrades/rollouts/{id}` reads a Founder-only
-snapshot. Both operations bind a separate typed extension contract while
-preserving the existing session handshake and native receiver payloads.
+snapshot. `POST /v1/upgrades/rollouts/{id}/recover` takes a fresh worker
+approval bound to the old ID by operation `NEWID.recover.OLDID`. All three
+operations use the rollout extension with the existing session handshake
+and native receiver payloads.
 
 The original approval, device binding and mode revisions live under
 `upgrade-rollout:` in settings. The maintenance row holds resolved challenges,
@@ -951,7 +953,23 @@ permit hashes and request IDs. A pair of `upgrade-rollout-control:` and
 certificate renewals. Exact replays resolve the live snapshot from one
 bounded receipt. A read can project blocked status for expired admissions
 without rewriting the journal or expiring an executing installation.
-No SQL migration is needed.
+
+For delegated worker releases from 0.3.92, each target has a single
+`upgrade-rollout-unleased:` entry tied to the first permit hash. Issuing
+a start lease consumes the entries before returning its signature. Later
+overlapping approvals supersede those entries. Recovery requires every
+entry, the same approving device and generations, unchanged pauses, a
+terminal failure on the first worker with no result and no later permit.
+Consumption and fresh admission commit together.
+
+After all exact results, the server records the final observation IDs,
+`upgrade-verify-control:` links and one `upgrade-verify-deadline:` under
+settings. Only the server queues `rollout-verify.PERMIT_SHA256` status
+requests for the resolved challenges. A successful proof returns the
+original challenge, permit hash in `code`, release, platform, encrypted
+archive digest and safe-resume flag. The last proof rechecks authority
+and work fences in the mode restoration transaction. The health sweep
+closes expired observations as blocked. No SQL migration is needed.
 
 `POST /v1/upgrades/maintenance` is Founder-only and queryless. Its exact ID and
 1-32 same-source, distinct, server-first proposals record a temporary pause and

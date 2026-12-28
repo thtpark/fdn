@@ -50,6 +50,9 @@ func (s *Store) AuthorizeUpgrade(ctx context.Context, actor string, req domain.U
 			if err := reserveUpgradeScope(ctx, tx, []domain.UpgradeProposal{req.Proposal}, false, s.timestamp()); err != nil {
 				return domain.UpgradePermit{}, err
 			}
+			if err := supersedeRolloutRecovery(ctx, tx, []domain.UpgradeProposal{req.Proposal}); err != nil {
+				return domain.UpgradePermit{}, err
+			}
 		}
 		return s.authorizeUpgrade(ctx, tx, a, req, sign)
 	})
@@ -126,11 +129,11 @@ func (s *Store) LeaseUpgrade(ctx context.Context, actor string, request domain.U
 	if !domain.ValidHash(request.PermitSHA256) || len(request.Nonce) != 43 {
 		return lease, domain.Fail(domain.Invalid, "native upgrade lease requires the exact authorization fingerprint and a fresh native nonce")
 	}
-	tx, err := s.readSnapshot(ctx)
+	tx, release, err := s.beginWrite(ctx)
 	if err != nil {
 		return lease, err
 	}
-	defer tx.Close()
+	defer release()
 	var raw string
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", "upgrade-permit:"+request.PermitSHA256).Scan(&raw); err != nil {
 		if err == sql.ErrNoRows {
@@ -185,8 +188,19 @@ func (s *Store) LeaseUpgrade(ctx context.Context, actor string, request domain.U
 		return lease, err
 	}
 	lease = domain.UpgradeLease{PermitSHA256: request.PermitSHA256, Nonce: request.Nonce, IssuedAt: now, ExpiresAt: now + 30}
+	// Serialize the first possible native start with a failed request's
+	// recovery. Never return a signature until the no-start marker is gone.
+	if _, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key GLOB ? AND value=?", unleasedRollout+"*", request.PermitSHA256); err != nil {
+		return domain.UpgradeLease{}, err
+	}
 	lease.Signature, err = sign(lease)
-	return lease, err
+	if err != nil {
+		return domain.UpgradeLease{}, err
+	}
+	if err = s.commit(ctx, tx); err != nil {
+		return domain.UpgradeLease{}, err
+	}
+	return lease, nil
 }
 
 func upgradeQuiescent(ctx context.Context, tx queryer, challenge domain.UpgradeChallenge, now int64) error {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/upgrade"
@@ -103,6 +104,9 @@ func (s *Store) RequestUpgradePreflight(ctx context.Context, actor string, reque
 		if !founder.Founder {
 			return result, domain.Fail(domain.Denied, "only authenticated Founder may request native upgrade preflight")
 		}
+		if strings.HasPrefix(request.OperationID, upgrade.RolloutVerifyPrefix) {
+			return result, domain.Fail(domain.Invalid, "final verification belongs to a server-managed rollout")
+		}
 		if err := upgrade.ValidatePreflight(request); err != nil {
 			return result, err
 		}
@@ -110,11 +114,11 @@ func (s *Store) RequestUpgradePreflight(ctx context.Context, actor string, reque
 		if certificate, ok := ctx.Value(identityFenceKey{}).(domain.CertificateIdentity); ok {
 			bindingID = certificate.BindingID()
 		}
-		return s.queueUpgradePreflight(ctx, tx, founder, bindingID, request)
+		return s.queueUpgradePreflight(ctx, tx, founder, bindingID, request, s.timestamp())
 	})
 }
 
-func (s *Store) queueUpgradePreflight(ctx context.Context, tx *sql.Tx, founder domain.Agent, bindingID string, request domain.UpgradePreflightRequest) (domain.UpgradePreflight, error) {
+func (s *Store) queueUpgradePreflight(ctx context.Context, tx *sql.Tx, founder domain.Agent, bindingID string, request domain.UpgradePreflightRequest, now int64) (domain.UpgradePreflight, error) {
 	var result domain.UpgradePreflight
 	identity, err := get[domain.AgentIdentity](ctx, tx, "agent_identities", bindingID)
 	if err != nil {
@@ -130,13 +134,12 @@ func (s *Store) queueUpgradePreflight(ctx context.Context, tx *sql.Tx, founder d
 	var pending int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM settings WHERE key LIKE 'upgrade-preflight:%'
 AND json_extract(value,'$.founder_id')=? AND json_extract(value,'$.state')='queued'
-AND json_extract(value,'$.expires_at')>?`, founder.ID, s.timestamp()).Scan(&pending); err != nil {
+AND json_extract(value,'$.expires_at')>?`, founder.ID, now).Scan(&pending); err != nil {
 		return result, err
 	}
 	if pending >= 32 {
 		return result, domain.Fail(domain.Prerequisite, "Founder already has 32 pending native preflight requests")
 	}
-	now := s.timestamp()
 	result = domain.UpgradePreflight{ID: domain.NewID("preflight"), Request: request, FounderID: founder.ID,
 		FounderBindingID: bindingID, FounderGeneration: identity.Generation, TargetGeneration: targetGeneration, State: "queued", Revision: 1,
 		CreatedAt: now, ExpiresAt: now + domain.UpgradePreflightTTL}
@@ -286,5 +289,11 @@ func (s *Store) reportUpgradePreflight(ctx context.Context, tx *sql.Tx, target, 
 	}
 	record.Result, record.CompletedAt = &reply, s.timestamp()
 	record.Revision++
-	return record, saveUpgradePreflight(ctx, tx, record)
+	if err := saveUpgradePreflight(ctx, tx, record); err != nil {
+		return record, err
+	}
+	if strings.HasPrefix(record.Request.OperationID, upgrade.RolloutVerifyPrefix) {
+		return record, s.finishRolloutVerification(ctx, tx, record)
+	}
+	return record, nil
 }

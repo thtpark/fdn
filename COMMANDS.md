@@ -564,7 +564,7 @@ closed rather than installing a different release.
 | --- | --- |
 | `agent-cli upgrade check` | `[--platform linux-amd64\|linux-arm64\|darwin-arm64] [--input TARGETS --via-foundation]`; Founder-only published release and actual target-owned inventory; durable inspection metadata, no mode/package/service changes |
 | `agent-cli upgrade plan` | `--input TARGETS --output PLAN [--via-foundation]`; private exact target/source/nonce/hash plan and off-host `PLAN.agekey`; no installation; a pending plan2 resumes only with the same operation/targets/output/key |
-| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
+| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
 | `agent-cli upgrade status` | `--input PLAN [--via-foundation\|--operator]`; read retained planning/preflight without dispatch, or request target-owned native status; explicit retained operator recovery works while Foundation is offline; no install/retry authority |
 | `agent-cli upgrade-lease` | Internal native-helper command, bounded protobuf stdin/stdout only; exact issuer/target requests a fresh server nonce proof; no installer/inference |
 | `agent-service upgrade-helper` | `--policy FILE`; administrator-provisioned worker updater, bounded protobuf stdin/stdout only |
@@ -671,6 +671,40 @@ A blocked result preserves the temporary pauses for Founder reconciliation.
 Inspect the last step and any pending receipts before planning more work.
 The window requires compatible endpoints and cannot fall back to operator
 access or to the original submission path.
+
+For delegated releases from 0.3.92 on a compatible server, `running` with
+all installation steps completed means final verification is pending.
+Each activated receiver checks its own services and encrypted rollback.
+Read the rollout state and reason. Only `completed` confirms the whole
+sequence, including restoration of unchanged temporary AI pauses. A failed
+check or a 15-minute verification timeout preserves receipts and pauses.
+
+#### Recovering a worker rollout
+
+Read `agent-cli upgrade status --input OLDPLAN` first. A manual Founder
+can authorize a fresh worker-only sequence after resolving a failure
+of the first worker before any start lease was issued. This requires a
+blocked rollout recorded by a compatible server from 0.3.92 onward.
+Recovery requires a 0.3.92 or newer server, Founder CLI and running
+Founder identity service. Preserve the original private plan and key.
+Use a new output path and a fresh operation ID for planning. Keep that
+same ID if planning is interrupted.
+
+```sh
+agent-cli --timeout 300 --operation-id NEW_OPERATION_ID upgrade plan --input TARGETS --output NEWPLAN
+agent-cli upgrade apply --input NEWPLAN --rollout-window 4h --recover-from OLDPLAN
+agent-cli upgrade status --input NEWPLAN
+```
+
+Use the same Founder device, worker order, source, release and policies.
+The plan creates fresh challenges and a new recovery key. Foundation
+checks the original pauses, identity generations and absence of any
+later overlapping approval. It transfers only unchanged temporary pauses
+once. The old rollout remains blocked. An issued lease, uncertain result,
+changed mode or missing evidence requires separate inspection. Never
+repeat apply after an uncertain response.
+
+#### Immediate approval
 
 Without the window, `apply` authenticates Founder on the server, pauses affected agents (all agents
 for a Foundation upgrade), signs immutable 15-minute exact permits and persists

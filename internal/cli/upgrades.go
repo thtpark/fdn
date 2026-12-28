@@ -89,7 +89,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 				}
 			}()
 		}
-		if plan.RolloutWindowSeconds != 0 || strings.HasPrefix(plan.State, "rollout-") {
+		if plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" || strings.HasPrefix(plan.State, "rollout-") {
 			if *operator {
 				return nil, domain.Fail(domain.Denied, "a delegated rollout is tracked only through its Foundation record")
 			}
@@ -157,8 +157,16 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	fs := flag.NewFlagSet("upgrade "+args[0], flag.ContinueOnError)
 	input := fs.String("input", "", "private operator targets or retained upgrade plan")
 	var window rolloutWindow
+	var recoverFrom string
 	if args[0] == "apply" {
 		fs.Var(&window, "rollout-window", "delegate this exact sequence to Foundation for 15m through 24h")
+		fs.Func("recover-from", "private prior plan whose first worker failed before receiving a start lease", func(path string) error {
+			if recoverFrom != "" || path == "" || path == "-" {
+				return domain.Fail(domain.Invalid, "specify one retained recovery plan")
+			}
+			recoverFrom = path
+			return nil
+		})
 	}
 	output := ""
 	if args[0] == "plan" {
@@ -177,6 +185,9 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	}
 	if err := parse(fs, args[1:]); err != nil {
 		return nil, err
+	}
+	if recoverFrom != "" && window == 0 {
+		return nil, domain.Fail(domain.Invalid, "--recover-from requires --rollout-window on a fresh worker plan")
 	}
 	if args[0] == "check" {
 		release, err := catalog.Latest(ctx, platform)
@@ -354,7 +365,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		plan.FounderID != founder || len(plan.Items) == 0 || len(plan.Items) > 32 {
 		return nil, domain.Fail(domain.Denied, "upgrade plan does not belong to this current Founder/Foundation")
 	}
-	if plan.State != "planned" || plan.RolloutWindowSeconds != 0 {
+	if plan.State != "planned" || plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" {
 		return nil, domain.Fail(domain.Conflict, "upgrade plan was already submitted; use upgrade status after uncertainty, never rerun installation")
 	}
 	if window != 0 && (plan.FounderID != r.client.Credential.AgentID || plan.RecoveryKey != inputPath+".agekey") {
@@ -385,7 +396,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		}
 	}
 	if window != 0 {
-		return submitRollout(ctx, r.client, authority, catalog, inputPath, plan, window)
+		return submitRollout(ctx, r.client, authority, catalog, inputPath, plan, window, recoverFrom)
 	}
 	maintenance := domain.UpgradeMaintenanceRequest{Command: domain.Command{OperationID: plan.ID + ".maintenance"}, ID: plan.ID}
 	for _, item := range plan.Items {
