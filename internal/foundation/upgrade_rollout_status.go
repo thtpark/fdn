@@ -54,6 +54,14 @@ func rolloutView(ctx context.Context, q queryer, actor, id string, now int64) (d
 	if m.State == "paused" {
 		view.State = "running"
 	}
+	if len(r.VerificationIDs) > 0 {
+		if len(r.VerificationIDs) != len(m.MessageIDs) {
+			return view, domain.Fail(domain.Internal, "incomplete final verification records")
+		}
+		if view.State == "running" {
+			view.Reason = verifying
+		}
+	}
 	for i, mid := range m.MessageIDs {
 		step := domain.UpgradeRolloutStep{Proposal: r.Request.Proposals[i], MessageID: mid, PermitSHA256: m.PermitHashes[i], State: "waiting"}
 		if mid != "" {
@@ -93,6 +101,29 @@ func rolloutView(ctx context.Context, q queryer, actor, id string, now int64) (d
 						step.State, step.Reason = view.State, view.Reason
 					}
 				}
+			}
+		}
+		if len(r.VerificationIDs) > 0 {
+			verification, err := readUpgradePreflight(ctx, q, r.VerificationIDs[i])
+			if err != nil {
+				return view, err
+			}
+			switch verification.State {
+			case "queued":
+				step.Reason = "Final verification pending."
+				if m.State == "blocked" {
+					step.Reason = "Final verification was not confirmed before the rollout stopped."
+				} else if now >= verification.ExpiresAt && m.State == "paused" {
+					view.State, view.Reason = "blocked", verifyExpired
+					step.Reason = verifyExpired
+				}
+			case "completed":
+				step.Reason = "Final verification passed."
+				if !matchesRolloutProof(verification, m.Proposals[i], step.PermitSHA256, step.Result) {
+					step.Reason = "Final verification differs from the installation receipt."
+				}
+			case "failed":
+				step.Reason = "The activated receiver could not verify the installation and rollback."
 			}
 		}
 		view.Steps[i] = step

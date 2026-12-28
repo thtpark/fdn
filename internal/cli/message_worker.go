@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/domain"
@@ -101,36 +99,5 @@ func (a *app) requestWorker(ctx context.Context, args []string) (any, error) {
 	}
 	defer lock.Close()
 	native := upgrade.NewNative(policy)
-	for {
-		handled, err := native.ControlStep(ctx)
-		if *once {
-			return map[string]bool{"request_processed": handled}, err
-		}
-		if (handled || err != nil) && domain.Version != "dev" && !strings.HasSuffix(domain.Version, "-dev") {
-			changed, sourceErr := native.ProcessSourceChanged(ctx, domain.Version, domain.Commit)
-			if sourceErr != nil {
-				return nil, errors.Join(err, sourceErr)
-			}
-			if changed {
-				return nil, domain.Fail(domain.Unavailable, "activated native source changed; the independent supervisor must restart this receiver; exact pending reports and native receipts are retained")
-			}
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if _, writeErr := fmt.Fprintln(a.diagnostic, domain.AsFault(err)); writeErr != nil {
-				return nil, errors.Join(err, writeErr)
-			}
-		}
-		wait := 30 * time.Second
-		if handled && err == nil {
-			wait = time.Second
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
-	}
+	return a.runMaintenanceReceiver(ctx, native, *once, native.ControlStep)
 }

@@ -103,10 +103,10 @@ func (n *Native) retireOfficialBackups(ctx context.Context, directory string, jo
 			continue
 		}
 		// Avoid hashing the new archive at all if nothing can be retired.
-		if keep.file.Bytes == 0 && !plan.verifyArchive(ctx, &keep) {
+		if keep.file.Bytes == 0 && !verifyBackupArchive(ctx, plan.root, &keep) {
 			return errors.Join(ctx.Err(), domain.Fail(domain.Conflict, "current worker rollback could not be verified"))
 		}
-		if !plan.verifyArchive(ctx, &old) {
+		if !verifyBackupArchive(ctx, plan.root, &old) {
 			continue
 		}
 		dir, err = openBackupJob(root, name)
@@ -147,7 +147,12 @@ func (n *Native) retireOfficialBackups(ctx context.Context, directory string, jo
 func (n *Native) officialBackupCandidate(dir *os.Root, name, legacyHash string, current nativeJob, ca []byte) backupCandidate {
 	var job nativeJob
 	raw, err := readBackupMetadata(dir, "job.json")
-	if err != nil || config.Decode(raw, &job) != nil || job.State != "verified" || !domain.ValidHash(job.Backup) || !domain.ValidHash(job.Fence) {
+	if err != nil || config.Decode(raw, &job) != nil || job.State != "verified" || !domain.ValidHash(job.Backup) {
+		return backupCandidate{}
+	}
+	// Foundation has no worker session fence. Worker receipts always carry
+	// the digest of the original, observed fence (including an idle one).
+	if n.Policy.Role == "foundation" && job.Fence != "" || n.Policy.Role != "foundation" && !domain.ValidHash(job.Fence) {
 		return backupCandidate{}
 	}
 	permit, trigger := job.Permit, current.Permit

@@ -6,13 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
@@ -180,29 +178,14 @@ func (a *app) softwareNativeCommand(ctx context.Context, args []string, role str
 		return nil, err
 	}
 	defer lock.Close()
-	for {
-		handled, err := softwareWorkerStep(ctx, receiver, channel, state)
-		if *once {
-			return map[string]bool{"request_processed": handled}, err
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if _, writeErr := fmt.Fprintln(a.diagnostic, domain.AsFault(err)); writeErr != nil {
-				return nil, errors.Join(err, writeErr)
-			}
-		}
-		delay := 30 * time.Second
-		if handled && err == nil {
-			delay = time.Second
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
-		}
+	// Only a paired Foundation policy identifies the managed receiver binary.
+	var native *upgrade.Native
+	if bridge, ok := receiver.(*upgrade.SoftwareBridge); ok {
+		native = bridge.Native
 	}
+	return a.runMaintenanceReceiver(ctx, native, *once, func(ctx context.Context) (bool, error) {
+		return softwareWorkerStep(ctx, receiver, channel, state)
+	})
 }
 
 func softwareWorkerStep(ctx context.Context, receiver softwareReceiver, channel softwareChannel, state string) (bool, error) {

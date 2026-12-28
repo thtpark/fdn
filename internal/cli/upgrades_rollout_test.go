@@ -30,6 +30,7 @@ type rolloutCLI struct {
 	operator  upgradeOperatorFixture
 	calls     []string
 	record    domain.UpgradeRollout
+	prior     domain.UpgradeRollout
 	lostReply bool
 	missing   bool
 	legacy    bool
@@ -51,6 +52,10 @@ func (f *rolloutCLI) read(t *testing.T) upgrade.Plan {
 // No sockets, SSH, provider, GitHub or native installer. Produce a real routed
 // plan, then simulate a dropped acknowledgement after the server accepted it.
 func newRolloutCLI(t *testing.T) *rolloutCLI {
+	return rolloutFixture(t, false)
+}
+
+func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "private")
 	cfg := config.DefaultWorker(root)
@@ -61,10 +66,14 @@ func newRolloutCLI(t *testing.T) *rolloutCLI {
 	client := &api.Client{BaseURL: "https://fixture.invalid", Credential: credential, HTTP: &http.Client{}}
 	f := &rolloutCLI{app: &app{operation: domain.NewID("op")}, res: &resources{config: cfg, client: client},
 		path: filepath.Join(root, "plan.json"), catalog: upgrade.NewCatalog()}
+	version := "0.3.3"
+	if recovering {
+		version = "0.3.92"
+	}
 	f.catalog.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
 		f.calls = append(f.calls, "catalog")
 		body := `{"tag_name":"v0.3.3","target_commitish":"` + strings.Repeat("b", 40) + `","assets":[{"name":"fdn-0.3.3-linux-amd64.zip","browser_download_url":"https://github.com/thtpark/fdn/releases/download/v0.3.3/fdn-0.3.3-linux-amd64.zip","size":12345,"state":"uploaded","digest":"sha256:` + strings.Repeat("c", 64) + `"}]}`
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(strings.ReplaceAll(body, "0.3.3", version)))}, nil
 	})
 	authority := domain.UpgradeContext{InstanceID: domain.NewID("instance"), Version: "0.3.2", Commit: strings.Repeat("a", 40),
 		Agents: []domain.Agent{{ID: credential.AgentID, Founder: true, Active: true, Mode: "manual"}}}
@@ -72,7 +81,14 @@ func newRolloutCLI(t *testing.T) *rolloutCLI {
 		{Role: "agent", TargetID: domain.NewID("agent"), Platform: "linux-amd64", ViaFoundation: true},
 		{Role: "foundation", TargetID: authority.InstanceID, Platform: "linux-amd64", ViaFoundation: true},
 	}}
-	authority.Agents = append(authority.Agents, domain.Agent{ID: targets.Targets[0].TargetID, Active: true, Mode: "ai"})
+	if recovering {
+		targets.Targets[1] = upgrade.Target{Role: "agent", TargetID: domain.NewID("agent"), Platform: "linux-amd64", ViaFoundation: true}
+		for _, target := range targets.Targets {
+			authority.Agents = append(authority.Agents, domain.Agent{ID: target.TargetID, Active: true, Mode: "manual"})
+		}
+	} else {
+		authority.Agents = append(authority.Agents, domain.Agent{ID: targets.Targets[0].TargetID, Active: true, Mode: "ai"})
+	}
 	var control domain.UpgradePreflight
 	client.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
 		call := r.Method + " " + r.URL.RequestURI()
@@ -94,7 +110,9 @@ func newRolloutCLI(t *testing.T) *rolloutCLI {
 			diagnosticsEnvelope(t, w, control, nil)
 		case "GET /v1/upgrades/preflight/" + control.ID:
 			diagnosticsEnvelope(t, w, (&upgradePreflightFixture{}).complete(control), nil)
-		case "POST /v1/upgrades/rollouts":
+		case "GET /v1/upgrades/rollouts/" + f.prior.ID:
+			diagnosticsEnvelope(t, w, f.prior, nil)
+		case "POST /v1/upgrades/rollouts", "POST /v1/upgrades/rollouts/" + f.prior.ID + "/recover":
 			plan := f.read(t)
 			body, err := io.ReadAll(r.Body)
 			if err != nil || strings.Contains(string(body), root) || strings.Contains(string(body), "ssh") {
@@ -104,9 +122,13 @@ func newRolloutCLI(t *testing.T) *rolloutCLI {
 			if err := config.Decode(body, &req); err != nil {
 				t.Fatal(err)
 			}
-			if plan.State != "rollout-submitting" || req.ID != plan.ID || req.OperationID != plan.ID+".rollout" ||
+			role, operation, route := "foundation", plan.ID+".rollout", "POST /v1/upgrades/rollouts"
+			if recovering {
+				role, operation, route = "agent", plan.ID+".recover."+f.prior.ID, route+"/"+f.prior.ID+"/recover"
+			}
+			if call != route || plan.RecoveryRolloutID != f.prior.ID || plan.State != "rollout-submitting" || req.ID != plan.ID || req.OperationID != operation ||
 				plan.RolloutWindowSeconds != 14400 || req.WindowSeconds != plan.RolloutWindowSeconds ||
-				len(req.Proposals) != 2 || len(req.PreflightIDs) != 2 || req.Proposals[0].Challenge.Role != "foundation" {
+				len(req.Proposals) != 2 || len(req.PreflightIDs) != 2 || req.Proposals[0].Challenge.Role != role {
 				t.Fatal("batch did not match the durable journal")
 			}
 			f.record = domain.UpgradeRollout{ID: req.ID, FounderID: plan.FounderID, State: "running",

@@ -13,6 +13,14 @@ func (s *Server) upgradeRoutes() {
 		}
 		return s.Store.StartUpgradeRollout(r.Context(), a.ID, req, sign)
 	})
+	body(s, "POST /v1/upgrades/rollouts/{id}/recover", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeRolloutRequest) (domain.UpgradeRollout, error) {
+		previous := r.PathValue("id")
+		if r.URL.ForceQuery || r.URL.RawQuery != "" || !domain.ValidUpgradeRolloutID(previous) ||
+			!domain.ValidUpgradeRolloutID(req.ID) || previous == req.ID || req.OperationID != req.ID+".recover."+previous {
+			return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "recovery requires exact original and fresh rollout IDs without query overrides")
+		}
+		return s.Store.RecoverUpgradeRollout(r.Context(), a.ID, previous, req, sign)
+	})
 	read(s, "GET /v1/upgrades/rollouts/{id}", func(r *operationRequest, a domain.Agent) (domain.UpgradeRollout, error) {
 		if r.URL.ForceQuery || r.URL.RawQuery != "" {
 			return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "rollout status does not accept queries")

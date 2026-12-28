@@ -638,6 +638,12 @@ overlapping steps and exact read-only replay. Advance only on native evidence.
 Check that certificate renewal preserves the mode decision while a new
 same-mode request supersedes it. Keep the common receiver payload contract
 stable and verify the operation-specific rollout schema separately.
+Exercise a restart during final verification, lost replies, stale sources,
+changed encrypted bytes, missing receivers and independent session fences.
+Verify a single blocked notice and preservation of every install receipt.
+Test recovery with a fresh approval before the first lease and reject it
+after a lease, mode change or overlapping approval. Check both supervised
+receivers between steps with an intact outbox and a staged newer process.
 
 Current temporary maintenance batches bind prior AI intent to exact permits,
 rollout messages and typed native source/backup results. Only unchanged pauses

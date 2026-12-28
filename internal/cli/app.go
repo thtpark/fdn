@@ -227,7 +227,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "upgrade plan":
 				usage = "upgrade plan --input TARGETS --output PLAN [--via-foundation]; Founder-only target-owned challenges, exact published source and off-host recovery key; minimal targets need no operator SSH; pending plan2 resumes only with the same operation/targets/output/key, no service stop or installation"
 			case "upgrade apply":
-				usage = "upgrade apply --input PLAN [--rollout-window 4h]. Queue exact private maintenance requests. A 15m to 24h window delegates sequencing to Foundation for routed plans. Targets decide and report installation results."
+				usage = "upgrade apply --input PLAN [--rollout-window 4h [--recover-from OLDPLAN]]. A 15m to 24h window delegates sequencing and verification to Foundation. If the first worker failed before Foundation issued a start lease, use --recover-from with a fresh worker plan to carry forward only unchanged temporary pauses."
 			case "upgrade status":
 				usage = "upgrade status --input PLAN [--via-foundation|--operator]. Read the Foundation rollout after submission or lost acknowledgement. Other plans report retained preflight or native status. Operator recovery requires a retained operator route. No installation or retry."
 			case "upgrade-helper":

@@ -19,6 +19,7 @@ type rolloutIntent struct {
 	BindingGeneration int64
 	CreatedAt         int64
 	Revisions         map[string]int64
+	VerificationIDs   []string
 }
 
 const rolloutPrefix = "upgrade-rollout:"
@@ -47,6 +48,13 @@ func loadRollout(ctx context.Context, q queryer, id string) (*rolloutIntent, err
 func (r *rolloutIntent) expires() int64 { return r.CreatedAt + r.Request.WindowSeconds }
 
 func (r *rolloutIntent) current(ctx context.Context, q queryer, m domain.UpgradeMaintenance) (domain.Agent, error) {
+	if m.State != "paused" {
+		return domain.Agent{}, domain.Fail(domain.Conflict, "upgrade rollout is no longer active")
+	}
+	return r.authority(ctx, q, m)
+}
+
+func (r *rolloutIntent) authority(ctx context.Context, q queryer, m domain.UpgradeMaintenance) (domain.Agent, error) {
 	founder, err := activeIdentitySubject(ctx, q, m.FounderID)
 	if err != nil {
 		return founder, err
@@ -61,7 +69,7 @@ func (r *rolloutIntent) current(ctx context.Context, q queryer, m domain.Upgrade
 	}
 	if !active || !founder.Founder || founder.Mode != "manual" || gen != m.FounderGeneration ||
 		binding.AgentID != founder.ID || binding.State != "active" || binding.Generation != r.BindingGeneration ||
-		m.State != "paused" || len(m.Proposals) != len(r.Request.Proposals) {
+		len(m.Proposals) != len(r.Request.Proposals) {
 		return founder, domain.Fail(domain.Denied, "upgrade rollout authority or Founder device changed")
 	}
 	for id, revision := range r.Revisions {
@@ -107,12 +115,32 @@ func (r *rolloutIntent) current(ctx context.Context, q queryer, m domain.Upgrade
 // StartUpgradeRollout records the complete consent, all temporary pauses and
 // the first signed request in one commit. No client is needed to advance it.
 func (s *Store) StartUpgradeRollout(ctx context.Context, actor string, req domain.UpgradeRolloutRequest, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradeRollout, error) {
+	return s.startRollout(ctx, actor, "", req, sign)
+}
+
+// RecoverUpgradeRollout authorizes a fresh plan, never a re-delivery of the
+// prior request. The operation ID binds the route even on receipt replay.
+func (s *Store) RecoverUpgradeRollout(ctx context.Context, actor, previous string, req domain.UpgradeRolloutRequest, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradeRollout, error) {
+	if !domain.ValidUpgradeRolloutID(previous) || previous == req.ID {
+		return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "recovery requires a distinct original rollout")
+	}
+	return s.startRollout(ctx, actor, previous, req, sign)
+}
+
+func (s *Store) startRollout(ctx context.Context, actor, previous string, req domain.UpgradeRolloutRequest, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradeRollout, error) {
+	operation := req.ID + ".rollout"
+	if previous != "" {
+		operation = req.ID + ".recover." + previous
+	}
+	if req.OperationID != operation {
+		return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "rollout operation does not bind the exact approval")
+	}
 	return mutate(ctx, s, actor, "upgrade.rollout", req.Command, req, func(tx *sql.Tx, founder domain.Agent) (domain.UpgradeRollout, error) {
 		var zero domain.UpgradeRollout
 		if !founder.Founder || founder.Mode != "manual" {
 			return zero, domain.Fail(domain.Denied, "only a manual Founder may approve an upgrade rollout")
 		}
-		if !domain.ValidUpgradeRolloutID(req.ID) || req.OperationID != req.ID+".rollout" || req.ExpectedRevision != 0 ||
+		if !domain.ValidUpgradeRolloutID(req.ID) || req.ExpectedRevision != 0 ||
 			req.WindowSeconds < 900 || req.WindowSeconds > 86400 || len(req.Proposals) == 0 || len(req.Proposals) > 32 || len(req.PreflightIDs) != len(req.Proposals) {
 			return zero, domain.Fail(domain.Invalid, "rollout requires an exact plan, 1-32 matching target preflights and a 15-minute to 24-hour window")
 		}
@@ -148,6 +176,14 @@ func (s *Store) StartUpgradeRollout(ctx context.Context, actor string, req domai
 		}
 		m, err := s.pauseUpgradeMaintenance(ctx, tx, founder, domain.UpgradeMaintenanceRequest{ID: req.ID, Proposals: slices.Clone(req.Proposals)})
 		if err != nil {
+			return zero, err
+		}
+		if previous != "" {
+			if err := inheritRolloutPauses(ctx, tx, previous, &r, &m); err != nil {
+				return zero, err
+			}
+		}
+		if err := supersedeRolloutRecovery(ctx, tx, m.Proposals); err != nil {
 			return zero, err
 		}
 		for _, a := range m.PausedModes {
@@ -203,6 +239,16 @@ func (s *Store) dispatchRollout(ctx context.Context, tx *sql.Tx, founder domain.
 	if err != nil {
 		return err
 	}
+	if i == 0 && p.Challenge.Role == "agent" && needsRolloutVerification(p.Release.Version) {
+		// Only a positive, still-unconsumed marker proves a start lease was
+		// never returned. Old databases and unrelated receipts cannot opt in.
+		hash := domain.Hash(permit.Signature)
+		for _, target := range m.Proposals {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", unleasedRollout+target.Challenge.TargetID, hash); err != nil {
+				return err
+			}
+		}
+	}
 	_, err = s.sendMessage(ctx, tx, founder, domain.MessageRequest{
 		RecipientID: p.Challenge.TargetID, Origin: "human", Kind: "request", ResponseRequest: true,
 		Body:    "Founder approved Foundation " + p.Release.Version + " in rollout " + m.ID + ". Verify the signed request, local policy and current safety before installation.",
@@ -245,7 +291,7 @@ func (s *Store) nextRolloutChallenge(ctx context.Context, tx *sql.Tx, m domain.U
 	if err := upgrade.ValidatePreflight(request); err != nil {
 		return s.blockRollout(ctx, tx, m, previous, err)
 	}
-	control, err := s.queueUpgradePreflight(ctx, tx, founder, r.BindingID, request)
+	control, err := s.queueUpgradePreflight(ctx, tx, founder, r.BindingID, request, s.timestamp())
 	if err != nil {
 		return s.blockRollout(ctx, tx, m, previous, err)
 	}
