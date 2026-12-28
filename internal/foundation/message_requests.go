@@ -192,6 +192,9 @@ func (s *Store) messageActionCurrent(ctx context.Context, tx *sql.Tx, m domain.M
 		(next != "completed" && action.Upgrade.ExpiresAt <= s.timestamp())) {
 		return domain.Fail(domain.Denied, "upgrade request authority expired or changed; no automatic renewal")
 	}
+	if action.Kind == "upgrade" && (next == "accepted" || next == "executing") {
+		return s.checkRolloutStart(ctx, tx, *action.Upgrade, s.timestamp(), m.ID)
+	}
 	return nil
 }
 

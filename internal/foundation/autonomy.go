@@ -54,6 +54,11 @@ func (s *Store) setAgentMode(ctx context.Context, tx *sql.Tx, target domain.Agen
 	if _, err := tx.ExecContext(ctx, "UPDATE agents SET data=? WHERE id=?", data, target.ID); err != nil {
 		return target, err
 	}
+	// Certificate renewal also advances Agent.Revision. Keep the revision
+	// of the latest mode request separately, even for same-second re-pauses.
+	if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "mode-revision:"+target.ID, target.Revision); err != nil {
+		return target, err
+	}
 	if err := s.history(ctx, tx, target.ID, founder, "mode", target, reason); err != nil {
 		return target, err
 	}

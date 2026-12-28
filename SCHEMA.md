@@ -936,6 +936,23 @@ These controls grant no install/start lease, work slot, mode or spending
 authority. The new payload changes the locked native fingerprint, not API/
 schema/native version numbers or SQL.
 
+`POST /v1/upgrades/rollouts` accepts a queryless, explicit manual-Founder
+approval with an exact plan ID, operation ID ending in `.rollout`, ordered
+proposals, matching completed Foundation preflight IDs and a window of
+900–86400 seconds. `GET /v1/upgrades/rollouts/{id}` reads a Founder-only
+snapshot. Both operations bind a separate typed extension contract while
+preserving the existing session handshake and native receiver payloads.
+
+The original approval, device binding and mode revisions live under
+`upgrade-rollout:` in settings. The maintenance row holds resolved challenges,
+permit hashes and request IDs. A pair of `upgrade-rollout-control:` and
+`upgrade-rollout-next:` entries links the next target to its one preflight.
+`mode-revision:` retains each agent's last explicit mode revision across
+certificate renewals. Exact replays resolve the live snapshot from one
+bounded receipt. A read can project blocked status for expired admissions
+without rewriting the journal or expiring an executing installation.
+No SQL migration is needed.
+
 `POST /v1/upgrades/maintenance` is Founder-only and queryless. Its exact ID and
 1-32 same-source, distinct, server-first proposals record a temporary pause and
 the prior AI modes/key generations/paused revisions in existing `settings`.

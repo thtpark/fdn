@@ -204,6 +204,9 @@ native cancellation and no-inference authentication/model probes locally.
    Preserve current authority, recipient autonomy/reasons, linked non-forcing
    insistence and immediate central safety controls. Test queued, not installed,
    upgrade submission plus separately supervised native target receivers.
+   Exercise delegated approval through an offline Founder, server restart,
+   fresh per-worker challenge, overlapping batch, changed mode decision and
+   expired start. Keep the shared receiver protocol compatible.
    Test Founder-only `upgrade check/plan/apply/status`, administrator-pinned
    native policies, Foundation-routed typed read-only preflight and optional
    explicit operator recovery. Keep Founder-device/target generations and

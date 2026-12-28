@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/message/payloadschema"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -16,6 +17,15 @@ import (
 
 //go:embed payload.proto
 var payloadContract string
+
+//go:embed rollout.proto
+var rolloutContract string
+
+var rolloutHash = domain.Hash(rolloutContract)
+
+// RolloutSchemaSHA256 binds the two rollout operations to their exact
+// extension. The S2 handshake already binds its imported base schema.
+func RolloutSchemaSHA256() string { return rolloutHash }
 
 var schemas = struct {
 	sync.Mutex
@@ -54,7 +64,8 @@ func (b *payloadBudget) use(depth, size int) error {
 }
 
 // MarshalPayload encodes a concrete, registered domain DTO or a supported
-// primitive/container using payload.proto, never JSON, gob or google.Struct.
+// primitive/container using the generated protobuf contracts, never JSON,
+// gob or google.Struct.
 // Non-nil root pointers are equivalent to their values; nested pointers retain
 // presence. Untyped nil, nil root pointers and interface-typed fields are errors.
 func MarshalPayload(value any) ([]byte, error) {

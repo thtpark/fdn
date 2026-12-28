@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.90`) uses server SQL **16**, preserving
+overwritten. Current source (`0.3.91`) uses server SQL **16**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -179,6 +179,12 @@ targets fetch and verify their own GitHub packages. No per-target SSH/cloud
 login is needed for normal preflight. Use `--via-foundation` to explicitly
 select that route with an older operator-target file. Operator access remains
 separate for initial bootstrap and offline recovery, never an automatic fallback.
+
+For a multi-host upgrade with a compatible server and Founder client, add
+`--rollout-window 4h` to the **single** apply command above. Foundation then
+holds the approved sequence and can continue when the Founder goes offline.
+Keep the plan and its separate recovery key. Reconnect to check status.
+See [Foundation-managed upgrades](DEPLOYMENT.md#upgrade-to-0391).
 
 Checking changes no native services/modes/packages, but target-owned inspections
 retain durable private control records. Planning does not install. A pending
