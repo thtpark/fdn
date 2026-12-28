@@ -44,6 +44,9 @@ func (s *Store) PauseUpgradeMaintenance(ctx context.Context, actor string, req d
 			if err := reserveUpgradeScope(ctx, tx, req.Proposals, false, s.timestamp()); err != nil {
 				return domain.UpgradeMaintenance{}, err
 			}
+			if err := supersedeRolloutRecovery(ctx, tx, req.Proposals); err != nil {
+				return domain.UpgradeMaintenance{}, err
+			}
 		}
 		return s.pauseUpgradeMaintenance(ctx, tx, founder, req)
 	})
@@ -200,6 +203,9 @@ func (s *Store) maintenanceMessage(ctx context.Context, tx *sql.Tx, message doma
 }
 
 func (s *Store) finishMaintenance(ctx context.Context, tx *sql.Tx, record domain.UpgradeMaintenance, trigger domain.Message, state, reason string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", verifyDeadline+record.ID); err != nil {
+		return err
+	}
 	record.State, record.Reason = state, reason
 	if err := saveMaintenance(ctx, tx, record); err != nil {
 		return err
@@ -234,13 +240,25 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 		return err
 	}
 	if message.Request.State != "completed" {
-		return s.finishMaintenance(ctx, tx, record, message, "blocked",
-			"An exact native request was "+message.Request.State+". No modes were restored; inspect the retained request/native evidence and obtain explicit Founder reconciliation.")
+		reason := "The native upgrade request ended with state " + message.Request.State + ". No modes were restored. Inspect the original request and target before authorizing more work."
+		if message.Request.State == "failed" && message.Request.UpgradeResult == nil &&
+			len(record.PausedModes) != 0 && len(record.MessageIDs) > 0 && message.ID == record.MessageIDs[0] {
+			var count int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key GLOB ? AND value=?",
+				unleasedRollout+"*", domain.Hash(message.Request.Action.Upgrade.Signature)).Scan(&count); err != nil {
+				return err
+			}
+			if count > 0 && count == len(record.Proposals) {
+				reason = "The first worker failed before Foundation issued a start lease. The original pauses remain in place. Resolve the failure, then use --recover-from with a fresh worker plan to request restoration of unchanged pauses after verification."
+			}
+		}
+		return s.finishMaintenance(ctx, tx, record, message, "blocked", reason)
 	}
 	rollout, err := loadRollout(ctx, tx, record.ID)
 	if err != nil {
 		return err
 	}
+	var results []*domain.UpgradeResult
 	for i, requestID := range record.MessageIDs {
 		if requestID == "" {
 			if rollout != nil {
@@ -267,13 +285,24 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 		if err := upgrade.ValidateResult(*permit, *current.Request.UpgradeResult); err != nil {
 			return s.finishMaintenance(ctx, tx, record, message, "blocked", "A maintenance result does not bind the exact verified native source and encrypted backup. No modes were restored.")
 		}
+		results = append(results, current.Request.UpgradeResult)
 		if !current.Request.UpgradeResult.ResumeSafe {
 			return s.finishMaintenance(ctx, tx, record, message, "blocked", "Native verification retained an independent session safety fence. The installation result remains completed, but no modes were restored; reconcile the exact fence as Founder.")
 		}
 	}
 	if rollout != nil {
-		if _, err := rollout.current(ctx, tx, record); err != nil {
+		founder, err := rollout.current(ctx, tx, record)
+		if err != nil {
 			return s.blockRollout(ctx, tx, record, message, err)
+		}
+		if needsRolloutVerification(record.Proposals[0].Release.Version) {
+			ready, err := s.verifyRollout(ctx, tx, founder, record, rollout, results)
+			if err != nil {
+				return s.blockRollout(ctx, tx, record, message, err)
+			}
+			if !ready {
+				return nil
+			}
 		}
 	}
 	founder, err := get[domain.Agent](ctx, tx, "agents", record.FounderID)

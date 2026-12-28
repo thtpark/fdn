@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
@@ -80,7 +81,19 @@ func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
 			reply = failed(domain.Conflict)
 		default:
 			var err error
-			reply, err = n.Handle(ctx, request.Native)
+			if strings.HasPrefix(request.OperationID, RolloutVerifyPrefix) {
+				reply, err = n.verifyRollout(ctx, record)
+				if errors.Is(err, errAwaitReceiver) {
+					return true, err
+				}
+				// A receiver shutdown during this read has produced no report
+				// and no side effects. Leave the exact observation queued.
+				if ctx.Err() != nil {
+					return true, ctx.Err()
+				}
+			} else {
+				reply, err = n.Handle(ctx, request.Native)
+			}
 			reply.Platform = platform
 			if err != nil {
 				reply = failed(domain.AsFault(err).Code)

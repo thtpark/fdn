@@ -90,6 +90,9 @@ func (s *Store) deferSessionCleanupAlert(ctx context.Context, tx *sql.Tx, id str
 // SweepHealth observes deterministic server state without invoking workers or AI.
 // Each bounded page and per-agent transaction can be cancelled independently.
 func (s *Store) SweepHealth(ctx context.Context) error {
+	if err := s.expireRolloutChecks(ctx); err != nil {
+		return err
+	}
 	last := ""
 	for {
 		rows, err := s.db.QueryContext(ctx, "SELECT data FROM agents WHERE active=1 AND id>? ORDER BY id LIMIT 128", last)

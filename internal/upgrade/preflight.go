@@ -1,6 +1,8 @@
 package upgrade
 
 import (
+	"strings"
+
 	"github.com/thtpark/fdn/internal/domain"
 )
 
@@ -50,6 +52,10 @@ func ValidateMailboxCommand(request domain.MessageWorkerCommand) error {
 }
 
 func ValidatePreflight(request domain.UpgradePreflightRequest) error {
+	if hash, verify := strings.CutPrefix(request.OperationID, RolloutVerifyPrefix); verify &&
+		(request.Native.Action != "status" || !domain.ValidHash(hash)) {
+		return domain.Fail(domain.Invalid, "rollout verification requires status for the exact permit fingerprint")
+	}
 	if !domain.ValidOperation(request.InstanceID) || !domain.ValidOperation(request.TargetID) ||
 		!domain.ValidOperation(request.Native.ID) || request.ExpectedRevision != 0 ||
 		(request.Role != "foundation" && request.Role != "agent") ||
@@ -63,19 +69,38 @@ func ValidatePreflight(request domain.UpgradePreflightRequest) error {
 }
 
 func ValidatePreflightResult(record domain.UpgradePreflight, reply domain.UpgradeNativeReply, now int64) error {
+	request := record.Request
+	hash, verify := strings.CutPrefix(request.OperationID, RolloutVerifyPrefix)
 	if reply.Lease != nil {
 		return domain.Fail(domain.Invalid, "native preflight cannot return installation or start authority")
 	}
 	if reply.Error != nil {
 		if reply.State != "failed" || reply.Challenge != nil || reply.Version != "" ||
-			reply.Commit != "" || reply.BackupSHA256 != "" || reply.ResumeSafe {
+			reply.Commit != "" || reply.BackupSHA256 != "" || reply.ResumeSafe || verify && reply.Code != "" {
 			return domain.Fail(domain.Invalid, "failed native preflight must remain an explicit failed observation")
 		}
 		return nil
 	}
-	request := record.Request
 	if reply.Platform != request.Platform {
 		return domain.Fail(domain.Conflict, "native preflight platform does not match the exact target")
+	}
+	if verify {
+		// A legacy receiver may reply with its regular status projection.
+		// Only an explicit proof from the activated receiver can close a rollout.
+		c := reply.Challenge
+		if request.Native.Action != "status" || !domain.ValidHash(hash) || reply.Code != hash ||
+			reply.State != "verified" || !reply.ResumeSafe || !domain.ValidHash(reply.BackupSHA256) ||
+			!sourceCommit.MatchString(reply.Commit) || c == nil || c.ID != request.Native.ID ||
+			c.InstanceID != request.InstanceID || c.TargetID != request.TargetID || c.Role != request.Role ||
+			c.Generation < 1 || c.Generation != record.TargetGeneration || c.Role == "foundation" && c.Generation != 1 ||
+			!domain.ValidHash(c.PolicySHA256) ||
+			!sourceCommit.MatchString(c.CurrentCommit) || len(c.Nonce) != 43 || c.ExpiresAt <= 0 {
+			return domain.Fail(domain.Denied, "missing exact native rollout verification proof")
+		}
+		if order, err := CompareVersion(c.CurrentVersion, reply.Version); err != nil || order >= 0 {
+			return domain.Fail(domain.Denied, "native verification must prove an upgrade from the original source")
+		}
+		return nil
 	}
 	if request.Native.Action == "status" {
 		switch reply.State {

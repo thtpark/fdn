@@ -75,7 +75,7 @@ func operationName(pattern string) string {
 	// Only these operations use rollout.proto. A peer with a different
 	// extension rejects the operation before parsing its payload.
 	switch pattern {
-	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}":
+	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}", "POST /v1/upgrades/rollouts/{id}/recover":
 		return name + "." + message.RolloutSchemaSHA256()
 	}
 	return name

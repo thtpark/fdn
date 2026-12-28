@@ -65,7 +65,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/agents/*/preferences", "/v1/agents/*/model-options",
 		"/v1/agents/*/usage", "/v1/agents/*/usage/reset",
 		"/v1/upgrades/preflight", "/v1/upgrades/preflight/*/result",
-		"/v1/upgrades/rollouts",
+		"/v1/upgrades/rollouts", "/v1/upgrades/rollouts/*/recover",
 	},
 }
 
@@ -173,6 +173,8 @@ func ordinaryPath(method string, u *url.URL) bool {
 				return u.RawQuery == ""
 			case "/v1/upgrades/rollouts", "/v1/upgrades/rollouts/*":
 				return !u.ForceQuery && u.RawQuery == ""
+			case "/v1/upgrades/rollouts/*/recover":
+				return !u.ForceQuery && u.RawQuery == "" && domain.ValidUpgradeRolloutID(parts[4])
 			case "/v1/responsibilities/*", "/v1/responsibilities/*/report":
 				return u.RawQuery == ""
 			case "/v1/responsibilities", "/v1/notes", "/v1/note-context":

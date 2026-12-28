@@ -229,6 +229,11 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
      An explicitly approved `--rollout-window` delegates a Foundation-routed
      sequence to the server. Check the original plan with `upgrade status`
      after a lost reply. Preserve blocked pauses for Founder reconciliation.
+     For 0.3.92+ delegated upgrades, all installation receipts can be present
+     while final checks are still running. Wait for the overall outcome.
+     If the first worker failed before any start lease, follow the
+     [fresh approval procedure](../../../COMMANDS.md#recovering-a-worker-rollout)
+     with `--recover-from OLDPLAN`. Never retry an uncertain installation.
      Check the original result for a pre-stop storage refusal. After a failed
      backup, a running identity can mean the worker restored reporting only.
      Verify the original job, partial archive and runner before a fresh plan.
