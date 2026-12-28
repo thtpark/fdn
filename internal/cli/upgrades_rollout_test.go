@@ -109,14 +109,27 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 				Revision: 1, CreatedAt: now, ExpiresAt: now + 900}
 			diagnosticsEnvelope(t, w, control, nil)
 		case "GET /v1/upgrades/preflight/" + control.ID:
-			diagnosticsEnvelope(t, w, (&upgradePreflightFixture{}).complete(control), nil)
+			reply := (&upgradePreflightFixture{}).complete(control)
+			if recovering {
+				// A valid opaque nonce can contain the letters "ssh".
+				challenge := reply.Result.Challenge
+				challenge.Nonce = "ssh" + challenge.Nonce[3:]
+			}
+			diagnosticsEnvelope(t, w, reply, nil)
 		case "GET /v1/upgrades/rollouts/" + f.prior.ID:
 			diagnosticsEnvelope(t, w, f.prior, nil)
 		case "POST /v1/upgrades/rollouts", "POST /v1/upgrades/rollouts/" + f.prior.ID + "/recover":
 			plan := f.read(t)
 			body, err := io.ReadAll(r.Body)
-			if err != nil || strings.Contains(string(body), root) || strings.Contains(string(body), "ssh") {
-				t.Fatal("request exposed local files or operator information", err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Match actual operator data. The strict decoder below also rejects
+			// unknown fields at any depth, including nested SSH configuration.
+			raw := string(body)
+			if strings.Contains(raw, root) || strings.Contains(raw, `"ssh":`) ||
+				strings.Contains(raw, "ssh://") || strings.Contains(raw, "AGE-SECRET-KEY-") {
+				t.Fatal("request exposed local files or operator information")
 			}
 			var req domain.UpgradeRolloutRequest
 			if err := config.Decode(body, &req); err != nil {
