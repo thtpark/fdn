@@ -42,6 +42,13 @@ uncertain job. Generic tool `prepared` is payload staging before admission and
 still requires fresh unexpired authority. Older helpers need an explicitly
 authorized verified published-helper bootstrap, not a bypass or state edit.
 
+For compatible official receivers, follow the
+[space checks](../../../DEPLOYMENT.md#disk-space-before-native-shutdown)
+and [worker retention policy](../../../DEPLOYMENT.md#retain-one-official-worker-rollback).
+Enable `prune_official_worker_backups` only through the protected worker policy
+before a fresh plan. Keep both the current rollback and the off-host key
+while preparing its replacement.
+
 The paired receiver's 0.3.55+ protected `prune_obsolete_backups` option
 automatically retires proved obsolete archives before a fresh upgrade. Follow
 [backup retention](../../../DEPLOYMENT.md#retire-obsolete-paired-upgrade-backups).

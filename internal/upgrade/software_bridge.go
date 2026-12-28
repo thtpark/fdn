@@ -238,6 +238,9 @@ func (b *SoftwareBridge) Handle(ctx context.Context, request domain.SoftwareNati
 			return reply, domain.Fail(domain.Conflict, "native identity changed after internal planning")
 		}
 		path := filepath.Join(directory, "payload.tar.gz")
+		if err := n.checkStagingSpace(directory, platform.Size); err != nil {
+			return reply, err
+		}
 		if err := b.Trust.Fetch(ctx, platform.ArtifactID, path); err != nil {
 			return reply, err
 		}
@@ -262,6 +265,18 @@ func (b *SoftwareBridge) Handle(ctx context.Context, request domain.SoftwareNati
 				return reply, err
 			}
 			payload = b.archivePayload(permit)
+			// This receiver stages under the immutable install root before
+			// admission. Budget the signed expanded files on that volume.
+			needed := int64(operatingReserve + 64*spaceMiB)
+			for _, entry := range platform.Payloads {
+				if entry.Size < 0 || entry.Size > domain.MaxSoftwareBundleBytes || needed > 1<<60 {
+					return reply, domain.Fail(domain.Invalid, "invalid archive payload size")
+				}
+				needed += entry.Size + 4096
+			}
+			if err := n.requireSpace(archiveRoot(p.Prefix), "archive staging", needed); err != nil {
+				return reply, err
+			}
 		}
 		if err := b.Trust.Extract(data, payload, platform.Payloads); err != nil {
 			return reply, err
@@ -292,12 +307,11 @@ func (b *SoftwareBridge) Handle(ctx context.Context, request domain.SoftwareNati
 		}); err != nil {
 			return reply, err
 		}
-		if _, err := n.waitIdle(ctx); err != nil {
+		plan, err := n.planColdBackup(ctx)
+		if err != nil {
 			return reply, err
 		}
-		if _, err := n.backupPaths(); err != nil {
-			return reply, err
-		}
+		plan.stagedArchive = p.Method == "archive"
 		var retirement *backupRetirementPlan
 		if p.PruneObsoleteBackups {
 			// Share the native exclusion with the official updater and both recovery paths.
@@ -311,6 +325,11 @@ func (b *SoftwareBridge) Handle(ctx context.Context, request domain.SoftwareNati
 				return reply, err
 			}
 			defer retirement.root.Close()
+		} else if err := n.checkBackupSpace(directory, plan); err != nil {
+			return reply, err
+		}
+		if _, err := n.waitIdle(ctx); err != nil {
+			return reply, err
 		}
 		nonce := domain.NewToken()
 		leaseReq := domain.UpgradeLeaseRequest{PermitSHA256: domain.Hash(permit.Signature), Nonce: nonce}
@@ -339,6 +358,12 @@ func (b *SoftwareBridge) Handle(ctx context.Context, request domain.SoftwareNati
 				return reply, err
 			}
 		}
+		if err := n.checkBackupSpace(directory, plan); err != nil {
+			return reply, err
+		}
+		if err := checkLease(); err != nil {
+			return reply, err
+		}
 		job = softwareBridgeJournal{Permit: permit, State: "stopping", Payload: payload}
 		if err := config.Write(jobPath, job); err != nil {
 			return reply, err
@@ -350,7 +375,7 @@ func (b *SoftwareBridge) Handle(ctx context.Context, request domain.SoftwareNati
 		if err != nil {
 			return reply, err
 		}
-		job.Backup, err = n.backup(ctx, directory, permit.Proposal.BackupRecipient)
+		job.Backup, err = n.backup(ctx, directory, permit.Proposal.BackupRecipient, plan)
 		closeErr := workLock.Close()
 		if err := errors.Join(err, closeErr); err != nil {
 			return reply, err

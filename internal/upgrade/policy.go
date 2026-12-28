@@ -16,27 +16,28 @@ import (
 )
 
 type Policy struct {
-	EnableInternalSoftware    bool     `json:"enable_internal_software,omitempty"`
-	InternalProductID         string   `json:"internal_product_id,omitempty"`
-	DistributionPublicKeyFile string   `json:"distribution_public_key_file,omitempty"`
-	Role                      string   `json:"role"`
-	Name                      string   `json:"name"`
-	InstanceID                string   `json:"instance_id"`
-	TargetID                  string   `json:"target_id"`
-	CAFile                    string   `json:"ca_file"`
-	StateDir                  string   `json:"state_dir"`
-	Method                    string   `json:"method"`
-	Prefix                    string   `json:"prefix,omitempty"`
-	BinaryDir                 string   `json:"binary_dir"`
-	User                      string   `json:"user"`
-	Home                      string   `json:"home"`
-	ConfigFile                string   `json:"config_file"`
-	IdentityConfig            string   `json:"identity_config,omitempty"`
-	ServiceOptions            string   `json:"service_options,omitempty"`
-	BackupPaths               []string `json:"backup_paths"`
-	PruneObsoleteBackups      bool     `json:"prune_obsolete_backups,omitempty"`
-	AllowNativeRestart        bool     `json:"allow_native_restart,omitempty"`
-	RestartTargets            []Target `json:"restart_targets,omitempty"`
+	EnableInternalSoftware     bool     `json:"enable_internal_software,omitempty"`
+	InternalProductID          string   `json:"internal_product_id,omitempty"`
+	DistributionPublicKeyFile  string   `json:"distribution_public_key_file,omitempty"`
+	Role                       string   `json:"role"`
+	Name                       string   `json:"name"`
+	InstanceID                 string   `json:"instance_id"`
+	TargetID                   string   `json:"target_id"`
+	CAFile                     string   `json:"ca_file"`
+	StateDir                   string   `json:"state_dir"`
+	Method                     string   `json:"method"`
+	Prefix                     string   `json:"prefix,omitempty"`
+	BinaryDir                  string   `json:"binary_dir"`
+	User                       string   `json:"user"`
+	Home                       string   `json:"home"`
+	ConfigFile                 string   `json:"config_file"`
+	IdentityConfig             string   `json:"identity_config,omitempty"`
+	ServiceOptions             string   `json:"service_options,omitempty"`
+	BackupPaths                []string `json:"backup_paths"`
+	PruneOfficialWorkerBackups bool     `json:"prune_official_worker_backups,omitempty"`
+	PruneObsoleteBackups       bool     `json:"prune_obsolete_backups,omitempty"`
+	AllowNativeRestart         bool     `json:"allow_native_restart,omitempty"`
+	RestartTargets             []Target `json:"restart_targets,omitempty"`
 }
 
 var nativeName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
@@ -65,6 +66,9 @@ func protected(path string, owner uint32) error {
 }
 
 func (p Policy) Validate() error {
+	if p.PruneOfficialWorkerBackups && p.Role != "agent" {
+		return domain.Fail(domain.Invalid, "official worker backup retention requires an agent updater")
+	}
 	if p.PruneObsoleteBackups && !p.EnableInternalSoftware {
 		return domain.Fail(domain.Invalid, "obsolete backup retirement requires the paired internal software updater")
 	}

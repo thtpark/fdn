@@ -6,12 +6,16 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/thtpark/fdn/internal/api"
+	"github.com/thtpark/fdn/internal/backup"
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/message"
@@ -193,6 +197,74 @@ func upgradeCLIFixture(t *testing.T, controls ...*upgradePreflightFixture) (*app
 		t.Fatal(err)
 	}
 	return a, r, catalog, targetFile
+}
+
+func TestFounderUpgradeRecoveryKeyMustMatchEveryRecipient(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan := upgrade.Plan{ID: "upgrade.fixture", State: "planned", InstanceID: "instance_fixture", FounderID: "founder",
+		RecoveryKey: filepath.Join(dir, "plan.agekey")}
+	transport := upgradeHTTPFixture(func(request *http.Request) (*http.Response, error) {
+		if request.Method != "GET" || request.URL.Path != "/v1/upgrades/context" {
+			t.Fatalf("invalid recovery key reached maintenance: %s %s", request.Method, request.URL.Path)
+		}
+		w := httptest.NewRecorder()
+		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
+		diagnosticsEnvelope(t, w, domain.UpgradeContext{InstanceID: plan.InstanceID,
+			Agents: []domain.Agent{{ID: plan.FounderID, Founder: true, Active: true}}}, nil)
+		return w.Result(), nil
+	})
+	r := &resources{config: config.DefaultWorker(dir), client: &api.Client{
+		BaseURL: "https://fixture.invalid", HTTP: &http.Client{Transport: transport}}}
+	apply := func(candidate upgrade.Plan) error {
+		path := filepath.Join(dir, "plan.json")
+		if err := config.Write(path, candidate); err != nil {
+			t.Fatal(err)
+		}
+		_, err := (&app{}).upgradeWith(context.Background(), r, []string{"apply", "--input", path}, upgrade.Catalog{}, &upgradeOperatorFixture{})
+		return err
+	}
+	recipient, err := backup.Keygen(plan.RecoveryKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey := filepath.Join(dir, "replacement.agekey")
+	other, err := backup.Keygen(otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := upgrade.PlanItem{Proposal: domain.UpgradeProposal{BackupRecipient: recipient}}
+	plan.Items = []upgrade.PlanItem{item, item}
+	for _, version := range []int{1, 2} {
+		plan.Version = version
+		if version == 2 {
+			if err := apply(plan); domain.AsFault(err).Code != domain.Conflict {
+				t.Fatal("routed plan lost its pinned recovery recipient", err)
+			}
+			plan.BackupRecipient = recipient
+		}
+		if err := verifyUpgradeRecoveryKey(plan); err != nil {
+			t.Fatal("matching recovery key rejected", version, err)
+		}
+		replaced := plan
+		replaced.RecoveryKey = otherKey
+		if err := apply(replaced); domain.AsFault(err).Code != domain.Conflict {
+			t.Fatal("accepted a different valid private age key", version, err)
+		}
+		plan.Items[1].Proposal.BackupRecipient = other
+		if err := apply(plan); domain.AsFault(err).Code != domain.Conflict {
+			t.Fatal("accepted a different backup recipient on the second target", version, err)
+		}
+		plan.Items[1] = item
+	}
+	if err := os.WriteFile(plan.RecoveryKey, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(plan); domain.AsFault(err).Code != domain.Prerequisite {
+		t.Fatal("accepted a readable file that is not a recovery key", err)
+	}
 }
 
 func TestFounderUpgradeCLIApplyQueuesRecipientOwnedRequestsWithoutRemoteMutations(t *testing.T) {

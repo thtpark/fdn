@@ -91,6 +91,12 @@ func (m *Manager) Install(ctx context.Context, name, version string) (installed 
 	if name == "local" {
 		return m.installLocalRuntime(ctx, version, localDownloadClient())
 	}
+	return m.installNPM(ctx, name, version, nil, nil)
+}
+
+// A non-nil expected record binds an automatic update to the installation
+// observed before contacting the registry. Explicit installs remain separate.
+func (m *Manager) installNPM(ctx context.Context, name, version string, expected *Installed, idle func(context.Context) bool) (installed Installed, err error) {
 	pkg, err := packageName(name)
 	if err != nil {
 		return installed, err
@@ -104,6 +110,12 @@ func (m *Manager) Install(ctx context.Context, name, version string) (installed 
 	}
 	defer func() { err = errors.Join(err, slot.Close()) }()
 	root := filepath.Join(m.Config.StateDir, "providers", name)
+	if expected != nil {
+		current, err := m.stillActive(name, *expected)
+		if err != nil || !current {
+			return installed, err
+		}
+	}
 	if err := secure.Dir(filepath.Join(root, "versions")); err != nil {
 		return installed, err
 	}
@@ -173,6 +185,12 @@ func (m *Manager) Install(ctx context.Context, name, version string) (installed 
 	if helpErr != nil || versionErr != nil || len(match) != 2 || string(match[1]) != version {
 		return installed, domain.Fail(domain.Provider, "staged provider did not pass version/non-prompting capability checks")
 	}
+	if expected != nil {
+		current, err := m.stillActive(name, *expected)
+		if err != nil || !current {
+			return installed, err
+		}
+	}
 	final := filepath.Join(root, "versions", version+"-"+domain.NewID("build"))
 	if err := os.Rename(stage, final); err != nil {
 		return installed, err
@@ -182,10 +200,56 @@ func (m *Manager) Install(ctx context.Context, name, version string) (installed 
 	if err := config.Write(filepath.Join(root, "active.json"), installed); err != nil {
 		return installed, err
 	}
+	if expected != nil && idle != nil {
+		// An interruption must leave extra copies, never undo an activation.
+		m.retainAutomatic(ctx, root, installed, *expected, idle)
+	}
 	return installed, nil
 }
 
+func (m *Manager) stillActive(name string, expected Installed) (bool, error) {
+	var current Installed
+	if err := config.Read(filepath.Join(m.Config.StateDir, "providers", name, "active.json"), &current); err != nil {
+		return false, err
+	}
+	if current != expected || current.Provider != name {
+		return false, nil
+	}
+	c := m.Config
+	if path := c.SourcePath(); path != "" {
+		latest, err := config.LoadWorker(path)
+		if err != nil {
+			return false, err
+		}
+		c = latest
+	}
+	return c.StateDir == m.Config.StateDir && c.AutomaticProviderUpdates && c.Mode == "ai" && c.ProviderPaths[name] == "", nil
+}
+
+func (m *Manager) refreshActive(name string, installed Installed) (err error) {
+	slot, err := secure.Acquire(filepath.Join(m.Config.StateDir, "work.lock"))
+	if err != nil {
+		if domain.AsFault(err).Code == domain.Conflict {
+			return nil // Defer to the next periodic check without alerting on normal work.
+		}
+		return err
+	}
+	defer func() { err = errors.Join(err, slot.Close()) }()
+	current, err := m.stillActive(name, installed)
+	if err != nil || !current {
+		return err
+	}
+	installed.UpdatedAt = time.Now().UTC().Unix()
+	return config.Write(filepath.Join(m.Config.StateDir, "providers", name, "active.json"), installed)
+}
+
 func (m *Manager) MaybeUpdate(ctx context.Context) error {
+	return m.UpdateManaged(ctx, nil)
+}
+
+// UpdateManaged may retire proven superseded automatic builds only when
+// the running worker can confirm its local state under work.lock.
+func (m *Manager) UpdateManaged(ctx context.Context, idle func(context.Context) bool) error {
 	if !m.Config.AutomaticProviderUpdates {
 		return nil
 	}
@@ -215,14 +279,15 @@ func (m *Manager) MaybeUpdate(ctx context.Context) error {
 		if queryErr != nil {
 			return queryErr
 		}
-		if installed.Version == version {
-			installed.UpdatedAt = time.Now().UTC().Unix()
-			if err := config.Write(filepath.Join(root, "active.json"), installed); err != nil {
-				return err
-			}
-			continue
+		switch {
+		case installed.Version == version:
+			err = m.refreshActive(name, installed)
+		case name == "codex" || name == "copilot":
+			_, err = m.installNPM(ctx, name, version, &installed, idle)
+		default:
+			_, err = m.Install(ctx, name, version)
 		}
-		if _, err := m.Install(ctx, name, version); err != nil {
+		if err != nil {
 			return err
 		}
 	}

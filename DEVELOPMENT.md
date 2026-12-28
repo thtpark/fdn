@@ -30,6 +30,13 @@ boundary intact while services are stopped for a cold backup. Backup-root
 deduplication follows protected canonical-path validation and preserves all
 mandatory coverage, including configuration and CA files outside HOME.
 
+Test staging and archive shortages separately, including a loss of space
+during the start lease. Exercise real tar exclusions, compressed and
+incompressible samples, a failed stream hidden by a process exit, and
+buffered errors on close. A fresh successful installation and matching
+archive evidence are prerequisites for official worker retention. Test
+altered receipts, disabled retention and replay without touching live data.
+
 ```sh
 go mod download
 go test ./...

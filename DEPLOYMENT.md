@@ -143,6 +143,26 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.90
+
+From 0.3.89, server SQL stays at 16 and the native session protocol stays at 2.
+Upgrade the server first, then verify each worker before starting the next.
+Check free space and preserve the last verified rollback before this upgrade.
+The new safeguards apply to operations run by the updated receivers.
+Verify that each independently supervised receiver uses the new executable.
+
+- The receiver checks [disk space before shutdown](#disk-space-before-native-shutdown)
+  and protects the operating reserve while writing an encrypted backup.
+  On a confirmed space failure, an official worker can restart its identity
+  service to report the failure while keeping the runner stopped.
+- Server verification waits for startup, then checks the database, TLS,
+  schema and running services before recording success.
+- [Worker rollback retention](#retain-one-official-worker-rollback) requires
+  an explicit policy setting. It preserves uncertain archives and recovery keys.
+- [Managed provider storage](#managed-provider-storage) keeps the active
+  Codex or Copilot build and a tested fallback. Only automatically installed
+  builds with verified history qualify for cleanup.
+
 ## Upgrade to 0.3.89
 
 From 0.3.88, server SQL stays at 16 and the native session payload contract
@@ -357,6 +377,66 @@ account (root for Debian); targets use the actual existing non-root service
 user/HOME. No worker account/group or key rotation is introduced. Changing a
 native policy invalidates its previously prepared challenge hash.
 
+#### Disk space before native shutdown
+
+Updated official and paired receivers check staging space before downloading
+the package. Before stopping services they inventory the validated backup
+roots, count hard-linked file data once and sample at most 32 MiB in memory
+to estimate gzip compression. Small sets use their full size. The forecast
+includes metadata, five percentage points of compression uncertainty, 10%
+for growth and 64 MiB of overhead. It creates no extra archive. Actual sizes
+can differ, especially when files change while the service is still running.
+
+The receiver budgets at least 1.5 GiB or twelve times the download for
+staging. After extraction it uses the space still available, with a 2 GiB
+operating reserve per filesystem. Debian installations allow 1 GiB for
+binaries and 128 MiB for package records. Official archive installations
+allow 1 GiB on the release volume and 256 MiB for temporary files. Paired
+archive installations check the signed expanded size on the release volume
+before extraction and activate that staged copy by switching a link.
+The backup writer rechecks remaining space at intervals of at most 8 MiB.
+The existing rollback stays in place throughout preparation.
+
+Workers omit only recognized compiler caches under the service HOME and
+selected generated subdirectories in the configured workspace, including
+`.build/go-cache`, `.build/clang-cache`, `node_modules/.vite` and `.next/cache`.
+General build trees, dependencies, Git checkouts, application and identity
+state, configurations and explicit backup roots stay covered. Pin any cache
+directory that must be preserved in `backup_paths`. Server backup coverage
+is unchanged.
+
+If capacity is insufficient before shutdown, inspect the required and
+available MiB in the failed request. Services stay in their prior states.
+If an official worker runs short during encryption or archiving, the live
+helper may restart only its original identity service to deliver the failure.
+This requires matching local records, original binaries and identity, stopped
+services, a clear unchanged session fence and exclusive application locks.
+It must prove the archive process finished or never started. The worker stays
+paused. Preserve partial archives and receipts and inspect the original status
+before any new plan. Never replay an interrupted installation. Paired jobs
+continue to use their separate pre-install recovery procedure.
+
+#### Retain one official worker rollback
+
+Install a compatible receiver and Founder CLI first. To enable automatic
+retention, set `"prune_official_worker_backups": true` in the worker's
+protected native policy and create a fresh plan. Omission preserves existing
+archives. The Founder CLI checks that the retained private age key matches
+every proposed recipient before dispatch. Keep the key off the target and
+test recovery independently. The worker can verify encrypted bytes and signed
+provenance but cannot test decryption with the off-host key.
+
+Only after a new official installation has a durable verified result and a
+clear session fence may the receiver remove older verified official worker
+archives. The new and older archives must match their recorded digests, job
+and challenge records, target, generation, policy and signed permits. The
+only permitted historical policy difference is omission of the new option.
+The receiver records a private retirement intent before unlinking each
+archive. Uncertain records, incomplete backups, keys and receipts stay put.
+This never deletes a server or paired backup and cannot free space in advance
+of the next backup. An interrupted cleanup can leave extra archives. Inspect
+the original evidence without repeating the installation.
+
 #### Retire obsolete paired-upgrade backups
 
 With an independently provisioned 0.3.55-or-newer paired internal receiver,
@@ -520,6 +600,14 @@ Busy/uncertain invocations/reports, changed identities/policy/source, missing
 native services and expired permits fail closed. No task retry, fence clearing,
 provider upgrade, cloud operation, financial permission or release publication
 is implied by a software update request.
+
+After a server installation, the official upgrade receiver waits up to five
+minutes for the private maintenance listener to answer a read-only preflight
+query. The listener opens after the server initializes its file store. The
+receiver then runs `fdn-service doctor` once with a five-minute limit and
+checks the running services before and after it. A missing database, TLS or
+schema confirmation leaves the install unverified. These checks neither
+renew an installation authorization nor extend a caller's shorter deadline.
 
 ### Independent native message receiver
 
@@ -1429,6 +1517,34 @@ share the local slot and require the human's terminal. Version/help probes are
 non-inference checks.
 Copilot's self-updater stays disabled in native and remote login launches; all
 version changes use Foundation's verified provider install/update path.
+
+### Managed provider storage
+
+With `automatic_provider_updates` enabled, an AI worker can retire one
+superseded Codex or Copilot build after a successful automatic update.
+The worker keeps the active build and checks the previous build's exact
+version and required command options before removing anything. It never
+switches back automatically.
+
+Each provider has an owner-only `automatic-builds.json` beside `active.json`.
+It records installation directory names, fingerprints and whether the
+worker installed each build automatically. A build must move from current
+to fallback in this record before a later update can remove it. Existing
+copies without this history and explicit installs remain protected. A
+directory name or modification time alone cannot authorize removal.
+
+Cleanup holds the work slot. Pending work or reports, maintenance or session
+fences, executable overrides, a changed installation, a detected link or
+process using the provider, or an inconclusive check can leave extra copies.
+Cleanup also skips workers with workspace bindings outside the scanned
+home and workspace roots, including disabled bindings.
+An interrupted cleanup may leave a private `.retiring-*` directory for
+operator inspection. Keep uncertain copies until their ownership and use
+are known. Cleanup leaves sign-ins, workspaces, provider caches and native
+upgrade backups alone. Explicit `provider install` and `provider update`
+do not run this cleanup.
+
+### Protected sign-in
 
 Before sign-in, inspect mode/current work and spending authority. Founder is the
 human-help coordinator; never expect a local human at a non-Founder worker.
