@@ -71,10 +71,16 @@ func TestNativeBackupEvidenceRetainsCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	// Wait for durable process ownership before cancelling. A short deadline
+	// can expire while syncing started.json, before a process even exists.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err = runner.Run(ctx, process.Spec{Path: "/bin/sh", Args: []string{"-c", "printf private-cancel >&2; sleep 30"}})
-	if !errors.Is(err, context.DeadlineExceeded) {
+	err = runner.Run(ctx, process.Spec{Path: "/bin/sh", Args: []string{"-c", "printf private-cancel >&2; sleep 30"},
+		Started: func(int) error {
+			cancel()
+			return nil
+		}})
+	if !errors.Is(err, context.Canceled) {
 		t.Fatal("native cancellation lost", err)
 	}
 	var result backupCommandEvidence
@@ -83,5 +89,25 @@ func TestNativeBackupEvidenceRetainsCancellation(t *testing.T) {
 	}
 	if result.PID == 0 || !result.ProcessJoined || result.Error == "" {
 		t.Fatal("cancelled native process proof was not retained", result)
+	}
+}
+
+func TestNativeBackupEvidenceDeadlineBeforeStart(t *testing.T) {
+	runner, err := newBackupEvidenceRunner(t.TempDir(), process.Native{}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	err = runner.Run(ctx, process.Spec{Path: "/bin/sh", Args: []string{"-c", "exit 0"}})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("expired deadline lost", err)
+	}
+	var result backupCommandEvidence
+	if err := config.Read(filepath.Join(runner.directory, "result.json"), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.PID != 0 || result.ProcessJoined || result.ExitCode != nil || result.Error == "" {
+		t.Fatal("reported process ownership after pre-start deadline", result)
 	}
 }

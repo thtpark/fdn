@@ -337,8 +337,8 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	if plan.State != "planned" {
 		return nil, domain.Fail(domain.Conflict, "upgrade plan was already submitted; use upgrade status after uncertainty, never rerun installation")
 	}
-	if _, err := secure.Read(plan.RecoveryKey, domain.MaxBody); err != nil {
-		return nil, domain.Fail(domain.Prerequisite, "retained off-host recovery key is required before upgrading")
+	if err := verifyUpgradeRecoveryKey(plan); err != nil {
+		return nil, err
 	}
 	lock, err := secure.Acquire(filepath.Join(r.config.StateDir, "upgrade.lock"))
 	if err != nil {
@@ -389,6 +389,24 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	plan.State = "queued"
 	return map[string]any{"plan": plan, "executed": false,
 		"note": "durable private requests queued; targets decide and report actual completion/failure. Queued is not installed. Inspect each message thread; only unchanged temporary pauses may restore prior AI intent after the entire exact rollout is verified."}, config.Write(inputPath, plan)
+}
+
+// The key stays on the Founder host. Check every recipient before the first
+// maintenance request, including legacy plans without a plan-level recipient.
+func verifyUpgradeRecoveryKey(plan upgrade.Plan) error {
+	recipient, err := backup.PublicRecipient(plan.RecoveryKey)
+	if err != nil {
+		return domain.Fail(domain.Prerequisite, "a valid retained off-host age recovery key is required before upgrading")
+	}
+	if (plan.Version == 2 || plan.BackupRecipient != "") && recipient != plan.BackupRecipient {
+		return domain.Fail(domain.Conflict, "the retained recovery key does not match this upgrade plan")
+	}
+	for _, item := range plan.Items {
+		if recipient != item.Proposal.BackupRecipient {
+			return domain.Fail(domain.Conflict, "the retained recovery key must match every planned backup recipient")
+		}
+	}
+	return nil
 }
 
 func (a *app) upgradeHelper(ctx context.Context, args []string) (any, error) {

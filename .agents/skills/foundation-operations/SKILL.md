@@ -226,6 +226,11 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
      install/verify and reply with actual results; Foundation completes before
      dependent agents. Inspect message show/thread for queued/accepted/refused/
      completed/failed states; delivery/acceptance never means installation.
+     Check the original result for a pre-stop storage refusal. After a failed
+     backup, a running identity can mean the worker restored reporting only.
+     Verify the original job, partial archive and runner before a fresh plan.
+     Follow the [recovery guidance](../../../DEPLOYMENT.md#disk-space-before-native-shutdown).
+
      From 0.3.19, only an unchanged recorded temporary pause restores prior AI
      after all exact native source/backup results are verified. Preexisting
      manual intent, newer Founder decisions and independent fences are preserved.

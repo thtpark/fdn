@@ -984,6 +984,14 @@ that worker's same-user identity proxy via the internal bounded-protobuf
 `upgrade-lease` CLI, never another owner or copied credentials. The account
 provisioner's root surface and ordinary forced SSH gateway are not expanded.
 
+The optional protected policy boolean `prune_official_worker_backups`
+defaults to false and applies only to official agent upgrades. Enabling it
+changes the policy fingerprint and requires a new challenge. Eligible older
+archives use the same private `backup-retirement.json` evidence format as
+paired retention, with the triggering official challenge ID and signature
+digest. Capacity estimates are local and transient. A pre-stop shortage uses
+the existing failed request result without writing a stopping journal.
+
 The helper's private durable challenge/job binds the exact policy and accepted
 permit. It verifies release ZIP metadata and every contained checksum before
 stopping; pending/uncertain local invocations/reports deny admission. Under the
