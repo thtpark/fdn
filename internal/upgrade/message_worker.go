@@ -15,6 +15,7 @@ import (
 	"github.com/thtpark/fdn/internal/ingress"
 	"github.com/thtpark/fdn/internal/message"
 	"github.com/thtpark/fdn/internal/process"
+	"github.com/thtpark/fdn/internal/secure"
 )
 
 func (n *Native) maintenanceMessage(ctx context.Context, operation string, input any, output any) error {
@@ -165,8 +166,9 @@ func (n *Native) deliverNativeMessage(ctx context.Context, progress *nativeMessa
 		return err
 	}
 	updated := result.Message
-	if updated == nil || updated.ID != progress.ID || updated.RecipientID != progress.RecipientID ||
+	if updated == nil || updated.ID != progress.ID || updated.RecipientID != progress.RecipientID || updated.SenderID != progress.SenderID ||
 		updated.Revision != report.ExpectedRevision+1 || updated.Request == nil || updated.Request.State != report.State ||
+		updated.Request.SenderGeneration != progress.Request.SenderGeneration || updated.Request.RecipientGeneration != progress.Request.RecipientGeneration ||
 		!reflect.DeepEqual(updated.Request.Action, progress.Request.Action) || !reflect.DeepEqual(updated.Request.UpgradeResult, report.UpgradeResult) {
 		return domain.Fail(domain.Unavailable, "native request decision/result acknowledgement is missing or changed; retain and reconcile the exact pending report")
 	}
@@ -181,6 +183,49 @@ func (n *Native) deliverNativeMessage(ctx context.Context, progress *nativeMessa
 	default:
 		return config.Write(path, progress)
 	}
+}
+
+// An executing request can survive the receiver that installed it. Reconcile
+// only a durable verified receipt for this exact permit. A status lookup by ID
+// alone cannot establish which permit produced the receipt. Never call
+// prepare/apply here, even if no job was saved.
+func (n *Native) recoverMessageReceipt(ctx context.Context, permit domain.UpgradePermit) (domain.UpgradeNativeReply, error) {
+	var reply domain.UpgradeNativeReply
+	if err := ctx.Err(); err != nil {
+		return reply, err
+	}
+	if err := n.Policy.Validate(); err != nil {
+		return reply, err
+	}
+	c := permit.Proposal.Challenge
+	if !domain.ValidOperation(c.ID) || c.InstanceID != n.Policy.InstanceID || c.TargetID != n.Policy.TargetID ||
+		c.Role != n.Policy.Role || c.PolicySHA256 != n.policyHash() {
+		return reply, domain.Fail(domain.Conflict, "interrupted request no longer matches the native policy")
+	}
+	dir := filepath.Join(n.Policy.StateDir, c.ID)
+	if err := protected(dir, uint32(os.Geteuid())); err != nil {
+		return reply, err
+	}
+	var job nativeJob
+	if err := config.Read(filepath.Join(dir, "job.json"), &job); err != nil {
+		return reply, err
+	}
+	if job.State != "verified" || job.Permit != permit {
+		return reply, domain.Fail(domain.Conflict, "interrupted request has no matching verified native receipt")
+	}
+	ca, err := secure.ReadPublic(n.Policy.CAFile, domain.MaxBody)
+	if err != nil {
+		return reply, err
+	}
+	// Admission happened before shutdown. Elapsed installation time cannot
+	// renew the permit or invalidate its already completed operation.
+	if err := verifyPermit(permit, ca, n.Now(), true); err != nil {
+		return reply, err
+	}
+	if err := n.verifyColdBackup(dir, job.Backup); err != nil {
+		return reply, err
+	}
+	return n.verifyActivation(ctx, job)
 }
 
 // MessageStep runs in the separately provisioned native maintenance service,
@@ -249,7 +294,11 @@ func (n *Native) MessageStep(ctx context.Context) (bool, error) {
 	case "accepted":
 		return true, report("failed", "Maintenance was interrupted before a durable execution admission; review the original request rather than automatically retrying it.")
 	case "executing":
-		status, err := n.Handle(ctx, domain.UpgradeNativeRequest{Action: "status", ID: permit.Proposal.Challenge.ID})
+		status, err := n.recoverMessageReceipt(ctx, *permit)
+		if ctx.Err() != nil {
+			// A supervisor restart interrupted inspection, not installation.
+			return true, ctx.Err()
+		}
 		if err == nil && status.State == "verified" {
 			return true, reportVerified(status)
 		}
@@ -262,6 +311,11 @@ func (n *Native) MessageStep(ctx context.Context) (bool, error) {
 	}
 	if err := report("executing", "The target is beginning its admitted maintenance action; work remains paused and completion will be reported separately."); err != nil {
 		return true, err
+	}
+	// A denied admission can deliver and acknowledge a terminal failure.
+	// That acknowledgement must never be treated as permission to proceed.
+	if progress.Request.State != "executing" {
+		return true, nil
 	}
 	prepared, err := n.Handle(ctx, domain.UpgradeNativeRequest{Action: "prepare", ID: permit.Proposal.Challenge.ID, Permit: permit})
 	if err == nil && prepared.State == "verified" {

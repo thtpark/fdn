@@ -127,6 +127,10 @@ commands.
    `upgrade check`, `upgrade plan --input TARGETS --output PLAN`, `upgrade apply
    --input PLAN` and `upgrade status --input PLAN` after an operator bootstraps
    upgrade-capable binaries and each protected native policy/CA/receiver.
+   With a compatible 0.3.91 server, CLI and identity proxy, a manual Founder
+   may add `--rollout-window 4h` to one Foundation-routed apply. Keep the plan
+   and recovery key. Use read-only status after a disconnect. Never replay
+   apply or extend an earlier permit.
    From 0.3.39, exact minimal role/target/platform entries use Foundation-routed
    inspect/challenge/status without per-target SSH or cloud login; an explicit
    `--via-foundation` overrides older operator target files. Native policies

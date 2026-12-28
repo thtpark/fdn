@@ -564,7 +564,7 @@ closed rather than installing a different release.
 | --- | --- |
 | `agent-cli upgrade check` | `[--platform linux-amd64\|linux-arm64\|darwin-arm64] [--input TARGETS --via-foundation]`; Founder-only published release and actual target-owned inventory; durable inspection metadata, no mode/package/service changes |
 | `agent-cli upgrade plan` | `--input TARGETS --output PLAN [--via-foundation]`; private exact target/source/nonce/hash plan and off-host `PLAN.agekey`; no installation; a pending plan2 resumes only with the same operation/targets/output/key |
-| `agent-cli upgrade apply` | `--input PLAN`; record a scoped temporary pause, authorize exact permits and queue private target-owned maintenance requests; returns queued, never installed |
+| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
 | `agent-cli upgrade status` | `--input PLAN [--via-foundation\|--operator]`; read retained planning/preflight without dispatch, or request target-owned native status; explicit retained operator recovery works while Foundation is offline; no install/retry authority |
 | `agent-cli upgrade-lease` | Internal native-helper command, bounded protobuf stdin/stdout only; exact issuer/target requests a fresh server nonce proof; no installer/inference |
 | `agent-service upgrade-helper` | `--policy FILE`; administrator-provisioned worker updater, bounded protobuf stdin/stdout only |
@@ -654,7 +654,25 @@ The worker may have restarted its identity service solely to deliver that
 failure. Keep the runner paused and follow the
 [native storage and recovery guidance](DEPLOYMENT.md#disk-space-before-native-shutdown).
 
-`apply` authenticates Founder on the server, pauses affected agents (all agents
+For a Foundation-routed plan2, the manual Founder can use
+`agent-cli upgrade apply --input PLAN --rollout-window 4h`. Choose a duration
+from 15m to 24h in whole seconds. This gives Foundation a deadline for
+admitting the exact targets in order. It commits the approval, pauses and
+first request together. The Founder can disconnect after acceptance.
+Each later worker answers a new challenge after its predecessors verify.
+Each permit still lasts at most 15 minutes and the 30-second start lease must
+fit inside the remaining authority. A job already admitted may finish later.
+
+Keep PLAN and PLAN.agekey private. After a disconnect or uncertain reply use
+`agent-cli upgrade status --input PLAN`. This reads the server record for
+`rollout-submitting` or `rollout-accepted` without issuing any new action.
+An absent record can mean submission is still in flight. Never repeat apply.
+A blocked result preserves the temporary pauses for Founder reconciliation.
+Inspect the last step and any pending receipts before planning more work.
+The window requires compatible endpoints and cannot fall back to operator
+access or to the original submission path.
+
+Without the window, `apply` authenticates Founder on the server, pauses affected agents (all agents
 for a Foundation upgrade), signs immutable 15-minute exact permits and persists
 submission before queueing private request messages. It never directly invokes
 remote prepare/install. The plan retains each message ID; use `message show` and

@@ -3,15 +3,32 @@
 `message.NewSession(ctx, conn, handler)` takes ownership of an **already admitted**
 `net.Conn`. Both ends initialize concurrently, including with `net.Pipe`. Two
 simultaneous send/read handshake phases require exact protocol version **2** and
-the SHA-256 of `payload.proto`; there is no legacy fallback. Protocol/API/SQL
-versions are separate. Wire changes require a new protocol version. Payload
-contract changes require both peers to upgrade together.
+the SHA-256 of `payload.proto`. There is no legacy fallback. Protocol/API/SQL
+versions are separate. Wire changes require a new protocol version. Changes to
+the base payload contract require both peers to upgrade together.
 
 The session has no identity, authentication, operation authorization, discovery
 timer, business poller, HTTP path, HTTP server, gRPC or net/rpc implementation.
 An adapter must allowlist each `Operation`, bind its exact input/output types,
 validate its narrow `Target`/`Query`, and apply current application authority.
 Correlation IDs are connection-local and unrelated to durable operation IDs.
+
+## Upgrade rollout compatibility
+
+The v0.3.90 base contract stays byte-identical so an existing receiver can
+reconnect after a Foundation upgrade. The new rollout operations use
+`rollout.proto`, which imports the base contract and adds only the rollout
+request, status, step and their collection types. The CLI, Founder identity
+service and Foundation server must agree on this extension to submit or read a
+rollout. The binary operation names are `command.upgrades.rollouts.<sha256>`
+and `query.upgrades.rollouts.by_id.<sha256>`. The suffix is the full lowercase
+SHA-256 hex digest of the generated `rollout.proto` file.
+
+The identity proxy and server each require an exact registered operation name
+before decoding. A missing or different digest is rejected without changing
+the session or attempting an older operation. Workers continue to receive
+existing preflight, request, lease and result messages. Those operations keep
+their original names, fields and handshake checks.
 
 ## API and lifetime
 
@@ -56,9 +73,10 @@ call is harmless and idempotent.
 
 `MarshalPayload` / `UnmarshalPayload` use standard protobuf descriptors,
 `dynamicpb` and the standard deterministic protobuf binary marshaler. Neither
-function JSON-marshals application data. `payload.proto` is directly compilable;
-`payloadschema/fields.json` is its explicit field-number ledger. No hash, map
-iteration order, or current Go declaration order assigns runtime field numbers.
+function JSON-marshals application data. Both generated schemas compile together
+and use `payloadschema/fields.json` as their explicit field-number ledger. No
+hash, map iteration order, or current Go declaration order assigns runtime
+field numbers.
 
 All current domain DTOs and `domain.Page[T]` are supported, including embedded
 `Command`, string aliases, nested DTOs, exact signed/unsigned 64-bit integers,
@@ -96,8 +114,8 @@ field uses the child's node directly: missing means nil; a present zero child
 means an explicit zero edit. Container/byte nodes preserve nil versus non-nil
 empty values, including root `[]domain.Task{}` and an empty `Page.Items`.
 Container-node `present=false` forbids items. Map keys are unique and sorted on
-encode. Root/nested container instantiations follow the same named templates;
-the checked-in contract materializes all current domain types and their common
+encode. Root/nested container instantiations follow the same named templates.
+The checked-in contracts materialize all current domain types and their common
 root list/map/page forms.
 
 Raw JSON requests/proposals must be strict-decoded into the operation's exact
@@ -156,13 +174,14 @@ go test -race -count=1 ./internal/message
 ```
 
 To deliberately add domain fields, run `go run ./tools/protocol --update-fields`
-and then `go run ./tools/protocol`. Existing IDs are retained; removed fields are
+and then `go run ./tools/protocol`. Existing IDs are retained. Removed fields are
 reserved and IDs are never recycled. Review the generated contract as a clean
 version change. Normal generation/check builds the pinned Go plugin locally in
-`tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`;
-it installs nothing globally and removes its work directory. When the environment
-requires project-local scratch space, set `TMPDIR`/`GOTMPDIR` to an existing,
-separate project-owned directory before invoking Go.
+`tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`
+and `rollout.proto` together. It installs nothing globally and removes its work
+directory. When the environment requires project-local scratch space, set
+`TMPDIR`/`GOTMPDIR` to an existing, separate project-owned directory before
+invoking Go.
 
 The package tests cover every current domain DTO, deterministic schema output,
 integer extremes, empty collections, edit presence/shadowing, malformed/protected

@@ -49,12 +49,15 @@ func roundTrip(t *testing.T, original any) {
 }
 
 func TestPayloadContractReproducible(t *testing.T) {
-	contract, err := payloadschema.Contract()
+	contract, rollout, err := payloadschema.Contracts()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if contract != payloadContract {
 		t.Fatal("payload.proto is stale; run go run ./tools/protocol")
+	}
+	if rollout != rolloutContract || RolloutSchemaSHA256() != domain.Hash(rollout) {
+		t.Fatal("rollout.proto or its operation fingerprint is stale; run go run ./tools/protocol")
 	}
 }
 

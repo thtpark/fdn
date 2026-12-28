@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -54,7 +55,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		}
 		client := r.client
 		validated := false
-		ensureFounder := func() error {
+		ensureClient := func() error {
 			if client == nil {
 				var err error
 				client, err = api.NewLocalClient(r.config)
@@ -62,6 +63,12 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 					return err
 				}
 				client.Credential = credential
+			}
+			return nil
+		}
+		ensureFounder := func() error {
+			if err := ensureClient(); err != nil {
+				return err
 			}
 			if !validated {
 				founder, err := api.Call[domain.Agent](ctx, client, "GET", "/v1/me", nil)
@@ -81,6 +88,15 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 					client.Close()
 				}
 			}()
+		}
+		if plan.RolloutWindowSeconds != 0 || strings.HasPrefix(plan.State, "rollout-") {
+			if *operator {
+				return nil, domain.Fail(domain.Denied, "a delegated rollout is tracked only through its Foundation record")
+			}
+			if err := ensureClient(); err != nil {
+				return nil, err
+			}
+			return rolloutStatus(ctx, client, plan)
 		}
 		if plan.Version == 2 && (plan.State == "planning" || plan.State == "planned") && !*operator {
 			observations := []domain.UpgradePreflight{}
@@ -140,6 +156,10 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	}
 	fs := flag.NewFlagSet("upgrade "+args[0], flag.ContinueOnError)
 	input := fs.String("input", "", "private operator targets or retained upgrade plan")
+	var window rolloutWindow
+	if args[0] == "apply" {
+		fs.Var(&window, "rollout-window", "delegate this exact sequence to Foundation for 15m through 24h")
+	}
 	output := ""
 	if args[0] == "plan" {
 		fs.StringVar(&output, "output", "", "new private immutable-source plan")
@@ -334,8 +354,11 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		plan.FounderID != founder || len(plan.Items) == 0 || len(plan.Items) > 32 {
 		return nil, domain.Fail(domain.Denied, "upgrade plan does not belong to this current Founder/Foundation")
 	}
-	if plan.State != "planned" {
+	if plan.State != "planned" || plan.RolloutWindowSeconds != 0 {
 		return nil, domain.Fail(domain.Conflict, "upgrade plan was already submitted; use upgrade status after uncertainty, never rerun installation")
+	}
+	if window != 0 && (plan.FounderID != r.client.Credential.AgentID || plan.RecoveryKey != inputPath+".agekey") {
+		return nil, domain.Fail(domain.Denied, "use the original Founder's private routed plan and its matching recovery key")
 	}
 	if err := verifyUpgradeRecoveryKey(plan); err != nil {
 		return nil, err
@@ -345,6 +368,25 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		return nil, err
 	}
 	defer lock.Close()
+	// Serialize both apply paths with planning and check for a submission
+	// that finished while this process was validating its first snapshot.
+	if plan.Version == 2 {
+		planLock, err := secure.Acquire(inputPath + ".lock")
+		if err != nil {
+			return nil, err
+		}
+		defer planLock.Close()
+		var retained upgrade.Plan
+		if err := config.Read(inputPath, &retained); err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(retained, plan) {
+			return nil, domain.Fail(domain.Conflict, "upgrade plan changed during validation, inspect upgrade status")
+		}
+	}
+	if window != 0 {
+		return submitRollout(ctx, r.client, authority, catalog, inputPath, plan, window)
+	}
 	maintenance := domain.UpgradeMaintenanceRequest{Command: domain.Command{OperationID: plan.ID + ".maintenance"}, ID: plan.ID}
 	for _, item := range plan.Items {
 		maintenance.Proposals = append(maintenance.Proposals, item.Proposal)

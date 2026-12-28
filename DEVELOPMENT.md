@@ -631,6 +631,14 @@ Preserve current authority/generation/project epochs, task approval/spending/
 pause/session fences, exact prepared decisions and non-forcing insistence.
 Keep immediate central safety/authority state and narrow auth/diagnostic controls.
 
+Test delegated upgrade approval as one transaction, including a failed
+signature and a lost POST response. Exercise server restarts, an offline
+Founder, a sequence longer than 15 minutes, stale approvals, expired or
+overlapping steps and exact read-only replay. Advance only on native evidence.
+Check that certificate renewal preserves the mode decision while a new
+same-mode request supersedes it. Keep the common receiver payload contract
+stable and verify the operation-specific rollout schema separately.
+
 Current temporary maintenance batches bind prior AI intent to exact permits,
 rollout messages and typed native source/backup results. Only unchanged pauses
 may restore AI; text-only/failed results and independent fences remain explicit
