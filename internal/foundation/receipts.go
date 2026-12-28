@@ -77,6 +77,8 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "agent-operation", ID: v.ID}
 	case domain.UpgradePermit:
 		ref = storedResult{Kind: "upgrade-permit", ID: domain.Hash(v.Signature)}
+	case domain.UpgradeRollout:
+		ref = storedResult{Kind: "upgrade-rollout", ID: v.ID}
 	case domain.UpgradePreflight:
 		ref = storedResult{Kind: "upgrade-preflight", ID: v.ID}
 	case domain.Session:
@@ -107,7 +109,7 @@ func resultReceipt(value any) ([]byte, error) {
 	return json.Marshal(ref)
 }
 
-func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []byte) (T, error) {
+func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []byte, now int64) (T, error) {
 	var zero T
 	var ref storedResult
 	if err := json.Unmarshal(data, &ref); err != nil {
@@ -201,6 +203,8 @@ func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []b
 			}
 			value = permit
 		}
+	case "upgrade-rollout":
+		value, err = rolloutView(ctx, tx, actor, ref.ID, now)
 	case "upgrade-preflight":
 		var record domain.UpgradePreflight
 		record, err = readUpgradePreflight(ctx, tx, ref.ID)

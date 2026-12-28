@@ -178,6 +178,17 @@ func TestPublicIdentityStatusAndFounderRevocationRemainOrdinaryRoutes(t *testing
 		{http.MethodPost, "/v1/identity/recover-founder", false},
 		{http.MethodGet, "/v1/upgrades/context", true},
 		{http.MethodPost, "/v1/upgrades/maintenance", true},
+		{http.MethodPost, "/v1/upgrades/rollouts", true},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture", true},
+		{http.MethodPost, "/v1/upgrades/rollouts?force=true", false},
+		{http.MethodPost, "/v1/upgrades/rollouts?", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture?force=true", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture?", false},
+		{http.MethodGet, "/v1/upgrades/rollouts", false},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_fixture", false},
+		{http.MethodPut, "/v1/upgrades/rollouts", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture/extra", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture%2Fextra", false},
 		{http.MethodPost, "/v1/upgrades/authorize", true},
 		{http.MethodPost, "/v1/upgrades/lease", true},
 		{http.MethodGet, "/v1/upgrades/context?force=true", false},
@@ -222,6 +233,8 @@ func TestWorkerProxyForwardsExactDiagnosticAndOperationRoutes(t *testing.T) {
 		forwarded <- recordedRequest{request.Clone(context.Background()), body}
 		var value any = domain.AgentOperation{Version: domain.AgentOperationVersion, ID: "message_fixture", State: "queued", CreatedAt: 1800000000, ExpiresAt: 1800000900, ServerObservedAt: 1800000002}
 		switch request.URL.Path {
+		case "/v1/upgrades/rollouts", "/v1/upgrades/rollouts/upgrade_fixture":
+			value = domain.UpgradeRollout{ID: "upgrade_fixture", FounderID: "agent_fixture", WindowSeconds: 14400}
 		case "/v1/notes":
 			value = domain.Note{ID: "note_company", Scope: domain.CompanyNotes}
 		case "/v1/note-context":
@@ -250,6 +263,8 @@ func TestWorkerProxyForwardsExactDiagnosticAndOperationRoutes(t *testing.T) {
 		body         any
 	}{
 		{http.MethodPost, "/v1/agents/agent_fixture/status", domain.AgentStatusRequest{Command: domain.Command{OperationID: "status-fixture"}, Text: &publicText}},
+		{http.MethodPost, "/v1/upgrades/rollouts", domain.UpgradeRolloutRequest{Command: domain.Command{OperationID: "upgrade_fixture.rollout"}, ID: "upgrade_fixture", WindowSeconds: 14400}},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture", nil},
 		{http.MethodGet, "/v1/notes?scope=company", nil},
 		{http.MethodGet, "/v1/note-context?project=project_fixture", nil},
 		{http.MethodGet, "/v1/announcements/audience?scope=global", nil},

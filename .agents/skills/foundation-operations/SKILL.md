@@ -226,6 +226,9 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
      install/verify and reply with actual results; Foundation completes before
      dependent agents. Inspect message show/thread for queued/accepted/refused/
      completed/failed states; delivery/acceptance never means installation.
+     An explicitly approved `--rollout-window` delegates a Foundation-routed
+     sequence to the server. Check the original plan with `upgrade status`
+     after a lost reply. Preserve blocked pauses for Founder reconciliation.
      Check the original result for a pre-stop storage refusal. After a failed
      backup, a running identity can mean the worker restored reporting only.
      Verify the original job, partial archive and runner before a fresh plan.

@@ -71,7 +71,14 @@ func operationName(pattern string) string {
 	path = strings.TrimPrefix(path, "/v1/")
 	path = strings.TrimPrefix(path, "/")
 	path = strings.ReplaceAll(path, "{id}", "by_id")
-	return prefix + strings.ReplaceAll(path, "/", ".")
+	name := prefix + strings.ReplaceAll(path, "/", ".")
+	// Only these operations use rollout.proto. A peer with a different
+	// extension rejects the operation before parsing its payload.
+	switch pattern {
+	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}":
+		return name + "." + message.RolloutSchemaSHA256()
+	}
+	return name
 }
 
 func operationQueries(pattern string) map[string]bool {

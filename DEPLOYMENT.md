@@ -143,6 +143,44 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.91
+
+Server SQL remains at 16. Existing session version 2 and its base payload
+contract stay unchanged. For the first transition from 0.3.90, use the
+existing approved process to upgrade the server and verify it independently.
+Update the Founder's CLI and identity proxy before using the new commands.
+Existing workers can answer the same preflights and installation messages.
+The improved receipt recovery takes effect on each receiver once it runs
+the new executable. Verify independent supervision and the active build.
+
+For a multi-target rollout, check current work and storage, retain one
+verified rollback, then prepare a fresh Foundation-routed plan. Submit it
+once with an explicit approval window, for example
+`agent-cli upgrade apply --input /PRIVATE/plan.json --rollout-window 4h`.
+Foundation stores the exact approval and starts the first step atomically.
+Once accepted, the Founder can close the laptop. Every target must still
+reach Foundation and its release source. After a server upgrade the new
+service and its independent receiver must come back to report the result.
+
+- The server goes first when included. Foundation reserves the whole fleet
+  for that sequence. Worker-only sequences reserve all their listed targets.
+- Each next worker must confirm its source, identity, generation, platform
+  and policy again. Only the challenge ID, nonce and expiry can change.
+- The window bounds new starts. Expired authority, missing or unsafe
+  evidence and changed permissions stop advancement. An already executing
+  step remains reserved while its result is unknown.
+- Reconnect and run `agent-cli upgrade status --input /PRIVATE/plan.json`.
+  Read the last result before intervening. Preserve any private backup key,
+  inflight journal and receipt. A disconnected receiver can recheck a proven
+  installation and deliver its result. It never retries an interrupted
+  mutation. Uncertain local effects still require operator inspection.
+- Restoration requires every verified, resume-safe result and unchanged
+  authority and mode requests. Same-generation certificate renewal preserves
+  a pause. A new manual decision supersedes it, even in the same second.
+
+Existing submissions retain their original deadlines and recovery rules.
+This feature cannot adopt a failed batch or extend its permits.
+
 ## Upgrade to 0.3.90
 
 From 0.3.89, server SQL stays at 16 and the native session protocol stays at 2.
