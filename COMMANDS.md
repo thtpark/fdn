@@ -646,6 +646,14 @@ retaining exact pending reports for the new process rather than repeating
 installation. These permission controls do not grant OS privilege or publish
 the release.
 
+Before submission, `upgrade apply` checks the retained age key against every
+planned recipient. Updated receivers check disk space before service shutdown.
+A space refusal leaves the existing service state intact. For a failure during
+the backup, inspect `upgrade status --input PLAN` and the original request.
+The worker may have restarted its identity service solely to deliver that
+failure. Keep the runner paused and follow the
+[native storage and recovery guidance](DEPLOYMENT.md#disk-space-before-native-shutdown).
+
 `apply` authenticates Founder on the server, pauses affected agents (all agents
 for a Foundation upgrade), signs immutable 15-minute exact permits and persists
 submission before queueing private request messages. It never directly invokes
@@ -2490,6 +2498,11 @@ Managed Codex exec uses capability-checked `--json` event output and the exact
 `--output-last-message` file for its final structured reply. Human-format prompt/
 tool diagnostics must not unnecessarily fill stderr. Existing stdout/stderr
 and final-reply limits stay enforced; genuine overflow remains failure.
+
+An automatic Codex or Copilot update may retire a previously tracked
+automatic build after verifying the active version and a working fallback.
+See [managed provider storage](DEPLOYMENT.md#managed-provider-storage) for
+the safety checks and cases where extra builds remain.
 
 Provider install/update and worker daemon startup install managed `codex`,
 `copilot` and `agy` launchers in `$HOME/.foundation/bin`. They dispatch through `provider exec`,

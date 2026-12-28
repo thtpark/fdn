@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.89`) uses server SQL **16**, preserving
+overwritten. Current source (`0.3.90`) uses server SQL **16**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -521,9 +521,12 @@ provider-auth copying is needed.
 Managed updates resolve public registry metadata, use exact integrity-locked
 packages, disable install scripts, audit registry signatures, smoke-check the
 version/non-prompting capabilities, and atomically change the active pointer.
-Previous versions remain. Updates serialize with work; failed staging leaves
-the active version unchanged. Automatic checks are daily; explicit executable
-overrides are not updated. No silent fallback to another provider/model occurs.
+Updates share the worker's execution slot. Failed staging leaves the active
+version unchanged. Automatic checks run daily and skip executable overrides.
+For Codex and Copilot, [automatic cleanup](DEPLOYMENT.md#managed-provider-storage)
+keeps the active build and a tested fallback. Older manual installs and builds
+with uncertain ownership or use stay on disk. Keeping a fallback does not
+change the selected provider or model.
 
 Use `agent-cli provider login --provider codex` in a human terminal or open
 the worker's protected sign-in terminal. Press Return for ChatGPT or choose

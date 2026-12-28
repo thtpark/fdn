@@ -268,7 +268,14 @@ func (n *Native) MessageStep(ctx context.Context) (bool, error) {
 		return true, reportVerified(prepared)
 	}
 	if err != nil || prepared.State != "prepared" {
-		failure := report("failed", "The target could not safely prepare the exact native upgrade. Inspect native evidence; identity, work and recovery fences were not overridden.")
+		reason := "The target could not safely prepare the exact native upgrade. Inspect native evidence. Identity, work and recovery fences were preserved."
+		var shortage *spaceShortfall
+		if errors.As(err, &shortage) {
+			reason = shortage.Error()
+		} else if errors.Is(err, syscall.ENOSPC) {
+			reason = "Disk space ran low during upgrade preparation. Installation did not begin. Inspect the retained backup and service state before any new request."
+		}
+		failure := report("failed", reason)
 		return true, errors.Join(err, failure)
 	}
 	completed, err := n.Handle(ctx, domain.UpgradeNativeRequest{Action: "apply", ID: permit.Proposal.Challenge.ID, Permit: permit})
