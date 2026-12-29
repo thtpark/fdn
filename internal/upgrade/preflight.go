@@ -131,6 +131,11 @@ func ValidatePreflightResult(record domain.UpgradePreflight, reply domain.Upgrad
 		return err
 	}
 	if request.Native.Action == "inspect" {
+		if reply.Code != "" {
+			if _, _, _, ok := ParseRollbackInventory(reply.Code); !ok || request.Role != "agent" {
+				return domain.Fail(domain.Invalid, "unexpected rollback inventory in native inspection")
+			}
+		}
 		if reply.State != "observed" || reply.Version != challenge.CurrentVersion || reply.Commit != challenge.CurrentCommit ||
 			challenge.ID != "" || challenge.Nonce != "" || challenge.ExpiresAt != 0 {
 			return domain.Fail(domain.Invalid, "native inspection must report actual source without a fabricated challenge")

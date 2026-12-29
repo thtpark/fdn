@@ -82,7 +82,7 @@ func (n *Native) verifyRollout(ctx context.Context, record domain.UpgradePreflig
 	if request.OperationID != RolloutVerifyPrefix+hash || permit.ActorID != record.FounderID ||
 		record.FounderBindingID == record.FounderID && permit.ActorGeneration != record.FounderGeneration ||
 		c.ID != id || c.InstanceID != p.InstanceID || c.TargetID != p.TargetID || c.Role != p.Role ||
-		c.Generation != record.TargetGeneration || p.Role == "foundation" && c.Generation != 1 || c.PolicySHA256 != n.policyHash() ||
+		c.Generation != record.TargetGeneration || p.Role == "foundation" && c.Generation != 1 || !n.verifiedPolicyMatches(job) ||
 		release.Platform != request.Platform {
 		return empty, domain.Fail(domain.Denied, "rollout permit, target, policy or running receiver changed")
 	}

@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +11,60 @@ import (
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/domain"
 )
+
+func TestHeldTaskCountsUseOnlyTheMatchingCompletedLocalScan(t *testing.T) {
+	f := sharedAuthorityFixture(t)
+	e, ctx := f.engine, context.Background()
+	st := Status{State: "blocked", Mode: "ai"}
+	st.Blockers = []Blocker{{TaskID: "task_private", Reason: "private note"}, {TaskID: "task_private"}}
+	check := func(want string) {
+		t.Helper()
+		got, err := e.Status(ctx)
+		if err != nil || got.ActivityText != want {
+			t.Fatalf("want %q, got %q, %v", want, got.ActivityText, err)
+		}
+	}
+	for i := range 2 {
+		if err := e.beginHealth(ctx, e.Config); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			// Checking falls back to the public summary without the old count.
+			check("Idle with tasks on hold")
+		}
+		if err := e.finishHealth(ctx, st, nil); err != nil {
+			t.Fatal(err)
+		}
+		st.Health = readHealth(t, e)
+		if i > 0 {
+			// New health arrived before the new blocker list.
+			check("Idle with tasks on hold")
+		}
+		if err := e.State.Put(ctx, "work-status", st); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			check("Idle with 1 task on hold")
+			for j := range 10000 {
+				st.Blockers = append(st.Blockers, Blocker{TaskID: fmt.Sprintf("task_private_%d", j)})
+			}
+		} else {
+			check("Idle with 10000+ tasks on hold")
+		}
+		if got := domain.SummarizeActivity(*st.Health); got.Text != "Idle with tasks on hold" || got.State != "idle" {
+			t.Fatal("local counts changed the public activity", got)
+		}
+		select {
+		case <-e.statusWake:
+			t.Fatal("local count caused urgent publication")
+		default:
+		}
+	}
+	if err := e.State.Put(ctx, "session-fence", map[string]bool{"active": true}); err != nil {
+		t.Fatal(err)
+	}
+	check("Waiting for session recovery")
+}
 
 func TestTaskWaitsLeaveWorkerAvailableWithNoMisattributedAction(t *testing.T) {
 	f := sharedAuthorityFixture(t)
@@ -37,7 +92,7 @@ func TestTaskWaitsLeaveWorkerAvailableWithNoMisattributedAction(t *testing.T) {
 			}
 		}
 		h := st.Health
-		if h == nil || h.Phase != "idle" || h.Blocker != "" || h.ActionID != "" || h.TaskID != "" || h.JournalID != "" || h.LastProgressAt != 0 || h.BlockedSinceAt != 0 || st.ActivityText != "Idle with tasks on hold" {
+		if h == nil || h.Phase != "idle" || h.Blocker != "" || h.ActionID != "" || h.TaskID != "" || h.JournalID != "" || h.LastProgressAt != 0 || h.BlockedSinceAt != 0 || st.ActivityText != "Idle with 2 tasks on hold" {
 			t.Fatal("task wait appeared as a worker outage or progress", h, st.ActivityText)
 		}
 		if err := domain.ValidateWorkerHealth(*h); err != nil {
@@ -51,7 +106,7 @@ func TestTaskWaitsLeaveWorkerAvailableWithNoMisattributedAction(t *testing.T) {
 	m := domain.Message{ID: "message_ready", Revision: 1, SenderID: "agent_founder", RecipientID: f.me.ID, Kind: "direct", State: "pending", ResponseRequest: true}
 	f.messages[m.ID] = m
 	st, err := f.engine.Step(ctx, false)
-	if err != nil || st.State != "message" || len(st.Blockers) != 2 || f.messages[m.ID].State != "handled" || f.executor.invocations.Load() != 1 {
+	if err != nil || st.State != "message" || len(st.Blockers) != 2 || strings.Contains(st.ActivityText, "on hold") || f.messages[m.ID].State != "handled" || f.executor.invocations.Load() != 1 {
 		t.Fatal("independent work stalled", st, err)
 	}
 }

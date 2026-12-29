@@ -280,10 +280,6 @@ func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, la
 	} else if unblocked {
 		return reason, nil
 	}
-	blocker := "work-prerequisite"
-	if provider.ValidFailureStage(block.Stage) {
-		blocker = block.Stage
-	}
 	failureKind := block.Failure
 	if failureKind == "" {
 		failureKind = "reply-rejected"
@@ -291,7 +287,18 @@ func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, la
 	_, helpErr := e.requestPermissionWithDetails(ctx, c, launch.Task, "text-response:"+block.JournalID, "provider-response", PermissionDetails{
 		Phase: launch.Phase, Stage: block.Stage, Provider: block.Provider, Model: block.Model, Failure: failureKind,
 	})
-	return "", textResponseFenced{errors.Join(domain.Fail(domain.Prerequisite, "failed tool-disabled review retained in "+block.JournalID+"; exact local work recover is required before repeating this source"), helpErr, e.blockHealth(ctx, blocker))}
+	// Attention and research skip this exact source and keep scanning. A
+	// retained review without a provider stage says nothing about the next
+	// candidate or the worker's availability. Preserve its fence and help
+	// request, and keep reporting concrete provider and delivery failures.
+	var healthErr error
+	switch {
+	case provider.ValidFailureStage(block.Stage):
+		healthErr = e.blockHealth(ctx, block.Stage)
+	case helpErr != nil || block.Stage != "" || (launch.Phase != "attention" && launch.Phase != "research"):
+		healthErr = e.blockHealth(ctx, "work-prerequisite")
+	}
+	return "", textResponseFenced{errors.Join(domain.Fail(domain.Prerequisite, "failed tool-disabled review retained in "+block.JournalID+"; exact local work recover is required before repeating this source"), helpErr, healthErr)}
 }
 
 func (e *Engine) rejectTextResponse(ctx context.Context, journal *local.Journal, launch Launch, cause error) error {
