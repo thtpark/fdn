@@ -768,6 +768,14 @@ controller activity, never private message text, task titles, paths or transcrip
 and requires no model call. Local `work status` `activity_text` is the current
 safe controller description; public publication can intentionally lag it.
 
+After a scan that finds only task holds, the local queue can report
+`state:"blocked"` while the worker reports `health.phase:"idle"`. The
+worker can still accept unrelated work. Local `work status` counts distinct
+tasks in its activity text, for example “Idle with 22 tasks on hold”.
+The shared status says “Idle with tasks on hold”. Inspect `blockers` for
+task details and `text_response_blocks` for individual review fences. An
+expired help request does not clear a fence or authorize a retry.
+
 Normal changes publish at most once per **60 seconds**. Identical statuses do not
 bump publication time; rapid changes coalesce to the latest pending candidate.
 Meaningful blocked/paused/recovery transitions can publish immediately. Bookkeeping

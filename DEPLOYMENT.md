@@ -253,8 +253,10 @@ coding time limits.
 - **Reply scheduling and task holds**: workers alternate overdue eligible
   replies with productive task scans while preserving urgent work,
   quarantines and authorization checks. Task-specific holds stay separate
-  from worker availability (`Idle with tasks on hold`), and workers skip
-  expensive preparation for tasks whose retry budget is already exhausted.
+  from worker availability. Local work status counts distinct held tasks.
+  Retained mentions and research reviews without a provider failure stage
+  stay fenced at their original source. Workers skip expensive preparation
+  for spent retry budgets and matching recovery results.
 - **Effective coding time limits**: coding runs record `coding_limits`
   (effective first window, inactivity limit and hard ceiling in seconds) in
   private journals and provider context, distinguishing active streaming

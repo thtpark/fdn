@@ -219,7 +219,7 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return status, err
 	}
-	status.Health, err = e.health(ctx)
+	health, err := e.health(ctx)
 	if err != nil {
 		return status, err
 	}
@@ -227,7 +227,8 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return status, err
 	}
-	status.ActivityText, err = e.activityText(ctx, status.Health)
+	status.ActivityText, err = e.activityText(ctx, health, &status)
+	status.Health = health
 	if err != nil {
 		return status, err
 	}
@@ -301,7 +302,7 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		} else {
 			status.TextResponseBlocks = blocks
 		}
-		if text, readErr := e.activityText(saveCtx, status.Health); readErr != nil {
+		if text, readErr := e.activityText(saveCtx, status.Health, &status); readErr != nil {
 			err = errors.Join(err, readErr)
 		} else {
 			status.ActivityText = text
@@ -583,9 +584,7 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 			continue
 		}
 		if task.UnsafeRetry && task.RetryApproval == nil {
-			// A known wait or exhausted budget needs no discussion, notes
-			// or workspace context. Admission rechecks these same guards.
-			recoveryErr := e.taskRecoveryEligibility(ctx, task)
+			recoveryErr := e.scheduledRecoveryEligibility(ctx, task)
 			if recoveryErr == nil {
 				var launch Launch
 				launch, recoveryErr = e.launch(ctx, domain.RecoveryRun, &task)

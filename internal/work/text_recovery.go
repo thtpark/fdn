@@ -246,6 +246,11 @@ func (e *Engine) autoUnblockTextResponse(ctx context.Context, c config.Worker, l
 	if block.State != "blocked" || block.Failure != "interrupted" || e.Executor == nil || e.Client == nil {
 		return false, "", nil
 	}
+	// Neither automatic recovery path can authorize this legacy record.
+	// Do not probe providers on each scan while it awaits explicit review.
+	if block.ProviderSignature == "" && block.Stage == "" {
+		return false, "", nil
+	}
 	journal, err := e.State.Journal(ctx, block.JournalID)
 	if err != nil {
 		if domain.AsFault(err).Code == domain.NotFound {

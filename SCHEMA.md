@@ -587,6 +587,11 @@ same sequence and changed component problems; it is not a progress claim.
 Sequence 0 before the first controller step is valid unknown-phase diagnostic
 data. Repeated idle steps never advance `last_progress_at`.
 
+An idle AI worker can report activity `task-readiness` after a completed
+scan found only task-specific waits. The local worker counts distinct held
+tasks for its activity text. The heartbeat carries the existing activity
+code without the task list, review evidence or local count.
+
 Safe provider versions match `^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$` or are
 empty; workers reduce unsafe observed versions to unknown/empty. Safe models
 match `^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,255}$` or are empty; workers clear unsafe
