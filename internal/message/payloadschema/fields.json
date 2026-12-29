@@ -2119,6 +2119,10 @@
     "Revoke": {
       "id": 4,
       "name": "revoke"
+    },
+    "VerificationOnly": {
+      "id": 5,
+      "name": "verification_only"
     }
   },
   "Health": {
@@ -3667,6 +3671,10 @@
     "Revision": {
       "id": 6,
       "name": "revision"
+    },
+    "Verifiers": {
+      "id": 10,
+      "name": "verifiers"
     }
   },
   "ProjectChange": {
@@ -6812,6 +6820,14 @@
       "id": 31,
       "name": "last_run_id"
     },
+    "ManagementKey": {
+      "id": 51,
+      "name": "management_key"
+    },
+    "ManagementSubject": {
+      "id": 52,
+      "name": "management_subject"
+    },
     "Model": {
       "id": 11,
       "name": "model"
@@ -6899,6 +6915,10 @@
     "Revision": {
       "id": 15,
       "name": "revision"
+    },
+    "SkipVerification": {
+      "id": 50,
+      "name": "skip_verification"
     },
     "Source": {
       "id": 40,
@@ -7045,6 +7065,10 @@
     "RunID": {
       "id": 20,
       "name": "run_id"
+    },
+    "SkipVerification": {
+      "id": 35,
+      "name": "skip_verification"
     },
     "Source": {
       "id": 28,
@@ -7208,6 +7232,18 @@
       "id": 16,
       "name": "input_file_ids"
     },
+    "ManagementEvidence": {
+      "id": 22,
+      "name": "management_evidence"
+    },
+    "ManagementKey": {
+      "id": 20,
+      "name": "management_key"
+    },
+    "ManagementSubject": {
+      "id": 21,
+      "name": "management_subject"
+    },
     "Model": {
       "id": 13,
       "name": "model"
@@ -7247,6 +7283,10 @@
     "Repetitive": {
       "id": 8,
       "name": "repetitive"
+    },
+    "SkipVerification": {
+      "id": 19,
+      "name": "skip_verification"
     },
     "Source": {
       "id": 14,

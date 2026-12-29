@@ -110,7 +110,7 @@ func (s *Store) SweepHealth(ctx context.Context) error {
 			last = agent.ID
 		}
 		if len(agents) < 128 {
-			return nil
+			return s.sweepProjectHealth(ctx)
 		}
 	}
 }

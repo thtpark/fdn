@@ -394,6 +394,9 @@ func (r *updateRouter) route(change updateChange) error {
 			if err := r.taskParties(task, parties); err != nil {
 				return err
 			}
+			if task.Status == domain.Completed {
+				parties.add(r.projects[task.ProjectID].Verifiers...)
+			}
 		}
 	case "projects":
 		values, err := changeValues[domain.Project](change)
@@ -406,6 +409,7 @@ func (r *updateRouter) route(change updateChange) error {
 		}
 		for _, project := range values {
 			projectParties(project, parties)
+			parties.add(project.Verifiers...)
 		}
 		if err := r.projectDependents(change.id, parties); err != nil {
 			return err

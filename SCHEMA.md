@@ -1571,6 +1571,7 @@ compatible server/proxies/clients/receivers must be deployed together.
 | Issue/revoke assistance approval | Founder only; explicit requester/target scope; delegate expiry is fixed within 24 hours, while Founder-only legacy human-help grants may persist |
 | Create a project | Founder, or specific creation authorization consumed by creation |
 | Grant a delegate | Founder |
+| Grant or revoke a verification-only reviewer | Founder. Applies only to independent result review in that project. |
 | Revoke a project delegate / change project context | Founder or that project's current delegate |
 | Create/edit ordinary task text | Any active enrolled agent |
 | Assign, choose provider/model, retry policy | Founder or the task project's current delegate |
@@ -1754,9 +1755,33 @@ to downgrade an active run. The inspection/corrective-review refinement adds no
 native payload fields or SQL migration; its receipts/provider fields stay local
 and the task change uses the existing wire shape.
 
+### Project queue management and verification policy
+
+The additive fields use existing JSON records. Project `verifiers` lists
+explicit backup reviewers. Only full delegates participate in management.
+A verification-only change updates project revision and leaves the readiness
+epoch intact. Revocation fences live reviews relying on that role.
+
+Task `skip_verification` is optional. Absent means false for ordinary tasks
+and true for eligible repetitive templates. Occurrences store their resolved
+choice. Source, build, reserved project and named-reviewer constraints override
+it. A successful eligible report with no open questions transitions directly
+to Done, retaining its run, result and history without a verification approval.
+
+Management tasks have immutable scope, a stable `management_key` derived from
+a specific hold or finding, and an optional `management_subject` for a PR
+revision. Creating one requires current delegated authority and a current
+project revision. A GitHub request supplies the bounded observation matching
+the owner's recorded check. The server serializes a single task per condition
+and checks authority and source again before execution. A new comment or a
+repeated check alone cannot duplicate a hold inspection. These records never
+serve as source approvals. Management tasks cannot recursively generate
+recovery tasks. Project health stores the scan position and notification
+state in existing settings and pages through outstanding work.
+
 ### Autonomous delegated verification
 
-An eligible independent Founder/delegate controller can select completed results
+An eligible independent Founder, delegate or verification-only controller can select completed results
 after its assigned work. Named/independent policy, current project authority,
 Founder mode control, owned local tools and the same serial slot all still apply.
 A verifier never uses the assignee's private workspace reference or required

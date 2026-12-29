@@ -18,7 +18,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 	items := []domain.Task{}
 	var holds []Blocker
 	for _, project := range projects {
-		if project.Archived || (!me.Founder && !slices.Contains(project.Delegates, me.ID)) {
+		if project.Archived || (!me.Founder && !slices.Contains(project.Delegates, me.ID) && !slices.Contains(project.Verifiers, me.ID)) {
 			continue
 		}
 		cursor := ""

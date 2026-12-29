@@ -160,9 +160,14 @@ func run(update, check bool) error {
 	if err != nil {
 		return err
 	}
+	tasks, err := payloadschema.TaskContract()
+	if err != nil {
+		return err
+	}
+	const taskPath = "internal/message/task_policy.proto"
 	const basePath = "internal/message/payload.proto"
 	const rolloutPath = "internal/message/rollout.proto"
-	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout} {
+	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout, taskPath: tasks} {
 		if check {
 			existing, err := os.ReadFile(path)
 			if err != nil || string(existing) != contract {
@@ -200,7 +205,7 @@ func run(update, check bool) error {
 	if err := command.Run(); err != nil {
 		return err
 	}
-	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), basePath, rolloutPath)
+	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), basePath, rolloutPath, taskPath)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if err := command.Run(); err != nil {
 		return err

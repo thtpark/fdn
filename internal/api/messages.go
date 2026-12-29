@@ -72,9 +72,13 @@ func operationName(pattern string) string {
 	path = strings.TrimPrefix(path, "/")
 	path = strings.ReplaceAll(path, "{id}", "by_id")
 	name := prefix + strings.ReplaceAll(path, "/", ".")
-	// Only these operations use rollout.proto. A peer with a different
+	// Extensions have their own versioned operations. A peer with a different
 	// extension rejects the operation before parsing its payload.
 	switch pattern {
+	case "GET /v1/projects", "GET /v1/projects/{id}", "POST /v1/projects", "POST /v1/projects/{id}/change",
+		"POST /v1/project-creation-grants", "POST /v1/projects/{id}/delegates",
+		"GET /v1/ownership", "GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/tasks", "POST /v1/tasks/{id}/change", "POST /v1/tasks/{id}/report":
+		return name + "." + message.TaskSchemaSHA256()
 	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}", "POST /v1/upgrades/rollouts/{id}/recover":
 		return name + "." + message.RolloutSchemaSHA256()
 	}

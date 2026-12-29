@@ -31,6 +31,16 @@ the session or attempting an older operation. Workers continue to receive
 existing preflight, request, lease and result messages. Those operations keep
 their original names, fields and handshake checks.
 
+## Task and project policy compatibility
+
+The generated `task_policy.proto` imports the unchanged base descriptors.
+The changed project, task, grant, report and ownership operations append
+the SHA-256 of this extension to the operation name. Both peers must accept
+the exact name before decoding. Receivers on 0.3.94 can still establish a
+session and use the unchanged maintenance and rollout operations.
+Regenerate and check all contracts together with `go run ./tools/protocol`
+and `go run ./tools/protocol --check`.
+
 ## API and lifetime
 
 * `Call(ctx, Request)` multiplexes both directions. Calls run concurrently and

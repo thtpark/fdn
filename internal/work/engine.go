@@ -100,27 +100,28 @@ type Status struct {
 }
 
 type Launch struct {
-	CodingLimits       *CodingLimits          `json:"coding_limits,omitempty"`
-	Phase              string                 `json:"phase"`
-	AgentID            string                 `json:"agent_id"`
-	SharedNotes        []domain.Note          `json:"shared_notes"`
-	Attention          *domain.Attention      `json:"attention,omitempty"`
-	ContextIncomplete  bool                   `json:"context_incomplete,omitempty"`
-	Requester          *domain.Agent          `json:"requester,omitempty"`
-	ConversationID     string                 `json:"conversation_action_id,omitempty"`
-	ActionInstructions string                 `json:"action_instructions,omitempty"`
-	Responsibility     *responsibilityContext `json:"responsibility,omitempty"`
-	CandidateAgents    []domain.Agent         `json:"candidate_agents,omitempty"`
-	ExecutorAgent      *domain.Agent          `json:"executor_agent,omitempty"`
-	Recovery           *TaskRecoveryContext   `json:"recovery,omitempty"`
-	Task               *domain.Task           `json:"task,omitempty"`
-	Project            *domain.Project        `json:"project,omitempty"`
-	Capabilities       []local.Observation    `json:"capabilities"`
-	Knowledge          []local.Knowledge      `json:"selected_private_knowledge"`
-	Message            *domain.Message        `json:"message,omitempty"`
-	Room               *domain.MessageRoom    `json:"message_room,omitempty"`
-	RoomMessage        *domain.RoomMessage    `json:"room_message,omitempty"`
-	RoomDelivery       *domain.RoomDelivery   `json:"room_delivery,omitempty"`
+	CodingLimits          *CodingLimits          `json:"coding_limits,omitempty"`
+	Phase                 string                 `json:"phase"`
+	AgentID               string                 `json:"agent_id"`
+	SharedNotes           []domain.Note          `json:"shared_notes"`
+	Attention             *domain.Attention      `json:"attention,omitempty"`
+	ContextIncomplete     bool                   `json:"context_incomplete,omitempty"`
+	Requester             *domain.Agent          `json:"requester,omitempty"`
+	ConversationID        string                 `json:"conversation_action_id,omitempty"`
+	ActionInstructions    string                 `json:"action_instructions,omitempty"`
+	Responsibility        *responsibilityContext `json:"responsibility,omitempty"`
+	DelegateReviewVersion int                    `json:"delegate_review_version,omitempty"`
+	CandidateAgents       []domain.Agent         `json:"candidate_agents,omitempty"`
+	ExecutorAgent         *domain.Agent          `json:"executor_agent,omitempty"`
+	Recovery              *TaskRecoveryContext   `json:"recovery,omitempty"`
+	Task                  *domain.Task           `json:"task,omitempty"`
+	Project               *domain.Project        `json:"project,omitempty"`
+	Capabilities          []local.Observation    `json:"capabilities"`
+	Knowledge             []local.Knowledge      `json:"selected_private_knowledge"`
+	Message               *domain.Message        `json:"message,omitempty"`
+	Room                  *domain.MessageRoom    `json:"message_room,omitempty"`
+	RoomMessage           *domain.RoomMessage    `json:"room_message,omitempty"`
+	RoomDelivery          *domain.RoomDelivery   `json:"room_delivery,omitempty"`
 	// Older journal snapshots used the entire room as a thread. Never
 	// reinterpret a blocked legacy plan as authorization for a new task.
 	ScopedRoomReferences bool                               `json:"scoped_room_references,omitempty"`
@@ -154,6 +155,8 @@ type Engine struct {
 	ProgressRepeatInterval time.Duration
 	lastBusyAt             atomic.Int64
 	nextResponsibilityAt   atomic.Int64
+	nextManagementAt       atomic.Int64
+	inspectFirst           bool                 // accessed only while holding the worker slot
 	responsibilityRetry    map[string]time.Time // accessed only while holding the worker slot
 	configMu               sync.RWMutex
 	statusWake             chan struct{}
@@ -621,6 +624,44 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 			return status, nil
 		}
 	}
+	// Verification can be a long queue (for example after appointing a
+	// backup reviewer). Give team coordination a turn after each verification.
+	// Alternate inspection and triage when both have a sustained backlog.
+	teamTurn := func() (bool, error) {
+		inspect := func() bool {
+			if c.Mode != "ai" {
+				return false
+			}
+			id, err := e.manageProject(ctx, me, tasks)
+			if err != nil {
+				status.Blockers = append(status.Blockers, Blocker{Code: domain.AsFault(err).Code, Reason: "Could not inspect delegated work. Will retry on the next management pass."})
+				return false
+			}
+			if id == "" {
+				return false
+			}
+			status.State, status.TaskID = "task", id
+			e.inspectFirst = false
+			return true
+		}
+		if e.inspectFirst && inspect() {
+			return true, nil
+		}
+		if acted, taskID, err := e.delegateStep(ctx, c, manual, me); err != nil {
+			status.TaskID = taskID
+			return false, err
+		} else if acted {
+			status.State, status.TaskID = "task", taskID
+			e.inspectFirst = true
+			return true, nil
+		}
+		return !e.inspectFirst && inspect(), nil
+	}
+	if prior.State == "verification" {
+		if acted, err := teamTurn(); acted || err != nil {
+			return status, err
+		}
+	}
 	reviews, holds, err := e.verificationCandidates(ctx, me)
 	if err != nil {
 		return status, err
@@ -642,12 +683,10 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		status.State, status.TaskID = "verification", task.ID
 		return status, nil
 	}
-	if acted, taskID, err := e.delegateStep(ctx, c, manual, me); err != nil {
-		status.TaskID = taskID
-		return status, err
-	} else if acted {
-		status.State, status.TaskID = "task", taskID
-		return status, nil
+	if prior.State != "verification" {
+		if acted, err := teamTurn(); acted || err != nil {
+			return status, err
+		}
 	}
 	if acted, err := e.attention(ctx, c, manual); err != nil {
 		return status, err
@@ -833,7 +872,11 @@ func (e *Engine) selected(ctx context.Context, c config.Worker, launch Launch) (
 	if launch.Recovery != nil {
 		return e.selectProvider(ctx, c, launch.Recovery.SourceRun.Provider, launch.Recovery.SourceRun.Model, launch.Task)
 	}
-	if task := launch.Task; task != nil && launch.Attention == nil && launch.Phase != domain.VerificationRun {
+	// An assignee's execution pins need not exist on the delegate's host.
+	delegated := launch.DelegateReviewVersion > 0 && (launch.Phase == "task-triage" || launch.Phase == "task-readiness")
+	useTaskSelection := launch.Task != nil && launch.Attention == nil && launch.Phase != domain.VerificationRun && !delegated
+	if useTaskSelection {
+		task := launch.Task
 		if task.Provider != "" {
 			if task.Provider != name {
 				model = ""
@@ -845,7 +888,7 @@ func (e *Engine) selected(ctx context.Context, c config.Worker, launch Launch) (
 		}
 	}
 	if !domain.CodingRun(launch.Phase) && c.PlanningModel != "" && name == c.Provider &&
-		(launch.Task == nil || launch.Attention != nil || launch.Phase == domain.VerificationRun || launch.Task.Model == "") {
+		(!useTaskSelection || launch.Task.Model == "") {
 		model = c.PlanningModel
 	}
 	return e.selectProvider(ctx, c, name, model, launch.Task)

@@ -193,8 +193,11 @@ func (s *Store) askFounder(ctx context.Context, tx *sql.Tx, a domain.Agent, p do
 	if req.SpecGeneration != t.SpecGeneration {
 		return t, domain.Fail(domain.Conflict, "specification changed")
 	}
-	if (t.Status != domain.Draft && t.Status != domain.Todo) || t.Repetitive || t.Waiting != nil ||
-		t.ActiveRun != nil || t.UnsafeRetry || t.Readiness != nil || (t.Result != nil && t.Result.SpecGeneration == t.SpecGeneration) {
+	if (t.Status != domain.Draft && t.Status != domain.Todo && t.Status != domain.Backlogged) ||
+		(t.Repetitive && (t.Recurrence == nil || t.Recurrence.Paused || t.Recurrence.ReconcileRequired)) ||
+		t.Waiting != nil || t.ActiveRun != nil || t.UnsafeRetry || t.RetryApproval != nil ||
+		(t.Readiness != nil && t.Readiness.ProjectEpoch == p.Epoch && t.Readiness.SpecGeneration == t.SpecGeneration) ||
+		(t.Result != nil && t.Result.SpecGeneration == t.SpecGeneration) {
 		return t, domain.Fail(domain.Prerequisite, "direction is limited to pending triage or readiness")
 	}
 	if t.Status == domain.Todo && !eligibleApprover(a, p, t, false) {
@@ -238,7 +241,7 @@ func (s *Store) notifyVerifier(ctx context.Context, tx *sql.Tx, task domain.Task
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(project.Delegates, question.AuthorID) {
+	if !slices.Contains(project.Delegates, question.AuthorID) && !slices.Contains(project.Verifiers, question.AuthorID) {
 		return nil
 	}
 	reviewer, err := get[domain.Agent](ctx, tx, "agents", question.AuthorID)
@@ -273,7 +276,9 @@ func readinessUpdateContext(ctx context.Context, tx *sql.Tx, a domain.Agent, tas
 		return "", err
 	}
 	if task.Status != domain.Todo || task.ActiveRun != nil || task.Waiting != nil || task.Result != nil ||
-		task.Readiness != nil || task.ArchivedAt != 0 || task.Repetitive || task.AssigneeID == "" ||
+		(task.Readiness != nil && task.Readiness.ProjectEpoch == project.Epoch && task.Readiness.SpecGeneration == task.SpecGeneration) ||
+		(task.Repetitive && (task.Recurrence == nil || task.Recurrence.Paused || task.Recurrence.ReconcileRequired)) ||
+		task.ArchivedAt != 0 || task.AssigneeID == "" ||
 		task.AssigneeID == a.ID || !eligibleApprover(a, project, *task, false) {
 		return "", domain.Fail(domain.Conflict, "informational readiness review is no longer current")
 	}

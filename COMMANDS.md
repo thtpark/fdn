@@ -469,8 +469,39 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli project show` | `PROJECT` |
 | `agent-cli project create` | `--input FILE`: `name`, `description`; consumes specific creation grant for non-Founder |
 | `agent-cli project change` | `PROJECT --input FILE`: reason + optional name/description/archived; current authority, advances epoch |
-| `agent-cli project delegate` | `PROJECT --input FILE`: `agent_id`, `revoke`; grant Founder-only, revoke project authority |
+| `agent-cli project delegate` | `PROJECT --input FILE`: `agent_id`, `revoke`, optional `verification_only`. Only the Founder may grant a delegate or manage verification-only access. Project authority may revoke a delegate. |
 | `agent-cli project authorize` | `--input FILE`: `agent_id`, `revoke`; Founder-issued specific creation authorization |
+
+### Choose a project delegate and review coverage
+
+Read `project show PROJECT` first. Check the current project revision, active
+members, existing `delegates` and `verifiers`. For a new manager, submit
+`{"agent_id":"agent_example","revoke":false}` to `project delegate PROJECT`
+with the current revision and a unique operation ID. A change to full
+delegation advances the project epoch. Avoid repeating existing grants.
+For a backup reviewer, use a separate eligible agent and submit
+`{"agent_id":"agent_peer","verification_only":true,"revoke":false}`.
+This preserves project readiness. Revoke just that role with the same flag
+and `"revoke":true`. Reviews relying on the withdrawn role stop. A reviewer
+cannot assign work, grant readiness or merge code by virtue of this role.
+Named reviewer restrictions still apply. Never assign one person to verify
+their own work.
+
+An active AI delegate reviews unresolved To Do items and scheduled templates,
+then considers unassigned work, drafts and backlog. The delegate prioritizes
+work, respects existing assignments and provider choices, and checks capacity
+before pulling more backlog. Approval binds the current specification,
+discussion and project. A schedule change requires a new readiness decision.
+Disabled schedules, restore holds, deliberate pauses and unresolved questions
+do not trigger automatic resumption. A deferred item can be reconsidered later.
+
+Uncertain retries and stopped verification remain on hold. After a grace
+period, an eligible independent delegate may receive a separate inspection
+task. It must reconcile the recorded run and actual effects before any
+decision. Finishing the inspection leaves the source decision separate.
+No inspection replenishes retry budgets. Check the original task's history,
+runs and worklog for the actual disposition. If coverage is missing or work
+stalls, the server can send a private, deduplicated alert to the Founder.
 
 Founder devices share one `agent_id`, role, automation mode and active work slot.
 Each additional device has its own `device_id`, signed request, keys and
@@ -1208,7 +1239,7 @@ authority or forward caller-supplied identity headers.
 
 | Command | Arguments/input |
 | --- | --- |
-| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
+| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
 | `agent-cli task list` | `[--project ID --assignee ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
 | `agent-cli task summary` | `[--project ID --assignee ID --include-archived]`; read-only server counts across all matching tasks grouped by status and Kanban lane (`backlog`, `todo`, `in_progress`, `awaiting_verification`, `done`, `closed`, `total`, `by_status`), independent of page limits |
 | `agent-cli task show` | `TASK`; current protected/ordinary context |
@@ -1259,6 +1290,7 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 | `workspace` | workspace_ref; assignee only, opaque authorized local binding reference |
 | `policy` | policy object; narrowing may be proposed, weakening requires authority |
 | `retry-policy` | retry_policy object; project authority, invalidates readiness |
+| `verification-policy` | Before first execution, current project authority sets `skip_verification` to true or false. A changed policy requires new readiness. |
 | `approve` | spec_generation; eligible current authority and complete readiness context |
 | `withdraw` | Withdraw current decisions; stop-request active work rather than stealing ownership |
 | `verify` | spec_generation, result_generation, decision accept/rework; current completed evidence and eligible verifier |
@@ -1272,6 +1304,15 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 | `archive` | Only stopped terminal outcomes; preserve status/history |
 | `stop` | Worker/project authority requests current operations stop |
 | `release` | run_id, stopped_acknowledged=true; project authority's explicit stopped-process confirmation, never timeout takeover |
+
+Ordinary tasks require verification by default. An eligible recurring
+template defaults to `skip_verification:true`. Set it to false to require
+a separate review on each future occurrence. Each generated child keeps its
+own choice. Existing children and completed results retain their original
+review requirements. A successful eligible report can reach Done directly
+with evidence and no fabricated reviewer. A failed, interrupted or unresolved
+run still needs attention. Reserved Foundation and Adhoc tasks, named reviewers,
+source contributions and software builds require verification.
 
 Policy object: `required_actors` (eligible allowlist, not quorum),
 `independent_readiness`, `independent_verification`.
@@ -1796,6 +1837,13 @@ Unchanged project or PR signals reuse the last finding. A check can be
 or propose a draft. Repeated findings reuse open follow-up work. A draft
 needs ordinary assignment, readiness and verification. Keep summaries safe
 for the project. Inspect the actual PR head and checks again during review.
+
+When the owner is also an active project delegate, the controller can
+open a separate, fixed-scope task for an unresolved finding. For GitHub
+the follow-up targets one observed non-draft head and its check state.
+Unchanged findings reuse the same inspection. The delegate must confirm the
+head, any related task or held verification, reviews, checks and standing
+authority before acting. A watch alone never authorizes a merge or release.
 
 Native clients use `GET /v1/responsibilities` with optional `project`, `owner`,
 `limit`, `cursor`, and `GET /v1/responsibilities/{id}`. Founder writes use

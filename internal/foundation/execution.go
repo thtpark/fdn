@@ -58,6 +58,11 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 		if err != nil {
 			return domain.Run{}, err
 		}
+		if t.ManagementKey != "" && (req.Kind == "" || req.Kind == domain.ExecutionRun) {
+			if err := s.checkManagementClaim(ctx, tx, a, p, t); err != nil {
+				return domain.Run{}, err
+			}
+		}
 		kind := req.Kind
 		if kind == "" {
 			kind = domain.ExecutionRun
@@ -287,6 +292,15 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 				t.Result = &domain.Result{RunID: run.ID, SpecGeneration: run.SpecGeneration, Summary: req.Summary, Evidence: req.Evidence}
 				if err := s.applyRunFeedback(ctx, tx, project, &t, run, req.OperationID, true); err != nil {
 					return outcome, err
+				}
+				// Feedback can reopen execution. An unresolved discussion also
+				// retains the result for review, without losing the run receipt.
+				if t.Status == domain.Completed && t.SkipsVerification() && t.ArchivedAt == 0 && run.ProjectEpoch == project.Epoch {
+					if open, err := hasOpenQuestions(ctx, tx, t); err != nil {
+						return outcome, err
+					} else if !open {
+						t.Status = domain.Done
+					}
 				}
 			case "paused", "stopped":
 				t.Status = domain.Paused
