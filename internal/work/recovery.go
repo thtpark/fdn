@@ -54,21 +54,22 @@ func (e *Engine) flushReports(ctx context.Context) error {
 			return err
 		}
 	}
+	e.flushUsageReports(ctx)
 	return nil
 }
 
 func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
-	e.flushUsageReports(ctx)
-	if reconciled, _, recErr := e.reconcileRecurrenceProposal(ctx); recErr != nil {
-		return false, recErr
-	} else if reconciled {
-		return true, nil
-	}
+	// An execution that finished while offline still owns its server run.
+	// Settle that exact report before accounting, schedules or new work.
 	journals, err := e.State.Journals(ctx, true)
 	if err != nil {
 		return false, err
 	}
+	var pendingCodingReply bool
 	for _, j := range journals {
+		if domain.CodingRun(j.Kind) && (j.State == "reply-prepared" || j.State == "applying") {
+			pendingCodingReply = true
+		}
 		if j.State == "report-prepared" {
 			if err := e.queueReport(ctx, &j); err != nil {
 				return false, err
@@ -84,6 +85,16 @@ func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 			return false, err
 		}
 		return true, e.flushReports(ctx)
+	}
+	// Some reports still need a live integration or recovery check. Treat
+	// the saved reply with the same priority as a queued report.
+	if !pendingCodingReply {
+		e.flushUsageReports(ctx)
+		if reconciled, _, recErr := e.reconcileRecurrenceProposal(ctx); recErr != nil {
+			return false, recErr
+		} else if reconciled {
+			return true, nil
+		}
 	}
 	for _, j := range journals {
 		switch j.State {

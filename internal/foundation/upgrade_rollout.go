@@ -14,6 +14,9 @@ import (
 // The immutable Founder scope is separate from the resolved proposals in the
 // maintenance journal. A target may return a new challenge, never a new scope.
 type rolloutIntent struct {
+	// Only new server-only approvals have this marker. An older server may
+	// already have paused workers, even when it recorded no active drain.
+	IndependentServer bool                    `json:",omitempty"`
 	DrainUntil        int64                   `json:",omitempty"`
 	AutomaticPackages []domain.UpgradeRelease `json:",omitempty"`
 	ChannelID         string                  `json:",omitempty"`
@@ -31,6 +34,24 @@ const rolloutPrefix = "upgrade-rollout:"
 const rolloutControl = "upgrade-rollout-control:"
 const rolloutNext = "upgrade-rollout-next:"
 
+// Only the automatic route carries the additional Founder consent to
+// publish worker packages. A plain server rollout must never grant it.
+func (r *rolloutIntent) serverOnlyScope() bool {
+	req := r.Request
+	if r.DrainUntil != 0 || r.ChannelID != "" || r.ParentID != "" || len(r.Followers) != 0 ||
+		len(r.Revisions) != 1 || len(req.PreflightIDs) != 1 || len(req.Proposals) != 1 ||
+		req.Proposals[0].Challenge.Role != "foundation" {
+		return false
+	}
+	switch req.OperationID {
+	case req.ID + ".rollout":
+		return len(r.AutomaticPackages) == 0
+	case req.ID + ".automatic":
+		return len(r.AutomaticPackages) == 3 && req.Proposals[0].Release == r.AutomaticPackages[0]
+	}
+	return false
+}
+
 func loadRollout(ctx context.Context, q queryer, id string) (*rolloutIntent, error) {
 	var raw string
 	err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", rolloutPrefix+id).Scan(&raw)
@@ -47,6 +68,9 @@ func loadRollout(ctx context.Context, q queryer, id string) (*rolloutIntent, err
 	if r.Request.ID != id || len(r.Request.Proposals) == 0 || len(r.Revisions) == 0 {
 		return nil, domain.Fail(domain.Internal, "incomplete upgrade rollout evidence")
 	}
+	if r.IndependentServer && !r.serverOnlyScope() {
+		return nil, domain.Fail(domain.Internal, "inconsistent independent server approval")
+	}
 	return &r, nil
 }
 
@@ -56,12 +80,16 @@ func (r *rolloutIntent) current(ctx context.Context, q queryer, m domain.Upgrade
 	if m.State != "paused" {
 		return domain.Agent{}, domain.Fail(domain.Conflict, "upgrade rollout is no longer active")
 	}
+	if r.IndependentServer && (r.Request.ID != m.ID || len(m.PausedModes) != 0 ||
+		!slices.Equal(r.Request.Proposals, m.Proposals) || r.Revisions[m.FounderID] == 0) {
+		return domain.Agent{}, domain.Fail(domain.Denied, "the approved server scope changed")
+	}
 	if r.ChannelID != "" {
 		live, err := loadAutomatic(ctx, q)
 		if err != nil {
 			return domain.Agent{}, err
 		}
-		if live == nil || live.ID != r.ChannelID || len(m.Proposals) != 1 || !slices.Contains(live.Packages, m.Proposals[0].Release) || live.BackupRecipient != m.Proposals[0].BackupRecipient {
+		if !live.covers(r.ChannelID, m.Proposals) {
 			return domain.Agent{}, domain.Fail(domain.Denied, "the verified Foundation release changed")
 		}
 	}
@@ -173,6 +201,7 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 			return zero, domain.Fail(domain.Invalid, "rollout requires an exact plan, 1-32 matching target preflights and a 15-minute to 24-hour window")
 		}
 		r := rolloutIntent{AutomaticPackages: packages, Request: req, BindingID: actor, CreatedAt: s.timestamp(), Revisions: map[string]int64{actor: founder.Revision}}
+		r.IndependentServer = r.serverOnlyScope()
 		if cert, ok := ctx.Value(identityFenceKey{}).(domain.CertificateIdentity); ok {
 			r.BindingID = cert.BindingID()
 		}
@@ -199,22 +228,14 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 		if req.Proposals[0].Challenge.ExpiresAt < s.timestamp()+30 {
 			return zero, domain.Fail(domain.Conflict, "the first native challenge has too little time for a start lease")
 		}
-		if err := reserveUpgradeScope(ctx, tx, req.Proposals, true, r.CreatedAt); err != nil {
+		scope := stagedUpgrade
+		if r.IndependentServer {
+			scope = independentServerUpgrade
+		}
+		if err := reserveUpgradeScope(ctx, tx, req.Proposals, scope, r.CreatedAt); err != nil {
 			return zero, err
 		}
-		if automatic {
-			if sign == nil {
-				return zero, domain.Fail(domain.Prerequisite, "rollout authorization signer unavailable")
-			}
-			busy, err := serverBusy(ctx, tx, r.CreatedAt)
-			if err != nil {
-				return zero, err
-			}
-			if busy {
-				r.DrainUntil = min(req.Proposals[0].Challenge.ExpiresAt, r.expires()) - 30
-			}
-		}
-		m, err := s.stageMaintenance(ctx, tx, founder, domain.UpgradeMaintenanceRequest{ID: req.ID, Proposals: slices.Clone(req.Proposals)}, r.DrainUntil != 0)
+		m, err := s.stageMaintenance(ctx, tx, founder, domain.UpgradeMaintenanceRequest{ID: req.ID, Proposals: slices.Clone(req.Proposals)}, r.IndependentServer)
 		if err != nil {
 			return zero, err
 		}
@@ -223,7 +244,7 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 				return zero, err
 			}
 		}
-		if r.DrainUntil == 0 {
+		if !r.IndependentServer {
 			if err := supersedeRolloutRecovery(ctx, tx, m.Proposals); err != nil {
 				return zero, err
 			}
@@ -270,11 +291,7 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", rolloutPrefix+m.ID, string(raw)); err != nil {
 			return zero, err
 		}
-		if r.DrainUntil != 0 {
-			if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", drainKey, m.ID); err != nil {
-				return zero, err
-			}
-		} else if err = s.dispatchRollout(ctx, tx, founder, m, 0, sign); err != nil {
+		if err = s.dispatchRollout(ctx, tx, founder, m, 0, sign); err != nil {
 			return zero, err
 		}
 		return rolloutView(ctx, tx, actor, m.ID, s.timestamp())
@@ -286,7 +303,11 @@ func (s *Store) dispatchRollout(ctx context.Context, tx *sql.Tx, founder domain.
 		return domain.Fail(domain.Prerequisite, "rollout authorization signer unavailable")
 	}
 	p := m.Proposals[i]
-	permit, err := s.authorizeUpgrade(ctx, tx, founder, domain.UpgradeAuthorizationRequest{Proposal: p, MaintenanceID: m.ID}, sign)
+	r, err := loadRollout(ctx, tx, m.ID)
+	if err != nil {
+		return err
+	}
+	permit, err := s.authorizeUpgrade(ctx, tx, founder, domain.UpgradeAuthorizationRequest{Proposal: p, MaintenanceID: m.ID}, r, sign)
 	if err != nil {
 		return err
 	}
@@ -301,9 +322,7 @@ func (s *Store) dispatchRollout(ctx context.Context, tx *sql.Tx, founder domain.
 		}
 	}
 	origin, body := "human", "Founder approved Foundation "+p.Release.Version+" in rollout "+m.ID+". Verify the signed request, local policy and current safety before installation."
-	if r, err := loadRollout(ctx, tx, m.ID); err != nil {
-		return err
-	} else if r != nil && r.ChannelID != "" {
+	if r != nil && r.ChannelID != "" {
 		origin, body = "service", "Worker claimed verified Foundation "+p.Release.Version+" for local installation."
 	}
 	_, err = s.sendMessage(ctx, tx, founder, domain.MessageRequest{
@@ -462,8 +481,15 @@ func (s *Store) checkRolloutStart(ctx context.Context, q queryer, p domain.Upgra
 			return err
 		}
 	}
+	// A lease is the final admission check. Message transitions alone do
+	// not grant a lease or change the scope of a previously recorded plan.
+	if transitioningID == "" && (r == nil || !r.IndependentServer) {
+		if err := upgradeQuiescent(ctx, q, p.Proposal.Challenge, now); err != nil {
+			return err
+		}
+	}
 	if r == nil {
-		err := reserveUpgradeScope(ctx, q, []domain.UpgradeProposal{p.Proposal}, false, now)
+		err := reserveUpgradeScope(ctx, q, []domain.UpgradeProposal{p.Proposal}, immediateUpgrade, now)
 		if err != nil && domain.AsFault(err).Code == domain.Conflict {
 			return domain.Fail(domain.Denied, "this target is reserved by a current rollout")
 		}

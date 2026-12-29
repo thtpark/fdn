@@ -59,6 +59,13 @@ func (s *Store) setAgentMode(ctx context.Context, tx *sql.Tx, target domain.Agen
 	if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "mode-revision:"+target.ID, target.Revision); err != nil {
 		return target, err
 	}
+	// A later resume or certificate renewal must not hide an intervening
+	// pause from a worker delivering an execution result after an outage.
+	if mode == "manual" {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "pause-revision:"+target.ID, target.Revision); err != nil {
+			return target, err
+		}
+	}
 	if err := s.history(ctx, tx, target.ID, founder, "mode", target, reason); err != nil {
 		return target, err
 	}

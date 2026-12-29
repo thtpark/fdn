@@ -17,8 +17,9 @@ const (
 	drainExpired = "The server challenge expired while waiting for active work. No installation started or modes changed."
 )
 
-// This gate affects only new work. It is checked in the same writer
-// transaction as the claim. Expiry is effective even if the monitor is down.
+// 0.3.94/0.3.95 may have persisted a waiting approval. Only that earlier
+// scope holds new starts. New automatic approvals never create a drain.
+// Expiry is effective even if the monitor is down.
 func drainingServer(ctx context.Context, q queryer, now int64) (bool, error) {
 	var held bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM settings d JOIN settings r

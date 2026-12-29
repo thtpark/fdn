@@ -21,8 +21,8 @@ func followRequest(t *testing.T, f *securityFixture, workers ...domain.AgentIden
 func followRelease(req domain.UpgradeRolloutRequest) {
 	for i := range req.Proposals {
 		release := &req.Proposals[i].Release
-		release.BundleURL = strings.ReplaceAll(release.BundleURL, release.Version, "0.3.95")
-		release.Version = "0.3.95"
+		release.BundleURL = strings.ReplaceAll(release.BundleURL, release.Version, "0.3.97")
+		release.Version = "0.3.97"
 	}
 }
 

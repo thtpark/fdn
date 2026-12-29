@@ -747,7 +747,15 @@ and commit. It saves `automatic_workers` and `worker_releases` alongside
 the single server item before submitting. Keep PLAN and PLAN.agekey
 private for as long as any associated backup may need recovery.
 
-When work is active, `upgrade status --input PLAN` can show a `running`
+On servers running 0.3.96 or later, new server-only plans approved with
+`--rollout-window` can start while agents are working, paused, offline or
+updating. Only `--automatic-workers` authorizes later worker self-updates.
+The server uses its own preflight, installation permit, start lease, cold
+backup and final checks. It does not pause agents or inspect the fleet for
+readiness. Workers keep their own admission checks. The original request and
+status still govern updates submitted on an older server.
+
+On a 0.3.94 or 0.3.95 server, `upgrade status --input PLAN` can show a `running`
 rollout with a `waiting` server step. Foundation holds new task starts
 while existing tasks and sessions finish. Agent modes stay unchanged.
 The monitor checks every 15 seconds. The original server challenge lasts
