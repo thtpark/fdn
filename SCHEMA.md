@@ -988,19 +988,28 @@ linux-arm64 and darwin-arm64 exactly once at the same version and commit.
 The operation receipt binds the full input. The maintenance record and
 rollout status contain only the server step.
 
-While active tasks or sessions finish, `upgrade-automatic-drain` in settings
-holds new task admissions without changing agent modes. A `running`
-rollout has one `waiting` server step. An expired or blocked drain projects
-a `blocked` rollout and step. Both retain the original proposal, including
-its challenge, with no dispatch challenge ID, message ID, permit hash or
-result. The maintenance monitor checks every 15 seconds. The hold ends
-when fewer than 30 seconds remain on the original server challenge, whose
-lifetime is at most 15 minutes. The server never extends that challenge.
-Once quiet within the deadline, Foundation enters the normal temporary
-pause, signed request, start lease and verification path.
+On 0.3.96 and later, new `PLAN.automatic` approvals and single-server
+`PLAN.rollout` approvals record `IndependentServer` in the private rollout
+intent. Only the automatic form authorizes a future worker offer. Both forms
+target only the server. Its approval requires no worker pauses or idle
+checks. Only the authenticated server request can receive its permit and
+lease. This does not modify the native protocol or give any worker
+permission to install while busy.
 
-After server activation and final verification, the transaction that restores
-unchanged cutover pauses records the release under `upgrade-automatic-current`
+For older automatic approvals, `upgrade-automatic-drain` in settings holds
+new task admissions while existing tasks and sessions finish. Modes stay
+unchanged. A `running` rollout has one `waiting` server step. An expired or
+blocked drain projects a `blocked` rollout and step. Both retain the
+original proposal, including its challenge, with no dispatch challenge ID,
+message ID, permit hash or result. The maintenance monitor checks every 15
+seconds. The hold ends when fewer than 30 seconds remain on the original
+server challenge, whose lifetime is at most 15 minutes. The server never
+extends that challenge. Once quiet within the deadline, Foundation enters
+the normal temporary pause, signed request, start lease and verification
+path.
+
+After server activation and final verification, the transaction that settles
+an automatic rollout records the release under `upgrade-automatic-current`
 in settings. It binds the server rollout ID, instance, verified packages,
 public backup recipient, manual Founder generation and mode revision, and
 approving device binding and generation. The server start window governs
@@ -1858,11 +1867,16 @@ reply-prepared/applying, report-prepared, done, stale, uncertain, abandoned,
 reply-rejected and text-failed. Prepared reports replay without another model
 call. Unproved interrupted invocations stay fenced until exact stopped-process
 recovery; settled tool-disabled failures follow the source-scoped policy below.
-A disconnected already-approved
-run is bounded by retained owner authority and local supervision, not permission
-to run indefinitely offline: expiry/denial closes owned streams and must retain
-uncertain effects for recovery. No new unclaimed work starts offline. Never
-claim exactly-once external side effects.
+A claimed coding run that has durably recorded its local process can
+survive temporary loss of the authority feed. The original deadline, local
+mode, workspace and process supervision still apply. No new work starts
+offline. Reconnect refreshes authority even when the update cursor did
+not change. Persist a reply before any network-dependent follow-up.
+Reconcile the exact report before new work. Execution claims record the
+agent revision. A later manual pause records `pause-revision:<agent>` in
+settings, so even a subsequent resume cannot validate an older completion.
+The server retains stale evidence for inspection. An interrupted connection
+does not guarantee exactly-once external effects.
 
 ## Unified sharing and input leases
 

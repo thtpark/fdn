@@ -147,14 +147,12 @@ OR (json_extract(data,'$.purpose')='sharing' AND COALESCE(json_extract(data,'$.i
 			return domain.Run{}, err
 		}
 		run := domain.Run{ID: domain.NewID("run"), Kind: kind, TaskID: t.ID, AgentID: a.ID, SpecGeneration: t.SpecGeneration,
+			DiscussionGeneration: t.DiscussionGeneration, ProjectEpoch: p.Epoch, AgentRevision: a.Revision,
 			Attempt: t.Attempts + 1, Provider: req.Provider, Model: req.Model, State: "running", Evidence: []string{}, StartedAt: s.timestamp()}
 		if kind == domain.VerificationRun {
-			run.Attempt, run.ResultGeneration, run.DiscussionGeneration, run.ProjectEpoch, run.AgentRevision = 1, t.ResultGeneration, t.DiscussionGeneration, p.Epoch, a.Revision
+			run.Attempt, run.ResultGeneration = 1, t.ResultGeneration
 		} else if kind == domain.RecoveryRun {
 			run.SourceRunID, run.Attempt = req.SourceRunID, t.RecoveryAttempts+1
-			run.DiscussionGeneration, run.ProjectEpoch, run.AgentRevision = t.DiscussionGeneration, p.Epoch, a.Revision
-		} else {
-			run.DiscussionGeneration, run.ProjectEpoch = t.DiscussionGeneration, p.Epoch
 		}
 		data, err := encode(run)
 		if err != nil {
@@ -252,10 +250,21 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 			return outcome, err
 		}
 		stale := t.SpecGeneration != run.SpecGeneration || t.AssigneeID != a.ID || t.ActiveRun.StopRequested || !approved || project.Archived
-		if !stale && req.Outcome == "completed" && t.BuildID != "" {
-			if run.ProjectEpoch != project.Epoch {
-				return outcome, domain.Fail(domain.Prerequisite, "build execution project authority changed")
+		// A result can arrive after the worker lost the control channel. A
+		// reapproval or a pause/resume during that gap cannot authorize the
+		// older execution retroactively. Keep its evidence for reconciliation.
+		// Certificate rotation and repeated AI requests do not count as pauses.
+		if req.Outcome == "completed" {
+			stale = stale || run.ProjectEpoch != project.Epoch || (!a.Founder && a.Mode != "ai")
+			if !stale && run.AgentRevision > 0 && a.Revision > run.AgentRevision {
+				var pauseRevision int64
+				if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", "pause-revision:"+a.ID).Scan(&pauseRevision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return outcome, err
+				}
+				stale = pauseRevision > run.AgentRevision
 			}
+		}
+		if !stale && req.Outcome == "completed" && t.BuildID != "" {
 			if err := s.validateSubmittedBuild(ctx, tx, t, run, a); err != nil {
 				return outcome, err
 			}

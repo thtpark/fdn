@@ -300,14 +300,20 @@ the owner generation and uninterrupted owner lifetime must still match. Return
 the actual server response, never a manufactured empty page. Other admitted
 calls drain on the retired transport; never replay a mutation or inference.
 Expiry without a validated successor, owner loss, revocation, caller cancellation
-and unexpected transport failure still terminate affected calls. A real feed
-interruption stops coding with a specific authority-channel report and retains
-its existing unsafe-retry fence. Settled,
-unapplied tool-disabled failures use atomic source-scoped `text-failed` journals
-and a maximum of three transient attempts with retained 5/10-second backoff.
-Do not treat unproved cleanup, old uncertainty, applied decisions or coding
-execution as safe text retries. Test unrelated file/message catch-up after pause
-and preserve original evidence and exhausted budgets across restart.
+and unexpected transport failure still terminate affected calls.
+
+A claimed execution, verification or recovery that has already started may
+survive a temporary transport outage. Keep the invocation limits and local
+mode and workspace checks. Invalidate revoked work and recheck ownership,
+project authority and approval on reconnect even if the cursor is unchanged.
+Save the exact result before network accounting. A stale report cannot
+complete a newer task, and a lost acknowledgement must not repeat inference.
+Other authority subscriptions fail closed. Settled, unapplied tool-disabled
+failures use atomic source-scoped `text-failed` journals and a maximum of
+three transient attempts with retained 5/10-second backoff. Do not treat
+unproved cleanup, old uncertainty, applied decisions or coding execution as
+safe text retries. Test unrelated file/message catch-up after pause and
+preserve original evidence and exhausted budgets across restart.
 
 Coding invocations retain the exact loaded worker configuration through the
 local `FDN_WORKER_CONFIG` tool environment. Never inherit another binding,
@@ -671,13 +677,16 @@ without a registry fetch. Verify that `upgrade fleet` counts one snapshot
 from `/v1/upgrades/fleet` without per-worker preflights.
 
 Exercise `/v1/upgrades/current/{platform}` and `/v1/upgrades/claim` before
-and after server verification, after the server start deadline, with a
-later enrollee, after a Founder authority change and after a server source
-change. Ensure server quiescence ends at verified cutover, and each later
-worker claim checks and pauses only its own target. Test simultaneous
-claims, duplicate operations, lost replies, blocked workers and expired
-permits. Inspect private requests and final native proofs independently.
-Keep the existing native protobuf contract and SQL settings records.
+and after server verification, after the server start deadline, with a later
+enrollee, after a Founder authority change and after a server source change.
+Exercise server approval, dispatch and verification with busy or offline
+workers and open sessions. No worker may hold a new server-only rollout or
+be paused by it. Only automatic rollouts publish worker offers. Preserve
+earlier approved scopes. Each later worker claim checks and pauses only its
+own target. Test simultaneous claims, duplicate operations, lost replies,
+blocked workers and expired permits. Inspect private requests and final
+native proofs independently. Keep the existing native protobuf contract and
+SQL settings records.
 
 Current temporary maintenance batches bind prior AI intent to exact permits,
 rollout messages and typed native source/backup results. Only unchanged pauses

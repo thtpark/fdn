@@ -30,9 +30,8 @@ func TestAuthorityGuardHasInitialValidationAndNoPeriodicRemoteQueries(t *testing
 	f := sharedAuthorityFixture(t)
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	if err := f.engine.guardTask(ctx, cancel, f.task, f.task.ActiveRun.ID, false); err != nil {
-		t.Fatal(err)
-	}
+	execution := guardClaimedExecution(t, f, ctx, cancel)
+	execution.started.Store(true)
 	f.mu.Lock()
 	taskQueries := f.counts["GET /v1/tasks/task_push"]
 	projectQueries := f.counts["GET /v1/projects/project_push"]
@@ -73,9 +72,8 @@ func TestExecutionAuthorityUpdateCategoriesCancelWithoutPolling(t *testing.T) {
 			f := sharedAuthorityFixture(t)
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
-			if err := f.engine.guardTask(ctx, cancel, f.task, f.task.ActiveRun.ID, false); err != nil {
-				t.Fatal(err)
-			}
+			execution := guardClaimedExecution(t, f, ctx, cancel)
+			execution.started.Store(true)
 			f.mu.Lock()
 			item.mutate(f)
 			f.mu.Unlock()
@@ -100,14 +98,14 @@ func TestVerificationAuthorityUpdateCategoriesCancelWithoutPolling(t *testing.T)
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			f := sharedAuthorityFixture(t)
-			f.task.Status, f.task.AssigneeID = domain.Completed, "agent_author"
+			execution := claimedVerification(f)
 			task, project := f.task, f.project
-			run := domain.Run{ID: task.ActiveRun.ID, AgentID: f.me.ID, AgentRevision: f.me.Revision}
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
-			if err := f.engine.guardVerification(ctx, cancel, Launch{Task: &task, Project: &project}, run); err != nil {
+			if err := f.engine.guardVerification(ctx, cancel, Launch{Task: &task, Project: &project}, execution); err != nil {
 				t.Fatal(err)
 			}
+			execution.started.Store(true)
 			f.mu.Lock()
 			item.mutate(f)
 			f.mu.Unlock()
@@ -117,13 +115,11 @@ func TestVerificationAuthorityUpdateCategoriesCancelWithoutPolling(t *testing.T)
 	}
 }
 
-func TestAuthorityDisconnectStaysConservativeAcrossFastReconnect(t *testing.T) {
+func TestAuthorityDisconnectBeforeProviderStartStaysConservativeAcrossFastReconnect(t *testing.T) {
 	f := sharedAuthorityFixture(t)
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	if err := f.engine.guardTask(ctx, cancel, f.task, f.task.ActiveRun.ID, false); err != nil {
-		t.Fatal(err)
-	}
+	guardClaimedExecution(t, f, ctx, cancel)
 	f.engine.setFeedOnline(false)
 	f.engine.setFeedOnline(true)
 	awaitAuthorityCancellation(t, ctx)
@@ -133,7 +129,8 @@ func TestAuthorityDisconnectStaysConservativeAcrossFastReconnect(t *testing.T) {
 	f.engine.setFeedOnline(false)
 	next, stop := context.WithCancelCause(context.Background())
 	defer stop(nil)
-	if err := f.engine.guardTask(next, stop, f.task, f.task.ActiveRun.ID, false); err == nil {
+	execution := claimedExecution(f)
+	if err := f.engine.guardTask(next, stop, f.task, false, execution); err == nil {
 		t.Fatal("disconnected authority admitted a new provider invocation")
 	}
 }
@@ -148,9 +145,7 @@ func TestManualAuthoritySubscriptionClosesValidationRaceAndCancelsOnDisconnect(t
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	if err := f.engine.guardTask(ctx, cancel, f.task, f.task.ActiveRun.ID, false); err != nil {
-		t.Fatal(err)
-	}
+	guardClaimedExecution(t, f, ctx, cancel)
 	awaitAuthorityCancellation(t, ctx)
 	if domain.AsFault(context.Cause(ctx)).Code != domain.Conflict {
 		t.Fatal("manual run missed an update racing its initial validation", context.Cause(ctx))
@@ -161,9 +156,7 @@ func TestManualAuthoritySubscriptionClosesValidationRaceAndCancelsOnDisconnect(t
 	f.mu.Unlock()
 	next, stop := context.WithCancelCause(context.Background())
 	defer stop(nil)
-	if err := f.engine.guardTask(next, stop, f.task, f.task.ActiveRun.ID, false); err != nil {
-		t.Fatal(err)
-	}
+	guardClaimedExecution(t, f, next, stop)
 	f.mu.Lock()
 	f.disconnect = true
 	close(f.changed)

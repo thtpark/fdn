@@ -149,6 +149,14 @@ func updatePath(cursor string, wait bool) string {
 	return "/v1/updates?" + query.Encode()
 }
 
+func staleUpdateCursor(cursor string, err error) bool {
+	if cursor == "" || err == nil {
+		return false
+	}
+	fault := domain.AsFault(err)
+	return fault.Code == domain.Conflict && fault.Message == "stale update cursor; retained replay begins after this watermark; resnapshot"
+}
+
 func (e *Engine) receiveUpdates(ctx context.Context, page domain.Page[domain.Update], initial bool, wake chan<- struct{}, sessions SessionRunner) error {
 	if page.NextCursor == "" {
 		return domain.Fail(domain.Unavailable, "update reception omitted its durable cursor")
@@ -195,22 +203,22 @@ func (e *Engine) watch(ctx context.Context, wake chan<- struct{}, ready chan<- s
 	var unavailableSince time.Time
 	for ctx.Err() == nil {
 		checkpoint, err := e.updateCheckpoint(ctx, nil)
+		interrupted := false
 		if err == nil {
 			var page domain.Page[domain.Update]
 			page, err = api.Call[domain.Page[domain.Update]](ctx, e.Client, http.MethodGet, updatePath(checkpoint.Cursor, !resync), nil)
-			if err == nil {
-				err = e.receiveUpdates(ctx, page, resync, wake, sessions)
-			}
-			resync = false
-		}
-		if err != nil && checkpoint.Cursor != "" {
-			fault := domain.AsFault(err)
-			if fault.Code == domain.Conflict && fault.Message == "stale update cursor; retained replay begins after this watermark; resnapshot" {
-				if _, resetErr := e.updateCheckpoint(ctx, func(p *updateCheckpoint) { p.Cursor = "" }); resetErr == nil {
+			if staleUpdateCursor(checkpoint.Cursor, err) {
+				e.setFeedOnline(false)
+				if _, err = e.updateCheckpoint(ctx, func(p *updateCheckpoint) { p.Cursor = "" }); err == nil {
 					resync = true
 					continue
 				}
+			} else if err != nil {
+				interrupted = authorityUnavailable(ctx, err)
+			} else {
+				err = e.receiveUpdates(ctx, page, resync, wake, sessions)
 			}
+			resync = false
 		}
 		if err == nil {
 			unavailableSince = time.Time{}
@@ -222,7 +230,13 @@ func (e *Engine) watch(ctx context.Context, wake chan<- struct{}, ready chan<- s
 			backoff = time.Second
 			continue
 		}
-		e.setFeedOnline(false)
+		if interrupted {
+			e.setFeedOnline(false)
+		} else {
+			// Failed checkpoint writes, malformed pages and remote denials
+			// remain fatal to every guard, including an executing task.
+			e.stopFeed(err)
+		}
 		resync = true
 		if ctx.Err() != nil {
 			return

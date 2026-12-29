@@ -17,7 +17,7 @@ const consumeUnleased = "DELETE FROM settings WHERE " + unleasedScope + " AND va
 
 // Each target can belong to at most one recoverable plan. A new approval,
 // including an immediate permit, supersedes the old scope even if the worker
-// is still manual. A server upgrade covers the whole fleet.
+// is still manual. Only legacy fleet-wide server approvals use this path.
 func supersedeRolloutRecovery(ctx context.Context, tx *sql.Tx, proposals []domain.UpgradeProposal) error {
 	for _, p := range proposals {
 		if p.Challenge.Role == "foundation" {

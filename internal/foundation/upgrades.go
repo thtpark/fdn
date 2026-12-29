@@ -58,18 +58,18 @@ func (s *Store) AuthorizeUpgrade(ctx context.Context, actor string, req domain.U
 			}
 		}
 		if a.Founder {
-			if err := reserveUpgradeScope(ctx, tx, []domain.UpgradeProposal{req.Proposal}, false, s.timestamp()); err != nil {
+			if err := reserveUpgradeScope(ctx, tx, []domain.UpgradeProposal{req.Proposal}, immediateUpgrade, s.timestamp()); err != nil {
 				return domain.UpgradePermit{}, err
 			}
 			if err := supersedeRolloutRecovery(ctx, tx, []domain.UpgradeProposal{req.Proposal}); err != nil {
 				return domain.UpgradePermit{}, err
 			}
 		}
-		return s.authorizeUpgrade(ctx, tx, a, req, sign)
+		return s.authorizeUpgrade(ctx, tx, a, req, nil, sign)
 	})
 }
 
-func (s *Store) authorizeUpgrade(ctx context.Context, tx *sql.Tx, a domain.Agent, req domain.UpgradeAuthorizationRequest, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradePermit, error) {
+func (s *Store) authorizeUpgrade(ctx context.Context, tx *sql.Tx, a domain.Agent, req domain.UpgradeAuthorizationRequest, rollout *rolloutIntent, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradePermit, error) {
 	var permit domain.UpgradePermit
 	if !a.Founder || a.Mode != "manual" {
 		return permit, domain.Fail(domain.Denied, "only an active Founder in manual mode may authorize native upgrades")
@@ -114,7 +114,11 @@ func (s *Store) authorizeUpgrade(ctx context.Context, tx *sql.Tx, a domain.Agent
 			return permit, domain.Fail(domain.Denied, "Foundation upgrade target must name this exact service instance")
 		}
 	}
-	if err := upgradeQuiescent(ctx, tx, challenge, now); err != nil {
+	if rollout != nil && rollout.IndependentServer {
+		if rollout.Request.ID != req.MaintenanceID || rollout.Request.Proposals[0] != req.Proposal {
+			return permit, domain.Fail(domain.Denied, "the permit differs from the approved server proposal")
+		}
+	} else if err := upgradeQuiescent(ctx, tx, challenge, now); err != nil {
 		return permit, err
 	}
 	permit = domain.UpgradePermit{Proposal: req.Proposal, ActorID: a.ID, ActorGeneration: generation,
@@ -191,9 +195,6 @@ func (s *Store) LeaseUpgrade(ctx context.Context, actor string, request domain.U
 		if !active || target.Mode != "manual" || generation != challenge.Generation {
 			return lease, domain.Fail(domain.Denied, "native upgrade target identity/generation/pause changed before start")
 		}
-	}
-	if err := upgradeQuiescent(ctx, tx, challenge, now); err != nil {
-		return lease, err
 	}
 	if err := s.checkRolloutStart(ctx, tx, permit, now, ""); err != nil {
 		return lease, err

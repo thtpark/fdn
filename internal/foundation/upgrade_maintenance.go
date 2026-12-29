@@ -41,7 +41,7 @@ func saveMaintenance(ctx context.Context, tx *sql.Tx, value domain.UpgradeMainte
 func (s *Store) PauseUpgradeMaintenance(ctx context.Context, actor string, req domain.UpgradeMaintenanceRequest) (domain.UpgradeMaintenance, error) {
 	return mutate(ctx, s, actor, "upgrade.maintenance", req.Command, req, func(tx *sql.Tx, founder domain.Agent) (domain.UpgradeMaintenance, error) {
 		if founder.Founder && len(req.Proposals) > 0 && len(req.Proposals) <= 32 {
-			if err := reserveUpgradeScope(ctx, tx, req.Proposals, false, s.timestamp()); err != nil {
+			if err := reserveUpgradeScope(ctx, tx, req.Proposals, immediateUpgrade, s.timestamp()); err != nil {
 				return domain.UpgradeMaintenance{}, err
 			}
 			if err := supersedeRolloutRecovery(ctx, tx, req.Proposals); err != nil {
@@ -55,7 +55,7 @@ func (s *Store) PauseUpgradeMaintenance(ctx context.Context, actor string, req d
 func (s *Store) pauseUpgradeMaintenance(ctx context.Context, tx *sql.Tx, founder domain.Agent, req domain.UpgradeMaintenanceRequest) (domain.UpgradeMaintenance, error) {
 	return s.stageMaintenance(ctx, tx, founder, req, false)
 }
-func (s *Store) stageMaintenance(ctx context.Context, tx *sql.Tx, founder domain.Agent, req domain.UpgradeMaintenanceRequest, drain bool) (domain.UpgradeMaintenance, error) {
+func (s *Store) stageMaintenance(ctx context.Context, tx *sql.Tx, founder domain.Agent, req domain.UpgradeMaintenanceRequest, serverOnly bool) (domain.UpgradeMaintenance, error) {
 	var result domain.UpgradeMaintenance
 	if !founder.Founder {
 		return result, domain.Fail(domain.Denied, "only Founder may record a temporary upgrade pause")
@@ -115,9 +115,9 @@ func (s *Store) stageMaintenance(ctx context.Context, tx *sql.Tx, founder domain
 	result = domain.UpgradeMaintenance{ID: req.ID, FounderID: founder.ID, FounderGeneration: generation,
 		State: "paused", Proposals: slices.Clone(req.Proposals), PausedModes: []domain.UpgradePausedMode{},
 		PermitHashes: make([]string, len(req.Proposals)), MessageIDs: make([]string, len(req.Proposals))}
-	if drain {
+	if serverOnly {
 		if !all || len(req.Proposals) != 1 {
-			return result, domain.Fail(domain.Invalid, "only the server can wait for active work")
+			return result, domain.Fail(domain.Invalid, "independent maintenance requires exactly one server proposal")
 		}
 		return result, saveMaintenance(ctx, tx, result)
 	}
@@ -334,7 +334,7 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 		}
 	}
 	if rollout != nil {
-		founder, err := rollout.current(ctx, tx, record)
+		founder, err := rollout.completionAuthority(ctx, tx, record)
 		if err != nil {
 			return s.blockRollout(ctx, tx, record, message, err)
 		}
@@ -346,6 +346,23 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 			if !ready {
 				return nil
 			}
+		}
+		if rollout.IndependentServer {
+			// Only this release and the approving Founder participate. No
+			// worker modes, reservations or retry records belong to this plan.
+			if len(rollout.AutomaticPackages) == 0 {
+				release := record.Proposals[0].Release
+				if needsRolloutVerification(release.Version) && (release.Version != domain.Version || release.Commit != domain.Commit) {
+					return s.blockRollout(ctx, tx, record, message, domain.Fail(domain.Conflict, "verified release does not match the active Foundation build"))
+				}
+				return s.finishMaintenance(ctx, tx, record, message, "completed",
+					"Foundation and its encrypted backup were verified. No worker updates were requested.")
+			}
+			if err := publishAutomatic(ctx, tx, record, rollout); err != nil {
+				return s.blockRollout(ctx, tx, record, message, err)
+			}
+			return s.finishMaintenance(ctx, tx, record, message, "completed",
+				"Foundation and its encrypted backup were verified. Eligible workers can update independently.")
 		}
 	}
 	founder, err := get[domain.Agent](ctx, tx, "agents", record.FounderID)
@@ -402,6 +419,15 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 		return err
 	}
 	for _, other := range pending {
+		if len(other.Proposals) == 1 && other.Proposals[0].Challenge.Role == "foundation" {
+			otherPlan, err := loadRollout(ctx, tx, other.ID)
+			if err != nil {
+				return err
+			}
+			if otherPlan != nil && otherPlan.IndependentServer {
+				continue
+			}
+		}
 		if rollout != nil {
 			active, err := activeMaintenance(ctx, tx, other, s.timestamp())
 			if err != nil {

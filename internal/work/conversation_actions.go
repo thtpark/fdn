@@ -609,7 +609,7 @@ func (e *Engine) deliverConversationAction(ctx context.Context, action *conversa
 	return e.State.Put(ctx, "conversation-action:"+action.ID, action)
 }
 
-func (e *Engine) guardConversationAction(ctx context.Context, cancel context.CancelCauseFunc, launch Launch) error {
+func (e *Engine) guardConversationAction(ctx context.Context, cancel context.CancelCauseFunc, launch Launch, execution *executionAuthority) error {
 	if launch.ConversationID == "" {
 		return nil
 	}
@@ -626,7 +626,7 @@ func (e *Engine) guardConversationAction(ctx context.Context, cancel context.Can
 		sources = append(sources, *action.OriginalSource)
 	}
 	for _, source := range sources {
-		subscription := &authoritySubscription{}
+		subscription := &authoritySubscription{execution: execution}
 		if source.RoomMessage != nil {
 			subscription.roomID = source.RoomMessage.RoomID
 			subscription.messageID = source.RoomMessage.ID
