@@ -16,13 +16,87 @@ import (
 	"github.com/thtpark/fdn/internal/secure"
 )
 
+// An outgoing installer may predate worker retention. The activated receiver
+// gets a second chance only after Foundation has acknowledged its exact final
+// verification. This does not grant install authority or change agent mode.
+func (n *Native) retireAfterActivation(ctx context.Context, ack domain.UpgradePreflight) error {
+	p, result := n.Policy, ack.Result
+	if !p.retireWorkerRollbacks() {
+		return nil
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if ack.State != "completed" || ack.Problem != nil || result == nil || result.Error != nil ||
+		ack.Request.OperationID != RolloutVerifyPrefix+result.Code ||
+		result.Version != domain.Version || result.Commit != domain.Commit ||
+		ValidatePreflight(ack.Request) != nil || ValidatePreflightResult(ack, *result, n.Now().Unix()) != nil {
+		return domain.Fail(domain.Conflict, "missing activated worker verification for retention")
+	}
+	if err := protected(p.StateDir, uint32(os.Geteuid())); err != nil {
+		return err
+	}
+	if p.EnableInternalSoftware {
+		internal, err := secure.Acquire(filepath.Join(p.StateDir, "internal-updater.lock"))
+		if err != nil {
+			return err
+		}
+		defer internal.Close()
+	}
+	lock, err := secure.Acquire(filepath.Join(p.StateDir, "upgrade.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	root, err := os.OpenRoot(p.StateDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range []string{"message-inflight.json", "restart-inflight.json"} {
+		if _, err := root.Lstat(name); !os.IsNotExist(err) {
+			return domain.Fail(domain.Conflict, "pending maintenance prevents rollback cleanup")
+		}
+	}
+	id := ack.Request.Native.ID
+	dir, err := openBackupJob(root, id)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	var job nativeJob
+	if !decodeBackupMetadata(dir, "job.json", &job) || job.State != "verified" ||
+		job.Permit.ActorID != ack.FounderID || ack.FounderBindingID == ack.FounderID && job.Permit.ActorGeneration != ack.FounderGeneration ||
+		domain.Hash(job.Permit.Signature) != result.Code || job.Permit.Proposal.Challenge != *result.Challenge ||
+		job.Permit.Proposal.Release.Version != result.Version || job.Permit.Proposal.Release.Commit != result.Commit ||
+		job.Backup != result.BackupSHA256 {
+		return domain.Fail(domain.Conflict, "retention requires the acknowledged worker receipt")
+	}
+	// The final ACK can restore AI immediately. Only read the running
+	// source, generation and session fence here. All installation paths
+	// still require the original manual pause.
+	version, commit, err := n.installed(ctx)
+	if err != nil || version != result.Version || commit != result.Commit {
+		return errors.Join(err, domain.Fail(domain.Conflict, "installed worker changed before retention"))
+	}
+	generation, err := n.target(ctx)
+	if err != nil || generation != ack.TargetGeneration {
+		return errors.Join(err, domain.Fail(domain.Conflict, "worker identity changed before retention"))
+	}
+	fence, clear, err := n.retentionFence(ctx)
+	if err != nil || !clear || fence != job.Fence {
+		return errors.Join(err, domain.Fail(domain.Conflict, "worker session changed before retention"))
+	}
+	return n.retireOfficialBackups(ctx, filepath.Join(p.StateDir, id), job)
+}
+
 // retireOfficialBackups runs under upgrade.lock only after a successful worker
 // install has durably recorded its verified job. Both direct and mailbox-based
 // official upgrades produce these same records. A receipt from the paired
 // software bridge cannot authorize, or be retired by, this path.
 func (n *Native) retireOfficialBackups(ctx context.Context, directory string, job nativeJob) error {
 	p := n.Policy
-	if p.Role != "agent" || !p.PruneOfficialWorkerBackups {
+	if !p.retireWorkerRollbacks() {
 		return nil
 	}
 	permit := job.Permit
@@ -56,7 +130,10 @@ func (n *Native) retireOfficialBackups(ctx context.Context, directory string, jo
 		return err
 	}
 	legacy := p
-	legacy.PruneOfficialWorkerBackups = false
+	legacy.PruneOfficialWorkerBackups = nil
+	if p.PruneOfficialWorkerBackups == nil {
+		legacy.PruneOfficialWorkerBackups = new(true)
+	}
 	legacyHash := nativePolicyHash(legacy)
 	plan := backupRetirementPlan{root: root}
 	plan.prove = func(dir *os.Root, name string) backupCandidate {

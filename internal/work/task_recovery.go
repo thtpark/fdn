@@ -47,19 +47,40 @@ func (e *Engine) taskRecoveryEligibility(ctx context.Context, task domain.Task) 
 	return nil
 }
 
+// Check a retained review before loading the project and discussion. A review
+// can belong to an older execution, so its ID alone cannot block this one.
+// Candidates that proceed still get fresh evidence at admission.
+func (e *Engine) scheduledRecoveryEligibility(ctx context.Context, task domain.Task) error {
+	if err := e.taskRecoveryEligibility(ctx, task); err != nil || task.RecoveryRunID == "" {
+		return err
+	}
+	_, err := e.taskRecoveryRuns(ctx, task)
+	return err
+}
+
+func (e *Engine) taskRecoveryRuns(ctx context.Context, task domain.Task) ([]domain.Run, error) {
+	runs, err := api.Call[[]domain.Run](ctx, e.Client, "GET", api.Path("tasks", task.ID, "runs"), nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, run := range runs {
+		if run.ID == task.RecoveryRunID && run.SourceRunID == task.LastRunID {
+			return nil, domain.Fail(domain.Prerequisite, "the interrupted execution already has a recovery result. Inspect that review and its evidence before deciding how to proceed.")
+		}
+	}
+	return runs, nil
+}
+
 func (e *Engine) taskRecoveryContext(ctx context.Context, task domain.Task) (TaskRecoveryContext, error) {
 	var recovery TaskRecoveryContext
 	if err := e.taskRecoveryEligibility(ctx, task); err != nil {
 		return recovery, err
 	}
-	runs, err := api.Call[[]domain.Run](ctx, e.Client, "GET", api.Path("tasks", task.ID, "runs"), nil)
+	runs, err := e.taskRecoveryRuns(ctx, task)
 	if err != nil {
 		return recovery, err
 	}
 	for _, run := range runs {
-		if run.ID == task.RecoveryRunID && run.SourceRunID == task.LastRunID {
-			return recovery, domain.Fail(domain.Prerequisite, "the original work already has a recovery result: "+run.Summary)
-		}
 		if run.ID == task.LastRunID {
 			recovery.SourceRun = run
 		}

@@ -587,6 +587,11 @@ same sequence and changed component problems; it is not a progress claim.
 Sequence 0 before the first controller step is valid unknown-phase diagnostic
 data. Repeated idle steps never advance `last_progress_at`.
 
+An idle AI worker can report activity `task-readiness` after a completed
+scan found only task-specific waits. The local worker counts distinct held
+tasks for its activity text. The heartbeat carries the existing activity
+code without the task list, review evidence or local count.
+
 Safe provider versions match `^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$` or are
 empty; workers reduce unsafe observed versions to unknown/empty. Safe models
 match `^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,255}$` or are empty; workers clear unsafe
@@ -1020,12 +1025,21 @@ that worker's same-user identity proxy via the internal bounded-protobuf
 provisioner's root surface and ordinary forced SSH gateway are not expanded.
 
 The optional protected policy boolean `prune_official_worker_backups`
-defaults to false and applies only to official agent upgrades. Enabling it
-changes the policy fingerprint and requires a new challenge. Eligible older
+applies only to official agent upgrades. From 0.3.93, omission or `true`
+selects one verified rollback and explicit `false` disables cleanup.
+Omission and `true` retain their respective historical policy encodings.
+Changes to the setting require a fresh challenge. Eligible older
 archives use the same private `backup-retirement.json` evidence format as
 paired retention, with the triggering official challenge ID and signature
 digest. Capacity estimates are local and transient. A pre-stop shortage uses
 the existing failed request result without writing a stopping journal.
+
+An agent `inspect` observation can use the existing native reply code
+`official-rollbacks.V.P.C`. V and P count archives with verified metadata
+and protected archives respectively, with a combined limit of 1024. C is
+1 when exactly one matches the running release and 0 otherwise. An empty
+code gives no inventory. The observation omits paths, historical versions,
+keys and receipts. Installation and verification responses are unchanged.
 
 The helper's private durable challenge/job binds the exact policy and accepted
 permit. It verifies release ZIP metadata and every contained checksum before

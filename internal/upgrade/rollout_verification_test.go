@@ -19,7 +19,14 @@ import (
 // receiver loop with the exact source from the simulated installed package.
 func verificationFixture(t *testing.T) (*Native, *nativeRecorder, domain.UpgradePreflight, nativeJob, string) {
 	t.Helper()
+	n, rec, record, job, dir, _ := verificationFixtureWithSigner(t, nil)
+	return n, rec, record, job, dir
+}
+
+func verificationFixtureWithSigner(t *testing.T, enabled *bool) (*Native, *nativeRecorder, domain.UpgradePreflight, nativeJob, string, []byte) {
+	t.Helper()
 	n, recorder, signer, key := nativeFixture(t)
+	n.Policy.PruneOfficialWorkerBackups = enabled
 	recorder.clearFence = true
 	permit := preparePermit(t, n, recorder, signer, key)
 	dir, job := verifiedOfficialBackup(t, n, permit)
@@ -63,7 +70,7 @@ func verificationFixture(t *testing.T) (*Native, *nativeRecorder, domain.Upgrade
 			}
 		}
 	})
-	return n, recorder, record, job, dir
+	return n, recorder, record, job, dir, signer
 }
 
 func TestRolloutVerificationRechecksActualArchiveAndServices(t *testing.T) {
@@ -105,7 +112,7 @@ func TestRolloutVerificationRechecksActualArchiveAndServices(t *testing.T) {
 			case "binding-generation":
 				record.FounderGeneration++
 			case "policy":
-				n.Policy.PruneOfficialWorkerBackups = true
+				n.Policy.PruneOfficialWorkerBackups = new(true)
 			case "wrong-control":
 				record.Request.OperationID = RolloutVerifyPrefix + domain.Hash("wrong")
 			case "wrong-signature":

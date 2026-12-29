@@ -608,6 +608,14 @@ durable private control/evidence records, not an ordinary recipient message,
 provider call, work slot, pause, backup, installation or start authorization.
 
 The original operator format remains explicit for bootstrap/offline recovery:
+Agent targets in `upgrade check` can report `official_rollbacks` (archives
+with matching verified records), `protected_archives` (other official
+archives, including partial backups), and `current_rollback` (exactly one
+matching the installed release). Missing fields mean the receiver could
+not supply an inventory. Inspection checks metadata and archive headers.
+Full digest checks run during verification and retention. Inspection
+never removes files.
+
 TARGETS is a private JSON file with `targets` (1-32 exact entries): `role`
 (`foundation`/`agent`), `target_id` (Foundation instance ID or stable agent ID),
 `platform`, `ssh` (host, user, port, identity_file, known_hosts_file), fixed
@@ -767,6 +775,14 @@ clarification”, “Paused by Founder”. Automatic wording uses only bounded
 controller activity, never private message text, task titles, paths or transcripts,
 and requires no model call. Local `work status` `activity_text` is the current
 safe controller description; public publication can intentionally lag it.
+
+After a scan that finds only task holds, the local queue can report
+`state:"blocked"` while the worker reports `health.phase:"idle"`. The
+worker can still accept unrelated work. Local `work status` counts distinct
+tasks in its activity text, for example “Idle with 22 tasks on hold”.
+The shared status says “Idle with tasks on hold”. Inspect `blockers` for
+task details and `text_response_blocks` for individual review fences. An
+expired help request does not clear a fence or authorize a retry.
 
 Normal changes publish at most once per **60 seconds**. Identical statuses do not
 bump publication time; rapid changes coalesce to the latest pending candidate.

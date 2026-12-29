@@ -45,9 +45,10 @@ authorized verified published-helper bootstrap, not a bypass or state edit.
 For compatible official receivers, follow the
 [space checks](../../../DEPLOYMENT.md#disk-space-before-native-shutdown)
 and [worker retention policy](../../../DEPLOYMENT.md#retain-one-official-worker-rollback).
-Enable `prune_official_worker_backups` only through the protected worker policy
-before a fresh plan. Keep both the current rollback and the off-host key
-while preparing its replacement.
+Workers from 0.3.93 keep one verified official rollback by default. Set
+`prune_official_worker_backups` to `false` in the protected policy before
+a fresh plan to keep all. Preserve the current rollback and off-host key
+until the replacement is verified. Inspect leftover evidence separately.
 
 The paired receiver's 0.3.55+ protected `prune_obsolete_backups` option
 automatically retires proved obsolete archives before a fresh upgrade. Follow
