@@ -161,6 +161,14 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 		return err
 	}
 	signal := responsibilitySignal(r, project, launch.SharedNotes, external)
+	if r.Trigger == "github" && slices.Contains(project.Delegates, r.OwnerID) {
+		heads := observedHeads{Context: signal, Subjects: managementHeads(r.Repository, observation)}
+		signal = domain.ManagementSignal(append([]string{signal}, heads.Subjects...))
+		heads.Signal = signal
+		if err := e.State.Put(ctx, "observed-heads:"+r.ID, heads); err != nil {
+			return err
+		}
+	}
 	if r.Trigger != "schedule" && signal == r.Fingerprint && r.LastOutcome != "" {
 		return record(signal, r.LastOutcome, r.LastSummary, r.LastTaskID)
 	}

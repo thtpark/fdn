@@ -373,8 +373,9 @@ OR (json_extract(data,'$.purpose')='sharing' AND COALESCE(json_extract(data,'$.i
 	}
 	if parent.Recurrence.RequirePriorTerminal {
 		var nonTerminalID string
-		err := q.QueryRowContext(ctx, `SELECT id FROM tasks WHERE parent_id = ? AND archived = 0
-AND status NOT IN ('done','wont-do','cancelled') ORDER BY id LIMIT 1`, parent.ID).Scan(&nonTerminalID)
+		err := q.QueryRowContext(ctx, `SELECT id FROM tasks WHERE project_id = ? AND archived = 0
+AND json_extract(data, '$.parent_id') = ? AND status NOT IN ('done','wont-do','cancelled')
+ORDER BY id LIMIT 1`, parent.ProjectID, parent.ID).Scan(&nonTerminalID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return status, err
 		}
@@ -587,6 +588,7 @@ func (s *Store) GenerateTaskOccurrence(ctx context.Context, actor, parentID stri
 			WorkspaceRef:        parent.WorkspaceRef,
 			ParentID:            parent.ID,
 			Repetitive:          false,
+			SkipVerification:    new(parent.SkipsVerification()),
 			SpecGeneration:      1,
 			CreatedBy:           a.ID,
 			CreatedAt:           now,

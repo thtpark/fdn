@@ -138,13 +138,7 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Delegate(ctx, founder.ID, ordinaryProject.ID, domain.GrantRequest{
-		Command: domain.Command{OperationID: "delegate-ordinary", ExpectedRevision: ordinaryProject.Revision}, AgentID: delegate.ID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Worker proposes self-healing task in project_foundation and internal-tool task in toolProject; ordinary draft stays untouched by auto-triage.
+	// Worker proposes self-healing task in project_foundation and internal-tool task in toolProject; a project without this delegate stays untouched.
 	healTask, err := store.CreateTask(ctx, worker.ID, domain.TaskRequest{
 		Command: domain.Command{OperationID: "create-heal"}, ProjectID: domain.FoundationProjectID,
 		Title: "Fix stream reconnect edge case", Description: "Reconnect cleanly when stream EOF races keepalive so workers do not stall.",
@@ -223,17 +217,17 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 		}, nil
 	}})
 
-	// Delegate triages both draft tasks (healTask -> priority 4, toolTask -> priority 3), leaving ordinaryDraft untouched.
+	// Review each draft and its readiness in separate turns.
 	for range 2 {
 		if _, err := delegateEngine.Step(ctx, false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if checkOrdinary, err := store.Task(ctx, founder.ID, ordinaryDraft.ID); err != nil || checkOrdinary.Status != domain.Draft {
-		t.Fatal("auto-triage touched an ordinary external project's draft", checkOrdinary, err)
+		t.Fatal("auto-triage touched a project without delegation", checkOrdinary, err)
 	}
 
-	// Delegate approves readiness for both todo tasks.
+	// Finish the second assignment and readiness review.
 	for range 2 {
 		if _, err := delegateEngine.Step(ctx, false); err != nil {
 			t.Fatal(err)

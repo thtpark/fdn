@@ -18,6 +18,14 @@ import (
 //go:embed payload.proto
 var payloadContract string
 
+//go:embed task_policy.proto
+var taskContract string
+
+var taskHash = domain.Hash(taskContract)
+
+// TaskSchemaSHA256 binds task operations without changing maintenance or rollout messages.
+func TaskSchemaSHA256() string { return taskHash }
+
 //go:embed rollout.proto
 var rolloutContract string
 

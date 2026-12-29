@@ -433,6 +433,16 @@ func Contracts() (base, rollout string, err error) {
 	extension.MessageType = slices.DeleteFunc(extension.MessageType, func(m *descriptorpb.DescriptorProto) bool {
 		return shared[m.GetName()]
 	})
+	// These fields are versioned with the task operations. Keep the base
+	// descriptor byte-identical so installed maintenance receivers can join.
+	for _, m := range core.MessageType {
+		switch m.GetName() {
+		case "Go_Task", "Go_TaskChange", "Go_TaskRequest", "Go_Project", "Go_GrantRequest":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "skip_verification" || f.GetName() == "management_key" || f.GetName() == "management_subject" || f.GetName() == "management_evidence" || f.GetName() == "verification_only" || f.GetName() == "verifiers"
+			})
+		}
+	}
 	// The base contract's trailing blank line is part of the deployed handshake.
 	return renderContract(core, ""), strings.TrimSuffix(renderContract(extension, "internal/message/payload.proto"), "\n"), nil
 }
@@ -469,4 +479,26 @@ func renderContract(file *descriptorpb.FileDescriptorProto, dependency string) s
 		text.WriteString("}\n\n")
 	}
 	return text.String()
+}
+
+// TaskContract describes the exact task payloads, including containers
+// returned by ownership, listing and report. The extension imports common
+// message types. Old peers cannot send these calls under a legacy name.
+func TaskContract() (string, error) {
+	file, err := contractFile([]reflect.Type{reflect.TypeFor[domain.Project](), reflect.TypeFor[domain.GrantRequest](), reflect.TypeFor[domain.TaskRequest](), reflect.TypeFor[domain.TaskChange](), reflect.TypeFor[domain.Page[domain.Task]](), reflect.TypeFor[domain.ReportOutcome]()})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true, "Go_TaskRequest": true, "Go_TaskChange": true, "Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true, "Go_ReportOutcome": true}
+	file.MessageType = slices.DeleteFunc(file.MessageType, func(m *descriptorpb.DescriptorProto) bool { return !names[m.GetName()] })
+	for _, m := range file.MessageType {
+		m.Name = proto.String("Policy_" + m.GetName())
+		for _, f := range m.Field {
+			name := strings.TrimPrefix(f.GetTypeName(), "."+Package+".")
+			if names[name] {
+				f.TypeName = proto.String("." + Package + ".Policy_" + name)
+			}
+		}
+	}
+	return strings.TrimSuffix(renderContract(file, "internal/message/payload.proto"), "\n"), nil
 }

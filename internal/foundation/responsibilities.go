@@ -87,7 +87,7 @@ func (s *Store) Responsibility(ctx context.Context, actor, id string) (domain.Re
 	rows, err := view.QueryContext(ctx, `SELECT id, json_extract(data,'$.title'), status,
       json_extract(data,'$.revision'), json_extract(data,'$.updated_at'), assignee_id,
       substr(coalesce(json_extract(data,'$.result.summary'),''),1,256)
-      FROM tasks WHERE project_id=? AND (archived=0 OR id=?)
+      FROM tasks WHERE project_id=? AND (archived=0 OR id=?) AND json_extract(data,'$.management_key') IS NULL
       ORDER BY id=? DESC, json_extract(data,'$.updated_at') DESC, id DESC LIMIT 40`,
 		item.ProjectID, item.LastTaskID, item.LastTaskID)
 	if err != nil {

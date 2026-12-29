@@ -317,9 +317,11 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 		if outcome == "reviewed" {
 			outcome = "completed"
 		}
+		approveRework := reply.Decision == "rework" && launch.ExecutorAgent != nil && launch.Project != nil &&
+			domain.EligibleApprover(*launch.ExecutorAgent, *launch.Project, *launch.Task, false)
 		j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
 			SpecGeneration: j.SpecGeneration, ResultGeneration: verificationResult(*j), Outcome: outcome, Decision: reply.Decision,
-			ApproveRework: reply.Decision == "rework", Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID}
+			ApproveRework: approveRework, Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID}
 		if len(reply.Questions) != 0 {
 			if err := validateDelegateQuestion(launch, reply); err != nil {
 				return err
