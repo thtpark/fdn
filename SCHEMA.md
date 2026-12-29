@@ -942,7 +942,7 @@ authority. The new payload changes the locked native fingerprint, not API/
 schema/native version numbers or SQL.
 
 `POST /v1/upgrades/rollouts` accepts a queryless, explicit manual-Founder
-approval with an exact plan ID, operation ID ending in `.rollout`, ordered
+approval with an exact plan ID, operation ID ending in `.rollout` or `.follow`, ordered
 proposals, matching completed Foundation preflight IDs and a window of
 900–86400 seconds. `GET /v1/upgrades/rollouts/{id}` reads a Founder-only
 snapshot. `POST /v1/upgrades/rollouts/{id}/recover` takes a fresh worker
@@ -959,6 +959,16 @@ certificate renewals. Exact replays resolve the live snapshot from one
 bounded receipt. A read can project blocked status for expired admissions
 without rewriting the journal or expiring an executing installation.
 
+An explicit `PLAN.follow` approval records one server proposal and the
+selected AI worker proposals, each with its original preflight. Server
+verification atomically transfers the original pauses to separate
+single-worker records, each linked to the same parent, approving device
+and deadline. Each worker gets a new challenge at this point. Its permit
+is issued only after the parent proof and worker scope match. Reading the
+parent projects child receipts in the original order. The group remains
+running while any worker is active. A blocked step can still contain a
+verified installation result if a later safety check prevented restoration.
+
 For delegated worker releases from 0.3.92, each target has a single
 `upgrade-rollout-unleased:` entry tied to the first permit hash. Issuing
 a start lease consumes the entries before returning its signature. Later
@@ -966,6 +976,12 @@ overlapping approvals supersede those entries. Recovery requires every
 entry, the same approving device and generations, unchanged pauses, a
 terminal failure on the first worker with no result and no later permit.
 Consumption and fresh admission commit together.
+
+For a follow-server rollout, recovery names the parent and one failed
+worker. The server requires a pre-lease capacity refusal and a verified
+server and peers. It binds the refreshed challenge to that child's control
+and consumes only the child's unused lease marker. Direct child recovery
+and replay of an old installation request are rejected.
 
 After all exact results, the server records the final observation IDs,
 `upgrade-verify-control:` links and one `upgrade-verify-deadline:` under

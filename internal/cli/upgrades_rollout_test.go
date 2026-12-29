@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ type rolloutCLI struct {
 	lostReply bool
 	missing   bool
 	legacy    bool
+	authority *domain.UpgradeContext
 }
 
 func (f *rolloutCLI) run(args ...string) (any, error) {
@@ -56,6 +58,10 @@ func newRolloutCLI(t *testing.T) *rolloutCLI {
 }
 
 func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
+	return rolloutScenario(t, recovering, false)
+}
+
+func rolloutScenario(t *testing.T, recovering, follow bool) *rolloutCLI {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "private")
 	cfg := config.DefaultWorker(root)
@@ -69,6 +75,8 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 	version := "0.3.3"
 	if recovering {
 		version = "0.3.92"
+	} else if follow {
+		version = "0.3.95"
 	}
 	f.catalog.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
 		f.calls = append(f.calls, "catalog")
@@ -89,9 +97,20 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 	} else {
 		authority.Agents = append(authority.Agents, domain.Agent{ID: targets.Targets[0].TargetID, Active: true, Mode: "ai"})
 	}
-	var control domain.UpgradePreflight
+	if follow {
+		authority.Version = "0.3.94"
+		extra := upgrade.Target{Role: "agent", TargetID: domain.NewID("agent"), Platform: "linux-amd64", ViaFoundation: true}
+		targets.Targets = append(targets.Targets, extra)
+		authority.Agents = append(authority.Agents, domain.Agent{ID: extra.TargetID, Active: true, Mode: "ai"})
+	}
+	f.authority = &authority
+	var mu sync.Mutex
+	controls := make(map[string]domain.UpgradePreflight)
 	client.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		call := r.Method + " " + r.URL.RequestURI()
+		control := controls[strings.TrimPrefix(r.URL.Path, "/v1/upgrades/preflight/")]
 		f.calls = append(f.calls, call)
 		w := httptest.NewRecorder()
 		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
@@ -107,9 +126,13 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 			control = domain.UpgradePreflight{ID: domain.NewID("preflight"), Request: req, FounderID: credential.AgentID,
 				FounderBindingID: credential.AgentID, FounderGeneration: 1, TargetGeneration: 1, State: "queued",
 				Revision: 1, CreatedAt: now, ExpiresAt: now + 900}
+			controls[control.ID] = control
 			diagnosticsEnvelope(t, w, control, nil)
 		case "GET /v1/upgrades/preflight/" + control.ID:
 			reply := (&upgradePreflightFixture{}).complete(control)
+			if follow {
+				reply.Result.Challenge.CurrentVersion = authority.Version
+			}
 			if recovering {
 				// A valid opaque nonce can contain the letters "ssh".
 				challenge := reply.Result.Challenge
@@ -136,12 +159,18 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 				t.Fatal(err)
 			}
 			role, operation, route := "foundation", plan.ID+".rollout", "POST /v1/upgrades/rollouts"
-			if recovering {
+			count, wantFollow := len(targets.Targets), follow
+			if recovering || follow && f.prior.ID != "" {
 				role, operation, route = "agent", plan.ID+".recover."+f.prior.ID, route+"/"+f.prior.ID+"/recover"
+				if follow {
+					count, wantFollow = 1, false
+				}
+			} else if follow {
+				operation = plan.ID + ".follow"
 			}
 			if call != route || plan.RecoveryRolloutID != f.prior.ID || plan.State != "rollout-submitting" || req.ID != plan.ID || req.OperationID != operation ||
 				plan.RolloutWindowSeconds != 14400 || req.WindowSeconds != plan.RolloutWindowSeconds ||
-				len(req.Proposals) != 2 || len(req.PreflightIDs) != 2 || req.Proposals[0].Challenge.Role != role {
+				plan.FollowServer != wantFollow || len(req.Proposals) != count || len(req.PreflightIDs) != count || req.Proposals[0].Challenge.Role != role {
 				t.Fatal("batch did not match the durable journal")
 			}
 			f.record = domain.UpgradeRollout{ID: req.ID, FounderID: plan.FounderID, State: "running",

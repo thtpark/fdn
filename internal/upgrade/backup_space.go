@@ -39,10 +39,33 @@ type coldBackupPlan struct {
 type spaceShortfall struct {
 	volume            string
 	available, needed int64
+	path              string // local mount probe only, never included in the fault
 }
 
 func (s *spaceShortfall) Error() string {
 	return fmt.Sprintf("Insufficient %s space before service shutdown (%d MiB available, %d MiB budgeted). Free space and request a fresh upgrade.", s.volume, s.available/spaceMiB, (s.needed+spaceMiB-1)/spaceMiB)
+}
+
+// IsCapacityRefusal recognizes the exact public pre-shutdown fault from an
+// official worker. This is only a classifier. A server-side unused lease
+// marker and unchanged authority are still required for recovery.
+func IsCapacityRefusal(reason string) bool {
+	volume, numbers, ok := strings.Cut(strings.TrimPrefix(reason, "Insufficient "), " space before service shutdown (")
+	if !ok {
+		return false
+	}
+	switch volume {
+	case "backup", "staging", "installation", "package manager", "temporary", "application", "identity":
+	default:
+		return false
+	}
+	var have, need int64
+	if _, err := fmt.Sscanf(numbers, "%d MiB available, %d MiB budgeted)", &have, &need); err != nil ||
+		have < 0 || need <= have || need > math.MaxInt64/spaceMiB {
+		return false
+	}
+	short := &spaceShortfall{volume: volume, available: have * spaceMiB, needed: need * spaceMiB}
+	return reason == short.Error()
 }
 
 func diskFree(path string) (int64, error) {
@@ -66,7 +89,7 @@ func (n *Native) requireSpace(path, volume string, need int64) error {
 		return errors.Join(domain.Fail(domain.Prerequisite, "unable to measure free space before maintenance"), err)
 	}
 	if have < need {
-		s := &spaceShortfall{volume, have, need}
+		s := &spaceShortfall{volume, have, need, path}
 		return errors.Join(domain.Fail(domain.Prerequisite, s.Error()), s)
 	}
 	return nil

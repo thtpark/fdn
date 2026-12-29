@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thtpark/fdn/internal/api"
@@ -40,7 +42,13 @@ func rolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
 		len(plan.Items) == 0 || len(plan.Items) > 32 {
 		return req, domain.Fail(domain.Invalid, "a delegated rollout requires a complete Foundation-routed plan and a bounded window")
 	}
-	if plan.RecoveryRolloutID != "" {
+	if plan.FollowServer {
+		server := plan.Items[0].Proposal.Challenge
+		if plan.RecoveryRolloutID != "" || len(plan.Items) < 2 || server.Role != "foundation" || !upgrade.SupportsFollowServer(server.CurrentVersion) {
+			return req, domain.Fail(domain.Invalid, "following Foundation requires a compatible server-first plan and at least one AI worker")
+		}
+		req.OperationID = plan.ID + ".follow"
+	} else if plan.RecoveryRolloutID != "" {
 		if !domain.ValidUpgradeRolloutID(plan.RecoveryRolloutID) || plan.RecoveryRolloutID == plan.ID {
 			return req, domain.Fail(domain.Invalid, "the prior rollout must have a distinct valid ID")
 		}
@@ -85,7 +93,7 @@ func rolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
 // Read the original private journal and its server receipt before writing any
 // new intent. The server checks the exact failure and pause ownership again
 // inside the transaction that admits the new rollout.
-func recoverySource(ctx context.Context, client *api.Client, path string, fresh upgrade.Plan) (string, error) {
+func recoverySource(ctx context.Context, client *api.Client, authority domain.UpgradeContext, path string, fresh upgrade.Plan) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -97,7 +105,7 @@ func recoverySource(ctx context.Context, client *api.Client, path string, fresh 
 	if prior.State != "rollout-accepted" && prior.State != "rollout-submitting" ||
 		prior.RecoveryKey != path+".agekey" || prior.InstanceID != fresh.InstanceID || prior.FounderID != fresh.FounderID ||
 		prior.ID == fresh.ID || prior.OperationID == fresh.OperationID || prior.BackupRecipient == fresh.BackupRecipient ||
-		len(prior.Items) != len(fresh.Items) {
+		!prior.FollowServer && len(prior.Items) != len(fresh.Items) {
 		return "", domain.Fail(domain.Conflict, "use a fresh worker plan and key for the original Founder and Foundation")
 	}
 	if _, err := rolloutRequest(prior); err != nil {
@@ -110,8 +118,24 @@ func recoverySource(ctx context.Context, client *api.Client, path string, fresh 
 	for _, item := range prior.Items {
 		nonces[item.Proposal.Challenge.Nonce], controls[item.PreflightID] = true, true
 	}
+	original := prior.Items
+	if prior.FollowServer {
+		if len(fresh.Items) != 1 || fresh.FollowServer {
+			return "", domain.Fail(domain.Conflict, "recover one failed follower with a fresh single-worker plan")
+		}
+		target := fresh.Items[0].Target
+		index := slices.IndexFunc(original, func(item upgrade.PlanItem) bool { return item.Target == target })
+		release := prior.Items[0].Proposal.Release
+		if index < 1 || authority.Version != release.Version || authority.Commit != release.Commit ||
+			!slices.ContainsFunc(authority.Agents, func(a domain.Agent) bool {
+				return a.ID == target.TargetID && !a.Founder && a.Active && !a.Banned && a.Mode == "manual"
+			}) {
+			return "", domain.Fail(domain.Conflict, "the installed Foundation or paused follower no longer matches the original approval")
+		}
+		original = original[index : index+1]
+	}
 	for i, item := range fresh.Items {
-		old := prior.Items[i]
+		old := original[i]
 		c, expected := item.Proposal.Challenge, old.Proposal.Challenge
 		expected.ID, expected.Nonce, expected.ExpiresAt = c.ID, c.Nonce, c.ExpiresAt
 		if item.Target.Role != "agent" || item.Target != old.Target || item.Proposal.Release != old.Proposal.Release ||
@@ -124,6 +148,12 @@ func recoverySource(ctx context.Context, client *api.Client, path string, fresh 
 	if err != nil {
 		return "", err
 	}
+	if prior.FollowServer {
+		if err := validateFollowerRecovery(record, fresh.Items[0]); err != nil {
+			return "", err
+		}
+		return prior.ID, nil
+	}
 	if record.State != "blocked" || record.Steps[0].State != "failed" {
 		return "", domain.Fail(domain.Conflict, "the retained rollout does not show a blocked first-worker failure")
 	}
@@ -135,11 +165,40 @@ func recoverySource(ctx context.Context, client *api.Client, path string, fresh 
 	return prior.ID, nil
 }
 
+// readRollout already matched every original proposal and every typed receipt.
+// The public step alone cannot prove that a start lease was never issued.
+// Require the server's pre-lease determination and preserve the parent ID so
+// the server can resolve and consume its own child's single-use marker.
+func validateFollowerRecovery(record domain.UpgradeRollout, fresh upgrade.PlanItem) error {
+	refuse := domain.Fail(domain.Conflict, "the server must confirm one pre-start capacity refusal and final verification of every other installation")
+	if record.State != "blocked" || !strings.HasPrefix(record.Reason, "The first worker failed before Foundation issued a start lease.") {
+		return refuse
+	}
+	found := false
+	for _, step := range record.Steps {
+		if step.ChallengeID == fresh.Proposal.Challenge.ID {
+			return refuse
+		}
+		if step.Proposal.Challenge.TargetID == fresh.Target.TargetID {
+			if found || step.State != "failed" || step.Result != nil || !upgrade.IsCapacityRefusal(step.Reason) {
+				return refuse
+			}
+			found = true
+		} else if step.State != "completed" || step.Reason != "Final verification passed." || step.Result == nil || !step.Result.ResumeSafe {
+			return refuse
+		}
+	}
+	if !found {
+		return refuse
+	}
+	return nil
+}
+
 func submitRollout(ctx context.Context, client *api.Client, authority domain.UpgradeContext, catalog upgrade.Catalog, path string, plan upgrade.Plan, window rolloutWindow, recoverFrom string) (any, error) {
 	plan.RolloutWindowSeconds = int64(window)
 	endpoint := "/v1/upgrades/rollouts"
 	if recoverFrom != "" {
-		previous, err := recoverySource(ctx, client, recoverFrom, plan)
+		previous, err := recoverySource(ctx, client, authority, recoverFrom, plan)
 		if err != nil {
 			return nil, err
 		}
@@ -163,6 +222,11 @@ func submitRollout(ctx context.Context, client *api.Client, authority domain.Upg
 	for _, p := range req.Proposals {
 		if p.Challenge.Role == "agent" && !active[p.Challenge.TargetID].Active {
 			return nil, domain.Fail(domain.Conflict, "an approved target is no longer active")
+		}
+		if plan.FollowServer && p.Challenge.Role == "agent" {
+			if worker := active[p.Challenge.TargetID]; worker.Founder || worker.Mode != "ai" {
+				return nil, domain.Fail(domain.Conflict, "only active AI workers can follow the server update")
+			}
 		}
 		if p.Challenge.Role == "foundation" && (p.Challenge.CurrentVersion != authority.Version || p.Challenge.CurrentCommit != authority.Commit) {
 			return nil, domain.Fail(domain.Conflict, "Foundation source changed since planning")
@@ -236,13 +300,35 @@ func readRollout(ctx context.Context, client *api.Client, plan upgrade.Plan) (do
 func validateRolloutRecord(plan upgrade.Plan, record domain.UpgradeRollout) error {
 	if record.ID != plan.ID || record.FounderID != plan.FounderID || record.WindowSeconds != plan.RolloutWindowSeconds ||
 		record.CreatedAt <= 0 || record.ExpiresAt-record.CreatedAt != plan.RolloutWindowSeconds ||
-		len(record.Steps) != len(plan.Items) || (record.State != "running" && record.State != "completed" && record.State != "blocked") {
+		len(record.Steps) != len(plan.Items) || plan.FollowServer && len(record.Steps) < 2 ||
+		(record.State != "running" && record.State != "completed" && record.State != "blocked") {
 		return domain.Fail(domain.Conflict, "rollout acknowledgement does not match the original plan and approval window")
 	}
 	seen := map[string]bool{}
+	if plan.FollowServer {
+		// Workers answer fresh challenges. None may reuse an original challenge,
+		// even one belonging to another worker whose dispatch is still pending.
+		for _, item := range plan.Items[1:] {
+			seen[item.Proposal.Challenge.ID] = true
+		}
+	}
 	for i, step := range record.Steps {
 		if step.Proposal != plan.Items[i].Proposal || i == 0 && step.ChallengeID != step.Proposal.Challenge.ID {
 			return domain.Fail(domain.Conflict, "rollout target or approved release changed")
+		}
+		if plan.FollowServer {
+			// All workers depend on the verified server, never one another. The
+			// server's installation receipt alone precedes its final verification.
+			if i > 0 && step.State != "waiting" && step.State != "blocked" {
+				server := record.Steps[0]
+				if server.State != "completed" || server.Result == nil || !server.Result.ResumeSafe || server.Reason != "Final verification passed." {
+					return domain.Fail(domain.Conflict, "worker admission preceded final server verification")
+				}
+			}
+			if record.State == "completed" && step.Reason != "Final verification passed." ||
+				record.State == "blocked" && step.State == "executing" {
+				return domain.Fail(domain.Conflict, "follow-server status is terminal before all admitted targets settled")
+			}
 		}
 		switch step.State {
 		case "waiting", "preflight", "blocked":
@@ -252,7 +338,7 @@ func validateRolloutRecord(plan upgrade.Plan, record domain.UpgradeRollout) erro
 		case "queued", "accepted", "executing", "declined", "deferred", "failed", "completed":
 			if !domain.ValidOperation(step.ChallengeID) || !domain.ValidOperation(step.MessageID) || !domain.ValidHash(step.PermitSHA256) ||
 				seen[step.ChallengeID] || seen[step.MessageID] || seen[step.PermitSHA256] ||
-				i > 0 && (step.ChallengeID == step.Proposal.Challenge.ID || record.Steps[i-1].State != "completed" ||
+				!plan.FollowServer && i > 0 && (step.ChallengeID == step.Proposal.Challenge.ID || record.Steps[i-1].State != "completed" ||
 					record.Steps[i-1].Result == nil || !record.Steps[i-1].Result.ResumeSafe) {
 				return domain.Fail(domain.Conflict, "rollout dispatch lacks a distinct challenge, permit, request or verified predecessor")
 			}
@@ -260,8 +346,11 @@ func validateRolloutRecord(plan upgrade.Plan, record domain.UpgradeRollout) erro
 		default:
 			return domain.Fail(domain.Conflict, "rollout step has an unsupported state")
 		}
+		// A blocked child can have an unsafe installation result while another
+		// worker is still running. Keep that failure visible, never call it success.
+		needsProof := record.State != "blocked" && !(plan.FollowServer && i > 0 && record.State == "running" && step.Reason != "Final verification passed.")
 		if record.State == "completed" && step.State != "completed" ||
-			record.State != "blocked" && step.State == "completed" && (step.Result == nil || !step.Result.ResumeSafe) {
+			needsProof && step.State == "completed" && (step.Result == nil || !step.Result.ResumeSafe) {
 			return domain.Fail(domain.Conflict, "rollout lacks a verified and safe result for a completed target")
 		}
 		if result := step.Result; result != nil {

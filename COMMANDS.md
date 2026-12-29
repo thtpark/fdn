@@ -564,7 +564,7 @@ closed rather than installing a different release.
 | --- | --- |
 | `agent-cli upgrade check` | `[--platform linux-amd64\|linux-arm64\|darwin-arm64] [--input TARGETS --via-foundation]`; Founder-only published release and actual target-owned inventory; durable inspection metadata, no mode/package/service changes |
 | `agent-cli upgrade plan` | `--input TARGETS --output PLAN [--via-foundation]`; private exact target/source/nonce/hash plan and off-host `PLAN.agekey`; no installation; a pending plan2 resumes only with the same operation/targets/output/key |
-| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
+| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--follow-server\|--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
 | `agent-cli upgrade status` | `--input PLAN [--via-foundation\|--operator]`; read retained planning/preflight without dispatch, or request target-owned native status; explicit retained operator recovery works while Foundation is offline; no install/retry authority |
 | `agent-cli upgrade-lease` | Internal native-helper command, bounded protobuf stdin/stdout only; exact issuer/target requests a fresh server nonce proof; no installer/inference |
 | `agent-service upgrade-helper` | `--policy FILE`; administrator-provisioned worker updater, bounded protobuf stdin/stdout only |
@@ -687,6 +687,31 @@ Read the rollout state and reason. Only `completed` confirms the whole
 sequence, including restoration of unchanged temporary AI pauses. A failed
 check or a 15-minute verification timeout preserves receipts and pauses.
 
+#### Let workers follow a verified server
+
+With a compatible Founder CLI and a server already on 0.3.94 or newer,
+include Foundation first and the selected enrolled AI workers in a single
+Foundation-routed plan. Submit the exact release once with
+`agent-cli upgrade apply --input PLAN --rollout-window 4h --follow-server`.
+An older server requires the existing sequential procedure. Neither a
+published release nor a version change alone authorizes any installation.
+
+The CLI can check up to four Foundation targets at once. Compatible plans
+also collect initial challenges concurrently, recording each acknowledgement
+before polling for the result. The saved target order and release stay fixed.
+
+Only the server receives the first permit. After its activated receiver
+reports verified services, release and encrypted rollback, Foundation
+requests new challenges from every selected worker together. Workers
+can start and finish in any order within the original start window. Each
+receiver checks its own approval, free space, backup and work state. Each
+successful verification restores that worker's unchanged temporary pause.
+Manual accounts stay manual. The Founder's local software is separate.
+
+Read `upgrade status --input PLAN` for the whole group. One failed worker can
+appear alongside others still running. Inspect individual reasons and wait
+for the group to settle. A worker's failure leaves its own pause in place.
+
 #### Recovering a worker rollout
 
 Read `agent-cli upgrade status --input OLDPLAN` first. A manual Founder
@@ -711,6 +736,13 @@ later overlapping approval. It transfers only unchanged temporary pauses
 once. The old rollout remains blocked. An issued lease, uncertain result,
 changed mode or missing evidence requires separate inspection. Never
 repeat apply after an uncertain response.
+
+For a follow-server plan, recovery requires exactly one worker that ran
+out of space before its first lease and verified completion everywhere
+else. Use the original group plan as OLDPLAN and just that worker in
+TARGETS. The successor has its own key and approval. Omit `--follow-server`
+on recovery. The server checks the original approval, the fresh challenge
+it issued to that worker and the unchanged pause before accepting it.
 
 #### Immediate approval
 

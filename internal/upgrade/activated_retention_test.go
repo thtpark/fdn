@@ -17,6 +17,136 @@ import (
 
 type restoredWorkerRecorder struct{ *nativeRecorder }
 
+func TestInstallKeeperBindsPreparedArchiveToExactVerifiedReceipt(t *testing.T) {
+	for _, scenario := range []string{"unchanged", "different-fence", "replaced", "tampered", "bad-digest", "closed"} {
+		t.Run(scenario, func(t *testing.T) {
+			n, _, _, job, directory := verificationFixture(t)
+			root, err := os.OpenRoot(n.Policy.StateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			info, err := privateBackupDirectory(root, ".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := job.Permit.Proposal.Challenge.ID
+			dir, err := openBackupJob(root, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			ca, err := os.ReadFile(n.Policy.CAFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := filepath.Join(directory, "job.json")
+			job.State = "prepared"
+			if scenario == "bad-digest" {
+				job.Backup = domain.Hash("not the archive")
+			}
+			if err := config.Write(record, job); err != nil {
+				t.Fatal(err)
+			}
+			var pin rolloutKeeper
+			defer pin.close()
+			err = n.verifyForInstall(context.Background(), directory, job, ca, &pin)
+			if scenario == "bad-digest" {
+				if err == nil || pin.expectedReceipt != nil {
+					t.Fatal("prepared archive was not checked")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			job.State = "verified"
+			switch scenario {
+			case "different-fence":
+				job.Fence = domain.Hash("new session")
+			case "closed":
+				pin.close()
+			case "tampered", "replaced":
+				path := filepath.Join(directory, coldBackupArchive)
+				original, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "replaced" {
+					if err := os.Rename(path, path+".saved"); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					original[len(original)-1] ^= 1
+				}
+				if err := os.WriteFile(path, original, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := config.Write(record, job); err != nil {
+				t.Fatal(err)
+			}
+			proof := n.officialBackupCandidate(dir, id, "", job, ca)
+			if proof.digest == "" || pin.reuse(info, dir, ca, &proof) != (scenario == "unchanged") {
+				t.Fatal("incorrect decision on sharing the pre-install read")
+			}
+		})
+	}
+}
+
+func TestRolloutKeeperRequiresLiveVerifiedFileAndMatchingReceipt(t *testing.T) {
+	n, _, record, job, _ := verificationFixture(t)
+	var pin rolloutKeeper
+	defer pin.close()
+	if _, err := n.verifyRolloutWithKeeper(context.Background(), record, &pin); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(n.Policy.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := privateBackupDirectory(root, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := record.Request.Native.ID
+	dir, err := openBackupJob(root, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	ca, err := os.ReadFile(n.Policy.CAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := n.officialBackupCandidate(dir, id, "", job, ca)
+	check := func(p *rolloutKeeper, trust []byte, c backupCandidate, want bool) {
+		t.Helper()
+		before := c
+		if got := p.reuse(info, dir, trust, &c); got != want {
+			t.Fatalf("reuse = %t, expected %t", got, want)
+		}
+		if want && (c != pin.verified || c.file.Bytes == 0) || !want && c != before {
+			t.Fatal("incorrect backup evidence after reuse check")
+		}
+	}
+	check(&pin, ca, fresh, true)
+	check(nil, ca, fresh, false)
+	check(&pin, []byte("different CA"), fresh, false)
+	changed := fresh
+	changed.jobSHA = domain.Hash("changed journal")
+	check(&pin, ca, changed, false)
+	changed = fresh
+	changed.digest = domain.Hash("changed encrypted bytes")
+	check(&pin, ca, changed, false)
+	missingProof := pin
+	missingProof.verified = backupCandidate{}
+	check(&missingProof, ca, fresh, false)
+	pin.close()
+	check(&pin, ca, fresh, false)
+}
+
 func (r restoredWorkerRecorder) Run(ctx context.Context, spec process.Spec) error {
 	if len(spec.Args) != 4 || spec.Args[2] != "work" || spec.Args[3] != "status" {
 		return r.nativeRecorder.Run(ctx, spec)
@@ -44,9 +174,12 @@ func TestActivatedWorkerRetention(t *testing.T) {
 		{"disabled", new(false), false},
 		{"restored-ai", nil, true},
 		{"lost-ack", nil, true},
+		{"damaged-on-redelivery", nil, false},
 		{"mismatched-ack", nil, false},
 		{"failed-verification", nil, false},
 		{"changed-before-ack", nil, false},
+		{"changed-older-archive", nil, false},
+		{"replaced-before-ack", nil, false},
 		{"new-fence", nil, false},
 		{"new-generation", nil, false},
 		{"ordinary-status", nil, false},
@@ -70,20 +203,34 @@ func TestActivatedWorkerRetention(t *testing.T) {
 			}
 			recorder.calls = nil // Exclude the synthetic prior backup from the receiver's calls.
 			ctx := context.Background()
-			tamper := func() {
+			tamper := func(dir string, replace bool) {
 				t.Helper()
-				path := filepath.Join(current, coldBackupArchive)
+				path := filepath.Join(dir, coldBackupArchive)
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
 				data, err := os.ReadFile(path)
 				if err != nil {
 					t.Fatal(err)
 				}
 				data[len(data)-1] ^= 1
+				if replace {
+					if err := os.Rename(path, path+".saved"); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				// Same size, name, age header and mtime must not bypass a
+				// changed inode or ctime during the acknowledgement round trip.
+				if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if tc.name == "failed-verification" {
-				tamper()
+				tamper(current, false)
 			}
 			if tc.name == "ordinary-status" {
 				record.Request.OperationID = "ordinary-status"
@@ -109,7 +256,7 @@ func TestActivatedWorkerRetention(t *testing.T) {
 				if oldest != "" {
 					requireBackupEntry(t, oldest, coldBackupArchive, true)
 				}
-				if tc.name == "lost-ack" {
+				if tc.name == "lost-ack" || tc.name == "damaged-on-redelivery" {
 					if deliveries == 1 {
 						first = report
 						return domain.MessageWorkerReply{}, domain.Fail(domain.Unavailable, "lost acknowledgement")
@@ -137,7 +284,11 @@ func TestActivatedWorkerRetention(t *testing.T) {
 				case "mismatched-ack":
 					ack.TargetGeneration++
 				case "changed-before-ack":
-					tamper()
+					tamper(current, false)
+				case "replaced-before-ack":
+					tamper(current, true)
+				case "changed-older-archive":
+					tamper(old, false)
 				case "new-fence":
 					recorder.clearFence = false
 				case "new-generation":
@@ -151,12 +302,15 @@ func TestActivatedWorkerRetention(t *testing.T) {
 				step = n.PreflightStep
 			}
 			handled, err := step(ctx)
-			if tc.name == "lost-ack" {
+			if tc.name == "lost-ack" || tc.name == "damaged-on-redelivery" {
 				if !handled || err == nil || deliveries != 1 {
 					t.Fatal("lost acknowledgement was not retained", handled, err, deliveries)
 				}
 				requireBackupEntry(t, old, coldBackupArchive, true)
 				requireBackupEntry(t, old, backupRetirementFile, false)
+				if tc.name == "damaged-on-redelivery" {
+					tamper(current, false)
+				}
 				handled, err = step(ctx)
 				if deliveries != 2 {
 					t.Fatal("expected only one redelivery", deliveries)

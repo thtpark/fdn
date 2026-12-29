@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/thtpark/fdn/internal/api"
@@ -176,10 +177,17 @@ func (a *app) planUpgradeViaFoundation(ctx context.Context, r *resources, author
 			candidates[item.Target.Platform] = item.Proposal.Release
 		}
 	}
-	for i := range plan.Items {
+	// Only the native challenges overlap. Every acknowledgement is durable
+	// before its first poll, even if another receiver fails or is cancelled.
+	// Collect replies separately so the journal never sees a partial proposal.
+	var journal sync.Mutex
+	challenges := make([]domain.UpgradeChallenge, len(plan.Items))
+	challenge := func(ctx context.Context, i int) error {
 		item := &plan.Items[i]
 		native := domain.UpgradeNativeRequest{Action: "challenge", ID: plan.ID + "." + strconv.Itoa(i)}
 		reply, err := a.callUpgradeNative(ctx, r.client, plan.InstanceID, item.Target, native, runner, func(record domain.UpgradePreflight) error {
+			journal.Lock()
+			defer journal.Unlock()
 			if item.PreflightID != "" && item.PreflightID != record.ID {
 				return domain.Fail(domain.Denied, "retained planning operation acknowledged another native preflight")
 			}
@@ -187,13 +195,31 @@ func (a *app) planUpgradeViaFoundation(ctx context.Context, r *resources, author
 			return config.Write(path, plan)
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if reply.Challenge == nil || reply.Challenge.ID != native.ID ||
 			reply.Challenge.TargetID != item.Target.TargetID || reply.Challenge.Role != item.Target.Role ||
 			reply.Challenge.InstanceID != plan.InstanceID {
-			return nil, domain.Fail(domain.Denied, "native preflight did not prove this plan's exact target")
+			return domain.Fail(domain.Denied, "native preflight did not prove this plan's exact target")
 		}
+		challenges[i] = *reply.Challenge
+		return nil
+	}
+	parallel := upgrade.SupportsFollowServer(authority.Version) && independentUpgradeTargets(targets.Targets)
+	if parallel {
+		if err := inspectUpgradeTargets(ctx, targets.Targets, challenge); err != nil {
+			return nil, err
+		}
+	}
+	// Select the release in server-first order, regardless of reply order.
+	// Older servers and mixed routes retain the original one-at-a-time flow.
+	for i := range plan.Items {
+		if !parallel {
+			if err := challenge(ctx, i); err != nil {
+				return nil, err
+			}
+		}
+		item := &plan.Items[i]
 		release, found := candidates[item.Target.Platform]
 		if !found {
 			if version == "" {
@@ -212,7 +238,7 @@ func (a *app) planUpgradeViaFoundation(ctx context.Context, r *resources, author
 		if release.Version != version || release.Commit != commit {
 			return nil, domain.Fail(domain.Conflict, "published release source changed during planning; no mixed-source rollout was prepared")
 		}
-		item.Proposal = domain.UpgradeProposal{Challenge: *reply.Challenge, Release: release,
+		item.Proposal = domain.UpgradeProposal{Challenge: challenges[i], Release: release,
 			BackupRecipient: plan.BackupRecipient, Reason: "Founder explicitly requested the exact current release and native target"}
 		if err := upgrade.ValidateProposal(item.Proposal); err != nil {
 			return nil, err

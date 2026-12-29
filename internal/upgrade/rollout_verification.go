@@ -22,6 +22,10 @@ var errAwaitReceiver = domain.Fail(domain.Unavailable, "waiting for the activate
 // status queries stay inexpensive. All proof stays local except the original
 // challenge, the two fingerprints and the current source and fence outcome.
 func (n *Native) verifyRollout(ctx context.Context, record domain.UpgradePreflight) (domain.UpgradeNativeReply, error) {
+	return n.verifyRolloutWithKeeper(ctx, record, nil)
+}
+
+func (n *Native) verifyRolloutWithKeeper(ctx context.Context, record domain.UpgradePreflight, keeper *rolloutKeeper) (domain.UpgradeNativeReply, error) {
 	var empty domain.UpgradeNativeReply
 	p, request := n.Policy, record.Request
 	if err := p.Validate(); err != nil {
@@ -101,6 +105,9 @@ func (n *Native) verifyRollout(ctx context.Context, record domain.UpgradePreflig
 		}
 		return empty, domain.Fail(domain.Denied, "rollout receiver differs from the activated release")
 	}
+	if keeper != nil && proof.digest != "" {
+		keeper.pin(info, dir, ca)
+	}
 	if proof.digest == "" || !verifyBackupArchive(ctx, root, &proof) {
 		return empty, errors.Join(ctx.Err(), domain.Fail(domain.Conflict, "rollout encrypted backup or receipt is missing or changed"))
 	}
@@ -132,5 +139,8 @@ func (n *Native) verifyRollout(ctx context.Context, record domain.UpgradePreflig
 		return empty, domain.Fail(domain.Conflict, "rollout verification is fenced or expired")
 	}
 	reply.Code, reply.Challenge = hash, &c
+	if keeper != nil && ctx.Err() == nil {
+		keeper.verified = proof
+	}
 	return reply, ctx.Err()
 }

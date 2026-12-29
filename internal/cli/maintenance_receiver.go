@@ -90,6 +90,12 @@ func (a *app) runMaintenanceReceiver(ctx context.Context, native *upgrade.Native
 		delay := 30 * time.Second
 		if handled && err == nil {
 			delay = time.Second
+		} else if native != nil && native.AwaitingUpgrade() {
+			// Fast response during a planned handoff, normal idle traffic otherwise.
+			delay = 2 * time.Second
+			if err != nil {
+				delay = 5 * time.Second
+			}
 		}
 		select {
 		case <-ctx.Done():

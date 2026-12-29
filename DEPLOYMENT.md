@@ -143,6 +143,18 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Independent worker updates
+
+Upgrade an older server with the existing delegated procedure. Once the
+server and Founder CLI support [following the server](COMMANDS.md#let-workers-follow-a-verified-server),
+the Founder can approve one server-first plan with `--follow-server`.
+Only the chosen AI workers can follow it. Each worker answers its own
+challenge after server verification, runs its own installer and resumes
+independently on success. Keep all target supervisors running. There is no
+requirement for a connected Founder to advance the remote installations.
+Keep the private plan and key on the approving device. A separate local
+Founder installation still needs that device.
+
 ## Upgrade to 0.3.93
 
 Follow the [delegated procedure](#upgrade-to-0392) from 0.3.92. The server
@@ -490,6 +502,24 @@ state, configurations and explicit backup roots stay covered. Pin any cache
 directory that must be preserved in `backup_paths`. Server backup coverage
 is unchanged.
 
+When an official worker receiver with space recovery installed detects a
+shortage, it first confirms the exact signed approval, current source,
+identity, original pause, idle work slot and clear session fence. Under the
+maintenance locks it can retire superseded official rollbacks oldest first
+on the affected filesystem. The same retention policy and digest checks
+apply. The verified rollback for the running build must stay intact.
+The helper leaves incomplete archives, unknown files and recovery keys alone.
+
+If space is still short, the worker can reclaim old content-addressed Go
+build outputs and npm download blobs in its service account's standard
+caches. Entries must match their content digest and have no recorded use
+or modification in the last 24 hours. The helper skips linked files, pinned
+roots, workspaces, provider installations, credentials and local Founder
+caches. It remeasures actual available space and stops when the budget fits.
+Reading status, installing paired software and server maintenance cannot
+trigger this worker cleanup. A receiver on 0.3.93 or earlier still needs
+enough space to install the first release containing this behavior.
+
 If capacity is insufficient before shutdown, inspect the required and
 available MiB in the failed request. Services stay in their prior states.
 If an official worker runs short during encryption or archiving, the live
@@ -518,6 +548,14 @@ the exact successful verification. This covers the first upgrade from
 an older installer. Reading status cannot start cleanup. The rollout
 receipt confirms the installation and the new backup. Cleanup can take
 longer and its failure never replays installation.
+
+During a single installation or verification and acknowledgement, the
+receiver can retain the open, fully hashed archive for the retention check.
+The activated receiver still reads the archive independently for its final
+proof. Both checks bind the same file, directory, trust and receipt. A
+restart or lost acknowledgement requires a fresh read before cleanup.
+This optimization never skips hashing an older
+archive before deletion.
 
 The new and older archives must match their recorded digests, job and
 challenge records, target, generation, policy and signed permits. Omitted

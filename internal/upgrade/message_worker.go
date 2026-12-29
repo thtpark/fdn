@@ -277,7 +277,7 @@ func (n *Native) MessageStep(ctx context.Context) (bool, error) {
 			return err
 		}
 		return n.reportNativeMessage(ctx, &progress, "completed",
-			"The target verified the exact installed source and encrypted backup. No installation was repeated. Only a current temporary maintenance pause may restore prior AI intent after the whole rollout is verified; independent fences remain enforced.",
+			"The target verified the installed source and encrypted backup. Foundation checks the approval and safety conditions before restoring an unchanged temporary AI pause.",
 			&result)
 	}
 	switch progress.Request.State {

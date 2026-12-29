@@ -31,14 +31,16 @@ import (
 )
 
 type Native struct {
-	freeBytes     func(string) (int64, error)
-	Policy        Policy
-	Runner        process.Runner
-	Catalog       Catalog
-	Now           func() time.Time
-	Lease         func(context.Context, domain.UpgradeLeaseRequest) (domain.UpgradeLease, error)
-	CheckServices func(context.Context) error
-	Mailbox       func(context.Context, domain.MessageWorkerCommand) (domain.MessageWorkerReply, error)
+	challengeUntil int64
+	freeBytes      func(string) (int64, error)
+	cleanCaches    func(context.Context, uint64, func() error, func() bool) error
+	Policy         Policy
+	Runner         process.Runner
+	Catalog        Catalog
+	Now            func() time.Time
+	Lease          func(context.Context, domain.UpgradeLeaseRequest) (domain.UpgradeLease, error)
+	CheckServices  func(context.Context) error
+	Mailbox        func(context.Context, domain.MessageWorkerCommand) (domain.MessageWorkerReply, error)
 }
 
 type nativeJob struct {
@@ -62,6 +64,7 @@ func NewNative(policy Policy) *Native {
 	native.Lease = native.fetchLease
 	native.CheckServices = native.checkServices
 	native.Mailbox = native.messageMailbox
+	native.cleanCaches = native.reclaimWorkerCaches
 	return native
 }
 
@@ -1037,8 +1040,13 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		return reply, err
 	}
 	admitted := readErr == nil && job.State == "prepared"
+	var installPin *rolloutKeeper
 	if admitted {
-		if err := n.verifyColdBackup(directory, job.Backup); err != nil {
+		if request.Action == "apply" && p.retireWorkerRollbacks() {
+			installPin = new(rolloutKeeper)
+			defer installPin.close()
+		}
+		if err := n.verifyForInstall(ctx, directory, job, ca, installPin); err != nil {
 			return reply, err
 		}
 	}
@@ -1067,7 +1075,9 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		if release.Platform != runtime.GOOS+"-"+runtime.GOARCH {
 			return reply, domain.Fail(domain.Invalid, "release platform differs from the native computer")
 		}
-		if err := n.checkStagingSpace(directory, release.BundleBytes); err != nil {
+		if err := n.ensureUpgradeSpace(ctx, permit, func() error {
+			return n.checkStagingSpace(directory, release.BundleBytes)
+		}); err != nil {
 			return reply, err
 		}
 		if err := n.Catalog.Download(ctx, release, filepath.Join(directory, "release.zip")); err != nil {
@@ -1080,7 +1090,9 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		if err != nil {
 			return reply, err
 		}
-		if err := n.checkBackupSpace(directory, plan); err != nil {
+		if err := n.ensureUpgradeSpace(ctx, permit, func() error {
+			return n.checkBackupSpace(directory, plan)
+		}); err != nil {
 			return reply, err
 		}
 		// A large inventory may take minutes. Reconfirm local work state
@@ -1179,7 +1191,7 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		return reply, err
 	}
 	if p.Role == "agent" && reply.ResumeSafe {
-		if err := n.retireOfficialBackups(ctx, directory, job); err != nil {
+		if err := n.retireVerifiedRollbacks(ctx, directory, job, installPin, nil); err != nil {
 			log.Print("Verified worker upgrade, rollback cleanup incomplete. Inspect retained backup records.")
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -83,7 +84,10 @@ func upgradeCLIFixture(t *testing.T, controls ...*upgradePreflightFixture) (*app
 		preflight = controls[0]
 	}
 	preflight.records = map[string]domain.UpgradePreflight{}
+	var mu sync.Mutex
 	_, file, _ := operationCLIFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		switch {
 		case r.URL.Path == "/v1/upgrades/preflight" && r.Method == "POST":
 			var request domain.UpgradePreflightRequest

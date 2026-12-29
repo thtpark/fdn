@@ -89,7 +89,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 				}
 			}()
 		}
-		if plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" || strings.HasPrefix(plan.State, "rollout-") {
+		if plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" || plan.FollowServer || strings.HasPrefix(plan.State, "rollout-") {
 			if *operator {
 				return nil, domain.Fail(domain.Denied, "a delegated rollout is tracked only through its Foundation record")
 			}
@@ -158,8 +158,16 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	input := fs.String("input", "", "private operator targets or retained upgrade plan")
 	var window rolloutWindow
 	var recoverFrom string
+	var followServer bool
 	if args[0] == "apply" {
 		fs.Var(&window, "rollout-window", "delegate this exact sequence to Foundation for 15m through 24h")
+		fs.BoolFunc("follow-server", "let the approved AI workers update independently after Foundation verifies", func(value string) error {
+			if followServer || value != "true" {
+				return domain.Fail(domain.Invalid, "specify --follow-server once without a value")
+			}
+			followServer = true
+			return nil
+		})
 		fs.Func("recover-from", "private prior plan whose first worker failed before receiving a start lease", func(path string) error {
 			if recoverFrom != "" || path == "" || path == "-" {
 				return domain.Fail(domain.Invalid, "specify one retained recovery plan")
@@ -189,6 +197,12 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	if recoverFrom != "" && window == 0 {
 		return nil, domain.Fail(domain.Invalid, "--recover-from requires --rollout-window on a fresh worker plan")
 	}
+	if followServer && (window == 0 || recoverFrom != "") {
+		return nil, domain.Fail(domain.Invalid, "--follow-server requires --rollout-window and cannot use --recover-from")
+	}
+	if followServer && !upgrade.SupportsFollowServer(authority.Version) {
+		return nil, domain.Fail(domain.Prerequisite, "--follow-server requires Foundation 0.3.94 or newer")
+	}
 	if args[0] == "check" {
 		release, err := catalog.Latest(ctx, platform)
 		if err != nil {
@@ -213,46 +227,20 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 			if len(targets.Targets) == 0 || len(targets.Targets) > 32 {
 				return nil, domain.Fail(domain.Invalid, "software inventory requires 1-32 exact Foundation-routed or explicit operator targets")
 			}
-			candidates := map[string]domain.UpgradeRelease{platform: release}
-			for i, target := range targets.Targets {
-				if viaFoundation {
-					target.ViaFoundation = true
+			if viaFoundation {
+				for i := range targets.Targets {
+					targets.Targets[i].ViaFoundation = true
 				}
-				candidate, ok := candidates[target.Platform]
-				if !ok {
-					candidate, err = catalog.Latest(ctx, target.Platform)
-					if err != nil {
-						return nil, err
-					}
-					candidates[target.Platform] = candidate
-				}
-				reply, err := a.callUpgradeNative(ctx, r.client, authority.InstanceID, target,
-					domain.UpgradeNativeRequest{Action: "inspect", ID: a.operation + "." + strconv.Itoa(i)}, runner, nil)
-				if err != nil {
-					return nil, err
-				}
-				if reply.Challenge == nil || reply.Challenge.InstanceID != authority.InstanceID || reply.Challenge.TargetID != target.TargetID ||
-					reply.Challenge.Role != target.Role || reply.State != "observed" {
-					return nil, domain.Fail(domain.Denied, "native software inventory belongs to another configured target")
-				}
-				order, err := upgrade.CompareVersion(reply.Version, candidate.Version)
-				if err != nil {
-					return nil, err
-				}
-				if order == 0 && reply.Commit != candidate.Commit {
-					return nil, domain.Fail(domain.Conflict, "native inventory has the same VERSION but different immutable source")
-				}
-				row := map[string]any{"target_id": target.TargetID, "role": target.Role,
-					"version": reply.Version, "commit": reply.Commit, "latest": candidate, "upgrade_available": order < 0}
-				if verified, protected, current, ok := upgrade.ParseRollbackInventory(reply.Code); ok && target.Role == "agent" {
-					row["official_rollbacks"], row["protected_archives"], row["current_rollback"] = verified, protected, current
-				}
-				results = append(results, row)
+			}
+			results, err = a.upgradeInventory(ctx, r.client, authority.InstanceID, targets.Targets, release, catalog, runner)
+			if err != nil {
+				return nil, err
 			}
 		}
 		return map[string]any{"latest": release, "foundation_version": authority.Version,
 			"foundation_commit": authority.Commit, "foundation_upgrade_available": comparison < 0,
-			"local_version": domain.Version, "local_commit": domain.Commit,
+			"follow_server_supported": upgrade.SupportsFollowServer(authority.Version),
+			"local_version":           domain.Version, "local_commit": domain.Commit,
 			"targets":                 results,
 			"local_development_build": domain.Version == "dev" || strings.HasSuffix(domain.Version, "-dev")}, nil
 	}
@@ -369,7 +357,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		plan.FounderID != founder || len(plan.Items) == 0 || len(plan.Items) > 32 {
 		return nil, domain.Fail(domain.Denied, "upgrade plan does not belong to this current Founder/Foundation")
 	}
-	if plan.State != "planned" || plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" {
+	if plan.State != "planned" || plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" || plan.FollowServer {
 		return nil, domain.Fail(domain.Conflict, "upgrade plan was already submitted; use upgrade status after uncertainty, never rerun installation")
 	}
 	if window != 0 && (plan.FounderID != r.client.Credential.AgentID || plan.RecoveryKey != inputPath+".agekey") {
@@ -400,6 +388,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		}
 	}
 	if window != 0 {
+		plan.FollowServer = followServer
 		return submitRollout(ctx, r.client, authority, catalog, inputPath, plan, window, recoverFrom)
 	}
 	maintenance := domain.UpgradeMaintenanceRequest{Command: domain.Command{OperationID: plan.ID + ".maintenance"}, ID: plan.ID}

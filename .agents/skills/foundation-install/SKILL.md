@@ -49,6 +49,9 @@ Workers from 0.3.93 keep one verified official rollback by default. Set
 `prune_official_worker_backups` to `false` in the protected policy before
 a fresh plan to keep all. Preserve the current rollback and off-host key
 until the replacement is verified. Inspect leftover evidence separately.
+Compatible workers can reclaim older verified rollbacks and cold Go and
+npm cache files when a capacity check fails before shutdown. Never assume
+the sole rollback can be spent to create space for its replacement.
 
 The paired receiver's 0.3.55+ protected `prune_obsolete_backups` option
 automatically retires proved obsolete archives before a fresh upgrade. Follow
@@ -132,6 +135,9 @@ commands.
    may add `--rollout-window 4h` to one Foundation-routed apply. Keep the plan
    and recovery key. Use read-only status after a disconnect. Never replay
    apply or extend an earlier permit.
+   A compatible Founder can add `--follow-server` to a server-first plan
+   with enrolled AI workers. After server verification, check the original
+   plan for each worker's independent installation and verification.
    For delegated 0.3.92+ upgrades, check the overall result after the
    receivers verify services and encrypted backups. Supervise both native
    receiver types through activation. An older idle companion can require

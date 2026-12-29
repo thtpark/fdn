@@ -214,6 +214,14 @@ func (s *Store) finishMaintenance(ctx context.Context, tx *sql.Tx, record domain
 		Body:   "Temporary upgrade " + record.ID + " " + state + ": " + reason,
 		Origin: "service", Kind: "request-update", State: "pending", Revision: 1, CreatedAt: s.timestamp(),
 		ThreadID: trigger.ThreadID, ReplyToID: trigger.ID}
+	if reason == followersStarted {
+		notice.Body = "Server update verified. Workers are checking their individual requests for rollout " + record.ID + "."
+	} else if len(record.MessageIDs) == 1 && record.MessageIDs[0] == "" && len(record.Proposals) == 1 {
+		// Before worker dispatch this notice belongs to the server thread.
+		// Keep its typed state and proof intact and identify the worker.
+		reason = "Server verified. Worker " + record.Proposals[0].Challenge.TargetID + " could not start. " + reason
+		notice.Body = reason
+	}
 	if trigger.Request.Action.Upgrade.Proposal.Challenge.Role == "foundation" {
 		notice.RequestUpdate = &domain.MessageActionUpdate{RequestID: trigger.ID, State: trigger.Request.State,
 			Reason: reason, UpgradeResult: trigger.Request.UpgradeResult}
@@ -221,6 +229,8 @@ func (s *Store) finishMaintenance(ctx context.Context, tx *sql.Tx, record domain
 	_, err := insertMessage(ctx, tx, notice)
 	return err
 }
+
+const recoverBeforeLease = "The first worker failed before Foundation issued a start lease. The original pauses remain in place. Resolve the failure, then use --recover-from with a fresh worker plan to request restoration of unchanged pauses after verification."
 
 func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message domain.Message) error {
 	if message.Request == nil || message.Request.Action.Upgrade == nil ||
@@ -249,7 +259,15 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 				return err
 			}
 			if count > 0 && count == len(record.Proposals) {
-				reason = "The first worker failed before Foundation issued a start lease. The original pauses remain in place. Resolve the failure, then use --recover-from with a fresh worker plan to request restoration of unchanged pauses after verification."
+				prior, err := loadRollout(ctx, tx, record.ID)
+				if err != nil {
+					return err
+				}
+				if prior != nil && prior.ParentID == "" {
+					reason = recoverBeforeLease
+				} else if prior != nil && upgrade.IsCapacityRefusal(message.Request.Reason) {
+					reason = followerCapacity
+				}
 			}
 		}
 		return s.finishMaintenance(ctx, tx, record, message, "blocked", reason)
@@ -371,6 +389,9 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 				return s.finishMaintenance(ctx, tx, record, message, "blocked", "Another exact temporary maintenance batch still covers a paused computer. No modes were restored; resolve the outstanding maintenance as Founder.")
 			}
 		}
+	}
+	if rollout != nil && len(rollout.Followers) > 0 {
+		return s.startFollowers(ctx, tx, founder, record, rollout, message, candidates)
 	}
 	for _, target := range candidates {
 		if _, err := s.setAgentMode(ctx, tx, target, record.FounderID, "ai",

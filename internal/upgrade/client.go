@@ -30,6 +30,13 @@ type Targets struct {
 	Targets []Target `json:"targets"`
 }
 
+// SupportsFollowServer applies to both the server accepting the plan and
+// the release that must resume it after activation.
+func SupportsFollowServer(version string) bool {
+	order, err := CompareVersion(version, "0.3.94")
+	return err == nil && order >= 0
+}
+
 type PlanItem struct {
 	Target      Target                     `json:"target"`
 	Proposal    domain.UpgradeProposal     `json:"proposal"`
@@ -52,6 +59,7 @@ type Plan struct {
 	BackupRecipient      string     `json:"backup_recipient,omitempty"`
 	RolloutWindowSeconds int64      `json:"rollout_window_seconds,omitempty"`
 	RecoveryRolloutID    string     `json:"recovery_rollout_id,omitempty"`
+	FollowServer         bool       `json:"follow_server,omitempty"`
 }
 
 var operatorHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$`)

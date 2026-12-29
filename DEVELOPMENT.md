@@ -645,6 +645,15 @@ Test recovery with a fresh approval before the first lease and reject it
 after a lease, mode change or overlapping approval. Check both supervised
 receivers between steps with an intact outbox and a staged newer process.
 
+For follow-server approvals, check that no worker receives a fresh challenge
+before the activated server verifies. Exercise simultaneous installations,
+out-of-order completion, one blocked worker alongside a successful peer,
+expiry, restart and single-worker recovery using the parent plan. Exercise
+storage pressure with isolated fixtures. Assert changes in measured free
+space, preservation of the current rollback and rejection of active work,
+ambiguous archives, stale permits, symlinks and changed cache markers.
+Check both the shared archive read and the fresh read after a lost reply.
+
 Current temporary maintenance batches bind prior AI intent to exact permits,
 rollout messages and typed native source/backup results. Only unchanged pauses
 may restore AI; text-only/failed results and independent fences remain explicit

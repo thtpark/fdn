@@ -20,6 +20,8 @@ type rolloutIntent struct {
 	CreatedAt         int64
 	Revisions         map[string]int64
 	VerificationIDs   []string
+	Followers         []rolloutFollower `json:",omitempty"`
+	ParentID          string            `json:",omitempty"`
 }
 
 const rolloutPrefix = "upgrade-rollout:"
@@ -129,8 +131,11 @@ func (s *Store) RecoverUpgradeRollout(ctx context.Context, actor, previous strin
 
 func (s *Store) startRollout(ctx context.Context, actor, previous string, req domain.UpgradeRolloutRequest, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradeRollout, error) {
 	operation := req.ID + ".rollout"
+	follow := previous == "" && req.OperationID == req.ID+".follow"
 	if previous != "" {
 		operation = req.ID + ".recover." + previous
+	} else if follow {
+		operation = req.ID + ".follow"
 	}
 	if req.OperationID != operation {
 		return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "rollout operation does not bind the exact approval")
@@ -213,6 +218,11 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 			}
 			r.Revisions[id] = marker
 		}
+		if follow {
+			if err := r.stageFollowers(ctx, tx, &m); err != nil {
+				return zero, err
+			}
+		}
 		if _, err := r.current(ctx, tx, m); err != nil {
 			return zero, err
 		}
@@ -264,12 +274,15 @@ func (s *Store) blockRollout(ctx context.Context, tx *sql.Tx, m domain.UpgradeMa
 	if !errors.As(cause, &fault) || fault.Code == domain.Internal {
 		return cause
 	}
+	if len(m.Proposals) == 1 && m.Proposals[0].Challenge.Role == "agent" && m.MessageIDs[0] == "" {
+		return s.finishMaintenance(ctx, tx, m, previous, "blocked", fault.Message+" This worker remains paused.")
+	}
 	return s.finishMaintenance(ctx, tx, m, previous, "blocked", fault.Message+" No further installations or mode changes were requested.")
 }
 
 // Called only after completeMaintenance has checked all typed results through i-1.
 func (s *Store) nextRolloutChallenge(ctx context.Context, tx *sql.Tx, m domain.UpgradeMaintenance, r *rolloutIntent, i int, previous domain.Message) error {
-	if i == 0 || m.MessageIDs[i-1] != previous.ID || m.PermitHashes[i] != "" {
+	if (i == 0 && r.ParentID == "") || (i > 0 && m.MessageIDs[i-1] != previous.ID) || m.PermitHashes[i] != "" {
 		return domain.Fail(domain.Conflict, "unexpected rollout cursor")
 	}
 	if r.expires() < s.timestamp()+30 {
@@ -320,10 +333,19 @@ func (s *Store) admitRolloutStep(ctx context.Context, tx *sql.Tx, control domain
 		return nil
 	}
 	i := slices.Index(m.MessageIDs, "")
-	if r == nil || i < 1 || i >= len(r.Request.Proposals) || m.PermitHashes[i] != "" {
+	if r == nil || i < 0 || i >= len(r.Request.Proposals) || m.PermitHashes[i] != "" {
 		return domain.Fail(domain.Conflict, "unexpected rollout preflight cursor")
 	}
-	prev, err := get[domain.Message](ctx, tx, "messages", m.MessageIDs[i-1])
+	var predecessor string
+	if i == 0 {
+		predecessor, err = r.verifiedParent(ctx, tx, m, s.timestamp())
+		if err != nil {
+			return err
+		}
+	} else {
+		predecessor = m.MessageIDs[i-1]
+	}
+	prev, err := get[domain.Message](ctx, tx, "messages", predecessor)
 	if err != nil {
 		return err
 	}

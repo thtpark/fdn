@@ -229,6 +229,10 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
      An explicitly approved `--rollout-window` delegates a Foundation-routed
      sequence to the server. Check the original plan with `upgrade status`
      after a lost reply. Preserve blocked pauses for Founder reconciliation.
+     With `--follow-server`, workers proceed independently after the server
+     verifies. Inspect each step while the group is running. For one worker
+     blocked by capacity before a lease, wait for verified peers and use
+     the original group plan for a fresh single-worker recovery.
      For 0.3.92+ delegated upgrades, all installation receipts can be present
      while final checks are still running. Wait for the overall outcome.
      If the first worker failed before any start lease, follow the
