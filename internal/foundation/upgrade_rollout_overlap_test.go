@@ -32,12 +32,12 @@ func TestRolloutOverlapReservesEntireSequenceButAllowsDisjointWorkers(t *testing
 	maintenanceMode(t, f, later.AgentID, "manual", "Preexisting pause does not remove the reservation")
 	original := startTestRollout(t, f, newRolloutRequest(t, f, false, first, later))
 
-	// A shared worker can occur anywhere in either sequence. The server
-	// reservation covers every worker, even without explicit worker steps.
+	// A shared worker can occur anywhere in either sequence. A combined
+	// server and worker plan reserves even workers absent from its list.
 	rejectOverlappingRollout(t, f, newRolloutRequest(t, f, false, first))
 	rejectOverlappingRollout(t, f, newRolloutRequest(t, f, false, later))
 	rejectOverlappingRollout(t, f, newRolloutRequest(t, f, false, free, later))
-	rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true))
+	rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true, free))
 	for _, req := range []domain.UpgradeMaintenanceRequest{
 		maintenanceRequest(t, f, false, free, later), maintenanceRequest(t, f, true),
 	} {
@@ -59,14 +59,21 @@ func TestRolloutOverlapReservesEntireSequenceButAllowsDisjointWorkers(t *testing
 	if rolloutStatus(t, f, other.ID).State != "completed" || !reflect.DeepEqual(original, rolloutStatus(t, f, original.ID)) {
 		t.Fatal("a disjoint worker could not complete independently")
 	}
+	startTestRollout(t, f, newRolloutRequest(t, f, true))
+	if !reflect.DeepEqual(original, rolloutStatus(t, f, original.ID)) {
+		t.Fatal("a server-only plan changed the worker sequence")
+	}
+	requireCloseoutMode(t, f, free.AgentID, "ai")
 }
 
-func TestRolloutOverlapServerCoversUnlistedWorkers(t *testing.T) {
+func TestRolloutOverlapCombinedServerCoversUnlistedWorkers(t *testing.T) {
 	f := newSecurityFixture(t)
 	ctx := context.Background()
 	worker, _, _ := f.register(t, "Other", 4101)
+	listed, _, _ := f.register(t, "Listed", 4102)
 	maintenanceMode(t, f, worker.AgentID, "manual", "Unlisted worker was already paused")
-	startTestRollout(t, f, newRolloutRequest(t, f, true))
+	startTestRollout(t, f, newRolloutRequest(t, f, true, listed))
+	rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true))
 	rejectOverlappingRollout(t, f, newRolloutRequest(t, f, false, worker))
 	_, err := f.s.PauseUpgradeMaintenance(ctx, f.founder.AgentID, maintenanceRequest(t, f, false, worker))
 	assertCode(t, err, domain.Conflict)
@@ -141,6 +148,7 @@ func TestRolloutOverlapLegacyMaintenance(t *testing.T) {
 			ctx := context.Background()
 			f := newSecurityFixture(t)
 			worker, _, _ := f.register(t, "Worker", 4101)
+			other, _, _ := f.register(t, "Other", 4102)
 			legacy := maintenanceRequest(t, f, false, worker)
 			if stage == "server" {
 				legacy = maintenanceRequest(t, f, true)
@@ -156,7 +164,13 @@ func TestRolloutOverlapLegacyMaintenance(t *testing.T) {
 				}
 			}
 			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, false, worker))
-			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true))
+			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true, other))
+			if stage == "server" {
+				rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true))
+			} else {
+				completePlainServerAlongsideWorker(t, f, worker)
+				requireCloseoutMode(t, f, other.AgentID, "ai")
+			}
 			if stage != "executing" {
 				f.now = f.now.Add(16 * time.Minute)
 				startTestRollout(t, f, newRolloutRequest(t, f, false, worker))
@@ -171,6 +185,7 @@ func TestRolloutOverlapStandalonePermit(t *testing.T) {
 			ctx := context.Background()
 			f := newSecurityFixture(t)
 			worker, _, _ := f.register(t, "Worker", 4101)
+			other, _, _ := f.register(t, "Other", 4102)
 			maintenanceMode(t, f, worker.AgentID, "manual", "Independent maintenance")
 			permit, err := f.s.AuthorizeUpgrade(ctx, f.founder.AgentID, upgradeFixtureRequest(t, f, worker), rolloutSign)
 			if err != nil {
@@ -188,7 +203,9 @@ func TestRolloutOverlapStandalonePermit(t *testing.T) {
 				f.now = f.now.Add(16 * time.Minute)
 			}
 			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, false, worker))
-			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true))
+			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true, other))
+			completePlainServerAlongsideWorker(t, f, worker)
+			requireCloseoutMode(t, f, other.AgentID, "ai")
 			if stage == "signed" {
 				// Account for a final lease that might have been issued
 				// immediately before the permit expired.
@@ -199,6 +216,17 @@ func TestRolloutOverlapStandalonePermit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func completePlainServerAlongsideWorker(t *testing.T, f *securityFixture, worker domain.AgentIdentity) {
+	t.Helper()
+	view := startTestRollout(t, f, newRolloutRequest(t, f, true))
+	msg := followInstall(t, f, view, 0)
+	maintenanceReport(t, f, msg, verifiedMaintenanceReport(msg))
+	if v := rolloutStatus(t, f, view.ID); v.State != "completed" {
+		t.Fatal("server was held by worker maintenance", v.State, v.Reason)
+	}
+	requireCloseoutMode(t, f, worker.AgentID, "manual")
 }
 
 func TestRolloutOverlapTerminalLegacyPermit(t *testing.T) {

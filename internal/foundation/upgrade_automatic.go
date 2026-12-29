@@ -100,11 +100,69 @@ func loadAutomatic(ctx context.Context, q queryer) (*automaticRelease, error) {
 
 func (o *automaticRelease) claimKey(actor string) string { return automaticClaim + o.ID + ":" + actor }
 
+func (o *automaticRelease) covers(id string, proposals []domain.UpgradeProposal) bool {
+	return o != nil && o.ID == id && len(proposals) == 1 && slices.Contains(o.Packages, proposals[0].Release) && o.BackupRecipient == proposals[0].BackupRecipient
+}
+
 // Reuse the rollout's issuer, device and mode checks, without reading the
 // original cutover journal (which may include thousands of past pauses).
 func (o *automaticRelease) issuer(ctx context.Context, q queryer) (domain.Agent, error) {
 	r := rolloutIntent{BindingID: o.BindingID, BindingGeneration: o.BindingGeneration, Revisions: map[string]int64{o.FounderID: o.FounderRevision}}
 	return r.authority(ctx, q, domain.UpgradeMaintenance{FounderID: o.FounderID, FounderGeneration: o.FounderGeneration})
+}
+
+// A newer server may start while a worker is already installing the previous
+// release. Only a completed, signed claim that consumed its start lease can
+// finish under the original approval. Discovery, dispatch and new leases
+// always require the current offer. The native backup proof, identities,
+// mode revisions and safe resumption checks still apply at closeout.
+func (r *rolloutIntent) completionAuthority(ctx context.Context, q queryer, m domain.UpgradeMaintenance) (domain.Agent, error) {
+	if r.ChannelID == "" {
+		return r.current(ctx, q, m)
+	}
+	if m.State != "paused" || m.ID != r.Request.ID || len(m.Proposals) != 1 ||
+		!slices.Equal(m.Proposals, r.Request.Proposals) || m.Proposals[0].Challenge.Role != "agent" {
+		return domain.Agent{}, domain.Fail(domain.Denied, "the original worker claim changed")
+	}
+	worker := m.Proposals[0].Challenge.TargetID
+	offer := automaticRelease{ID: r.ChannelID}
+	var admitted bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM settings WHERE key=? AND value=?)
+ AND NOT EXISTS(SELECT 1 FROM settings WHERE key=?)`, offer.claimKey(worker), m.ID, unleasedRollout+worker).Scan(&admitted); err != nil {
+		return domain.Agent{}, err
+	}
+	if !admitted {
+		return domain.Agent{}, domain.Fail(domain.Denied, "worker upgrade has no admitted native claim")
+	}
+	live, err := loadAutomatic(ctx, q)
+	if err != nil {
+		return domain.Agent{}, err
+	}
+	if live == nil || live.ID != r.ChannelID {
+		// During a cutover the previous offer is no longer discoverable.
+		// Reconstruct only the package scope of that already verified plan.
+		parent, err := loadRollout(ctx, q, r.ChannelID)
+		if err != nil {
+			return domain.Agent{}, err
+		}
+		if parent == nil || parent.Request.OperationID != r.ChannelID+".automatic" || len(parent.AutomaticPackages) != 3 ||
+			parent.BindingID != r.BindingID || parent.BindingGeneration != r.BindingGeneration ||
+			parent.Revisions[m.FounderID] != r.Revisions[m.FounderID] {
+			return domain.Agent{}, domain.Fail(domain.Denied, "the original server approval changed")
+		}
+		view, err := readRolloutView(ctx, q, m.FounderID, r.ChannelID, r.CreatedAt, false)
+		if err != nil {
+			return domain.Agent{}, err
+		}
+		if view.State != "completed" || !verifiedServer(view) {
+			return domain.Agent{}, domain.Fail(domain.Denied, "the original server approval lacks verification")
+		}
+		live = &automaticRelease{ID: r.ChannelID, Packages: parent.AutomaticPackages, BackupRecipient: parent.Request.Proposals[0].BackupRecipient}
+	}
+	if !live.covers(r.ChannelID, m.Proposals) {
+		return domain.Agent{}, domain.Fail(domain.Denied, "the approved worker package or backup recipient changed")
+	}
+	return r.authority(ctx, q, m)
 }
 
 func workerOffer(ctx context.Context, q queryer, a domain.Agent, platform string, now int64) (*automaticRelease, domain.UpgradeRelease, error) {
@@ -191,7 +249,7 @@ func (s *Store) ClaimWorkerUpgrade(ctx context.Context, actor string, req domain
 			return zero, err
 		}
 		proposals := []domain.UpgradeProposal{p}
-		if err = reserveUpgradeScope(ctx, tx, proposals, true, now); err != nil {
+		if err = reserveUpgradeScope(ctx, tx, proposals, stagedUpgrade, now); err != nil {
 			return zero, err
 		}
 		m, err := s.pauseUpgradeMaintenance(ctx, tx, founder, domain.UpgradeMaintenanceRequest{ID: id, Proposals: proposals})

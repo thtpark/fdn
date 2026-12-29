@@ -20,46 +20,52 @@ import (
 
 // integrationConfirmed is a read-only preflight. The server still verifies
 // the exact result and integration history in its report transaction.
-func (e *Engine) integrationConfirmed(ctx context.Context, source domain.TaskSource) bool {
+func (e *Engine) integrationConfirmed(ctx context.Context, source domain.TaskSource) (bool, error) {
 	if source.RepositoryID == "" || !gitrepo.Commit(source.Commit) {
-		return false
+		return false, nil
 	}
 	// Leave time in the coding journal's save window for a pause report.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	repo, err := api.Call[domain.HostedRepository](ctx, e.Client, "GET", api.Path("repositories", source.RepositoryID), nil)
-	if err != nil || repo.ID != source.RepositoryID || repo.DefaultBranch == "" {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if repo.ID != source.RepositoryID || repo.DefaultBranch == "" {
+		return false, nil
 	}
 	for _, head := range repo.Refs {
 		if head.Name != "refs/heads/"+repo.DefaultBranch {
 			continue
 		}
 		if head.Commit == source.Commit {
-			return true
+			return true, nil
 		}
 		// A merge commit or a more recent integration can contain this
 		// result. A matching object elsewhere in the bundle is insufficient.
 		if head.ArtifactID == "" || !gitrepo.Commit(head.Commit) {
-			return false
+			return false, nil
 		}
 		buf := process.NewBuffer(int(domain.MaxGitBundleBytes))
 		artifact, err := e.Client.DownloadArtifact(ctx, head.ArtifactID, buf, false)
-		if err != nil || artifact.RepositoryID != repo.ID || artifact.Kind != "git-bundle" {
-			return false
+		if err != nil {
+			return false, err
+		}
+		if artifact.RepositoryID != repo.ID || artifact.Kind != "git-bundle" {
+			return false, nil
 		}
 		data, err := buf.Bytes()
 		if err != nil {
-			return false
+			return false, nil
 		}
 		bundle, err := gitrepo.Open(data)
 		if err != nil || !bundle.Contains(source.Commit) {
-			return false
+			return false, nil
 		}
 		included, err := bundle.IsAncestor(source.Commit, head.Commit)
-		return err == nil && included
+		return err == nil && included, nil
 	}
-	return false
+	return false, nil
 }
 
 func GitCommand(ctx context.Context, directory, gitDirectory string, args ...string) ([]byte, error) {

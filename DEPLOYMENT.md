@@ -143,6 +143,35 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.96
+
+Use the automatic server update in the Founder app or the
+[server-only plan](COMMANDS.md#let-workers-request-the-verified-release).
+The server **currently running** decides when it can start. A 0.3.94 or
+0.3.95 server still waits for active task and assistance sessions before
+installing its replacement. Keep its existing approval and recovery key.
+An expired, undispatched wait requires a fresh approval after checking
+the original status. Do not replay an uncertain submission.
+
+Once 0.3.96 is running, new server-only rollouts with or without automatic
+worker updates no longer wait for agents to be idle or online. Foundation
+starts its own signed installation, takes a cold backup and checks the
+running release. The installer does not change worker modes. Expect a brief
+service interruption. With automatic updates enabled, each AI worker updates
+after server verification, when it is idle and has reconciled outstanding
+reports. Check the server and workers separately.
+
+Workers gain offline execution when their own software reaches 0.3.96. Older
+workers can stop on disconnect. Started execution, verification and recovery
+runs with a local workspace can continue through a temporary outage within
+their original limits. A provider or tool that needs a network connection
+can still fail. New claims, approvals, hosted files and remote control need
+Foundation. The worker retains the exact result locally until it can report.
+Do not restart the worker or repeat an invocation just because the server
+has no new progress. Reconcile revoked or changed work before another
+attempt. No database migration or task protocol change from 0.3.95 is
+required.
+
 ## Upgrade to 0.3.95
 
 Upgrade Foundation from 0.3.94 using the established server approval and
@@ -173,8 +202,8 @@ cannot open SQL17.**
 Preserve the verified pre-upgrade encrypted rollback and its recovery key.
 A return to SQL16 requires a compatible pre-migration database.
 
-For later releases a manual Founder can [approve automatic worker updates](COMMANDS.md#let-workers-request-the-verified-release)
-with a single server target. Plan for fleet-wide quiescence during server
+A manual Founder can [approve automatic worker updates](COMMANDS.md#let-workers-request-the-verified-release)
+with a single server target. Servers running 0.3.94 or 0.3.95 require fleet-wide quiescence during server
 cutover. While the server step is `waiting`, new task starts are held.
 Running tasks and sessions can finish with agent modes unchanged. The
 monitor checks every 15 seconds. The original server challenge has a
@@ -1064,8 +1093,9 @@ When the gateway configuration omits `max_duration` or sets it to zero,
 same join connection and normally rotates its device certificate before the
 24-hour limit. Closing the join connection every hour would interrupt active
 work. An explicit shorter limit still applies. Both routes retain the default
-one-minute idle timeout and 64 MiB limit per direction. Loss of the authority
-feed still stops affected work, including during a device rotation.
+one-minute idle timeout and 64 MiB limit per direction. A temporary network
+interruption can be tolerated by an already running execution. Loss of
+authority still stops affected work, including during a device rotation.
 
 ```sh
 # Explicit authorized root operation on Foundation, after reviewing ROOT_CONFIG:

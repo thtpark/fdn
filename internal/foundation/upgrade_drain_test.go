@@ -2,13 +2,65 @@ package foundation
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
 
-func TestAutomaticServerDrain(t *testing.T) {
+// Reproduce the receipt, intent and journal a 0.3.94/0.3.95 server committed
+// before or after pausing workers. Replays must retain that original scope.
+func persistLegacyServer(t *testing.T, f *securityFixture, req domain.UpgradeRolloutRequest, waiting bool) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := mutate(ctx, f.s, f.founder.AgentID, "upgrade.rollout", req.Command, req, func(tx *sql.Tx, founder domain.Agent) (domain.UpgradeRollout, error) {
+		var zero domain.UpgradeRollout
+		var packages []domain.UpgradeRelease
+		if req.OperationID == req.ID+".automatic" {
+			var err error
+			packages, err = splitAutomatic(&req)
+			if err != nil {
+				return zero, err
+			}
+		}
+		m, err := f.s.stageMaintenance(ctx, tx, founder, domain.UpgradeMaintenanceRequest{ID: req.ID, Proposals: req.Proposals}, waiting)
+		if err != nil {
+			return zero, err
+		}
+		r := rolloutIntent{Request: req, AutomaticPackages: packages, CreatedAt: f.now.Unix(),
+			BindingID: founder.ID, BindingGeneration: f.founder.Generation, Revisions: map[string]int64{founder.ID: founder.Revision}}
+		for _, p := range m.PausedModes {
+			r.Revisions[p.AgentID] = p.Revision
+		}
+		if waiting {
+			r.DrainUntil = min(req.Proposals[0].Challenge.ExpiresAt, r.expires()) - 30
+			if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", drainKey, m.ID); err != nil {
+				return zero, err
+			}
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return zero, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?),(?,?) ON CONFLICT(key) DO NOTHING",
+			rolloutPrefix+m.ID, string(raw), "mode-revision:"+founder.ID, founder.Revision); err != nil {
+			return zero, err
+		}
+		if !waiting {
+			if err := f.s.dispatchRollout(ctx, tx, founder, m, 0, rolloutSign); err != nil {
+				return zero, err
+			}
+		}
+		return rolloutView(ctx, tx, founder.ID, m.ID, f.now.Unix())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyAutomaticServerDrain(t *testing.T) {
 	for _, scenario := range []string{"finish", "expire", "changed", "signer", "restart"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
@@ -19,6 +71,7 @@ func TestAutomaticServerDrain(t *testing.T) {
 			if _, err := f.s.db.Exec(`INSERT INTO sessions(id,data,requester_id,target_id,state,expires_at) VALUES('test-drain','{}',?,?,'active',?)`, f.founder.AgentID, a.AgentID, f.now.Unix()+1000); err != nil {
 				t.Fatal(err)
 			}
+			persistLegacyServer(t, f, req, true)
 			calls := 0
 			sign := func(p domain.UpgradePermit) (string, error) {
 				calls++
@@ -101,6 +154,47 @@ func TestAutomaticServerDrain(t *testing.T) {
 				}
 				requireCloseoutMode(t, f, a.AgentID, "ai")
 				requireCloseoutMode(t, f, b.AgentID, "ai")
+			}
+		})
+	}
+}
+
+func TestLegacyServerApprovalRetainsFleetScope(t *testing.T) {
+	for _, route := range []string{"rollout", "automatic"} {
+		t.Run(route, func(t *testing.T) {
+			ctx := t.Context()
+			f := newSecurityFixture(t)
+			worker, _, _ := f.register(t, "Previously paused", 4101)
+			req := closeoutRequest(t, f, true)
+			if route == "automatic" {
+				req = automaticRequest(t, f)
+			}
+			persistLegacyServer(t, f, req, false)
+			view, err := f.s.StartUpgradeRollout(ctx, f.founder.AgentID, req, nil)
+			if err != nil || len(view.Steps) != 1 || view.Steps[0].State != "queued" {
+				t.Fatal("legacy approval not replayed", view, err)
+			}
+			requireCloseoutMode(t, f, worker.AgentID, "manual")
+			late, _, _ := f.register(t, "Unlisted", 4102)
+			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, false, late))
+			rejectOverlappingRollout(t, f, newRolloutRequest(t, f, true))
+			server := executeMaintenance(t, f, rolloutMessage(t, f, view.Steps[0].MessageID))
+			assertCode(t, testRolloutLease(f, server), domain.Prerequisite)
+			maintenanceMode(t, f, late.AgentID, "manual", "Independent Founder pause")
+			if err := testRolloutLease(f, server); err != nil {
+				t.Fatal(err)
+			}
+			maintenanceReport(t, f, server, verifiedMaintenanceReport(server))
+			version, commit := domain.Version, domain.Commit
+			t.Cleanup(func() { domain.Version, domain.Commit = version, commit })
+			domain.Version, domain.Commit = req.Proposals[0].Release.Version, req.Proposals[0].Release.Commit
+			if _, err := f.s.ReportSystemUpgradePreflight(ctx, closeoutReply(t, f, server)); err != nil {
+				t.Fatal(err)
+			}
+			requireCloseoutMode(t, f, worker.AgentID, "ai")
+			requireCloseoutMode(t, f, late.AgentID, "manual")
+			if offer, err := loadAutomatic(ctx, f.s.db); err != nil || (offer != nil) != (route == "automatic") {
+				t.Fatal("replay changed original worker permission", offer, err)
 			}
 		})
 	}

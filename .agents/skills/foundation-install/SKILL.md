@@ -5,6 +5,11 @@ description: "Use when installing Foundation, agents, new internal tools or adop
 
 # Install or upgrade Foundation
 
+For 0.3.96, check the [transition from 0.3.95](../../../DEPLOYMENT.md#upgrade-to-0396).
+The currently running server controls admission. New server-only
+rollouts on 0.3.96 are independent of agent state. Retain the original
+status and recovery key and verify server and worker receipts separately.
+
 For 0.3.94, follow the [server and receiver upgrade](../../../DEPLOYMENT.md#upgrade-to-0394)
 before using automatic worker updates. Server SQL17 adds indexes. SQL16
 binaries cannot open SQL17. Retain the encrypted pre-migration rollback and key.

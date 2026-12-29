@@ -6,8 +6,16 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
-// A server step pauses the fleet. Worker-only plans reserve just their own
-// targets, including those whose permits have not yet been issued.
+type upgradeReservation int
+
+const (
+	immediateUpgrade upgradeReservation = iota
+	stagedUpgrade
+	independentServerUpgrade
+)
+
+// Legacy server steps pause the fleet. Worker-only plans reserve just their
+// own targets, including those whose permits have not yet been issued.
 func overlapsMaintenance(proposals []domain.UpgradeProposal, c domain.UpgradeChallenge) bool {
 	for _, p := range proposals {
 		if c.Role == "foundation" || p.Challenge.Role == "foundation" || p.Challenge.TargetID == c.TargetID {
@@ -47,12 +55,19 @@ func activeMaintenance(ctx context.Context, q queryer, m domain.UpgradeMaintenan
 
 // Called inside the serial write transaction, before any pause or signature.
 // Legacy submissions keep their existing semantics against each other.
-func reserveUpgradeScope(ctx context.Context, tx queryer, proposals []domain.UpgradeProposal, staged bool, now int64) error {
+func reserveUpgradeScope(ctx context.Context, tx queryer, proposals []domain.UpgradeProposal, reservation upgradeReservation, now int64) error {
+	staged := reservation != immediateUpgrade
 	busy := domain.Fail(domain.Conflict, "another active maintenance request covers this upgrade target")
 	scope, permit, executing := "", "", ""
 	args := []any{staged}
 	permitArgs, executingArgs := []any{now}, []any{}
-	if len(proposals) == 1 && proposals[0].Challenge.Role == "agent" {
+	if reservation == independentServerUpgrade {
+		// The Foundation target is always first, even in older combined
+		// plans. Restrict all three SQL17 indexes to server maintenance.
+		scope = " AND " + maintenanceScope + "='' AND json_extract(value,'$.proposals[0].challenge.role')='foundation'"
+		permit = " AND " + permitScope + "=''"
+		executing = " AND " + executingScope + "=''"
+	} else if len(proposals) == 1 && proposals[0].Challenge.Role == "agent" {
 		id := proposals[0].Challenge.TargetID
 		scope = " AND " + maintenanceScope + " IN ('',?)"
 		permit = " AND " + permitScope + " IN ('',?)"
