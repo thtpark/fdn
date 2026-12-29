@@ -294,3 +294,43 @@ func TestDelegateReviewsUseOwnPlanningSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegateDoesNotRaceNamedInitialSignoff(t *testing.T) {
+	f := newDelegateQueue(t)
+	task := f.add(domain.Todo, 4, f.worker.ID, false)
+	task = f.change(task, domain.TaskChange{Kind: "policy", Policy: &domain.ApprovalPolicy{
+		RequiredActors:       []string{f.founder.ID, f.lead.ID},
+		IndependentReadiness: true, IndependentVerification: true,
+	}})
+	now := time.Unix(task.UpdatedAt, 0)
+	f.engine.Now = func() time.Time { return now }
+	// While the named requester and assignee are refining the initial spec,
+	// another task can move ahead. A pending signoff cannot stall the queue.
+	other := f.add(domain.Todo, 2, f.worker.ID, true)
+	f.step(other.ID)
+	due := f.step("")
+	if due.IsZero() || !due.After(now) || f.read(task).Readiness != nil {
+		t.Fatal("initial review was not deferred", due)
+	}
+	now = due.Add(time.Second)
+	f.step(task.ID)
+	if !currentReadiness(f.read(task), f.project) {
+		t.Fatal("unattended eligible signoff never returned to the delegate")
+	}
+}
+
+func TestNamedApprovalDuringPreparationAvoidsRedundantReview(t *testing.T) {
+	f := newDelegateQueue(t)
+	task := f.add(domain.Todo, 4, f.worker.ID, false)
+	task = f.change(task, domain.TaskChange{Kind: "policy", Policy: &domain.ApprovalPolicy{
+		RequiredActors:       []string{f.founder.ID, f.lead.ID},
+		IndependentReadiness: true, IndependentVerification: true,
+	}})
+	due := f.step("")
+	task = f.change(task, domain.TaskChange{Kind: "approve", SpecGeneration: task.SpecGeneration})
+	f.engine.Now = func() time.Time { return due.Add(time.Second) }
+	f.step("")
+	if f.calls != 0 || f.read(task).Readiness.ActorID != f.founder.ID {
+		t.Fatal("delegate superseded the named approver")
+	}
+}

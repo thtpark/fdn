@@ -494,6 +494,11 @@ before pulling more backlog. Approval binds the current specification,
 discussion and project. A schedule change requires a new readiness decision.
 Disabled schedules, restore holds, deliberate pauses and unresolved questions
 do not trigger automatic resumption. A deferred item can be reconsidered later.
+When the requester explicitly names themselves among independent approvers
+for a new ordinary task, a delegate gives their initial signoff up to one
+health reporting window. It works on other items meanwhile and checks for
+an existing approval before considering that task again. This does not
+delay recurring schedules, rework or renewal of an existing approval.
 
 Uncertain retries and stopped verification remain on hold. After a grace
 period, an eligible independent delegate may receive a separate inspection

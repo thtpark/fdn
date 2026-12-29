@@ -234,6 +234,33 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 			if t.AssigneeID == me.ID || !domain.EligibleApprover(me, p, t, false) {
 				continue
 			}
+			// An explicitly named requester may be reviewing the initial
+			// specification with the assignee. Give that signoff one health
+			// window before starting another provider review. The first
+			// observation caps the wait even if progress updates keep coming.
+			if !me.Founder && !t.Repetitive && t.Readiness == nil && t.LastRunID == "" &&
+				t.Policy.IndependentReadiness && t.CreatedBy != t.AssigneeID && t.CreatedBy != me.ID &&
+				slices.Contains(t.Policy.RequiredActors, t.CreatedBy) {
+				marker := fmt.Sprintf("initial-signoff:%s:%d", t.ID, t.SpecGeneration)
+				var until int64
+				found, err := e.State.Get(ctx, marker, &until)
+				if err != nil {
+					return false, "", err
+				}
+				now := e.Now().Unix()
+				if !found {
+					until = min(now, t.UpdatedAt) + domain.HealthReportSeconds
+					if until > now {
+						if err := e.State.Put(ctx, marker, until); err != nil {
+							return false, "", err
+						}
+					}
+				}
+				if now < until {
+					deferWorkUntil(ctx, time.Unix(until, 0))
+					continue
+				}
+			}
 			key := fmt.Sprintf("%d:%d:%d", t.SpecGeneration, t.DiscussionGeneration, p.Epoch)
 			var previous string
 			if _, err := e.State.Get(ctx, "task-readiness:"+t.ID, &previous); err != nil {
