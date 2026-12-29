@@ -3,6 +3,7 @@ package upgrade
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,7 +29,7 @@ func (n *Native) ControlStep(ctx context.Context) (bool, error) {
 	if handled || err != nil {
 		return handled, err
 	}
-	handled, err = n.PreflightStep(ctx)
+	handled, err = n.preflightStep(ctx, n.retireAfterActivation)
 	if handled || err != nil {
 		return handled, err
 	}
@@ -36,6 +37,10 @@ func (n *Native) ControlStep(ctx context.Context) (bool, error) {
 }
 
 func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
+	return n.preflightStep(ctx, nil)
+}
+
+func (n *Native) preflightStep(ctx context.Context, afterAck func(context.Context, domain.UpgradePreflight) error) (bool, error) {
 	if n.Mailbox == nil {
 		return false, domain.Fail(domain.Prerequisite, "native preflight inbox is not configured")
 	}
@@ -132,6 +137,17 @@ func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
 		updated.CreatedAt != record.CreatedAt || updated.ExpiresAt != record.ExpiresAt ||
 		updated.Revision != record.Revision+1 || !reflect.DeepEqual(updated.Result, &progress.Report.Result) {
 		return true, domain.Fail(domain.Unavailable, "native preflight acknowledgement changed; retain the exact observation without repeating it")
+	}
+	// Only the supervised receiver handles local retention. Wait for the
+	// exact verification acknowledgement before doing any cleanup, outside
+	// the rollout deadline. On shutdown retain the original delivery journal.
+	if afterAck != nil && expected == "completed" && strings.HasPrefix(request.OperationID, RolloutVerifyPrefix) {
+		if err := afterAck(ctx, *updated); err != nil {
+			if ctx.Err() != nil {
+				return true, ctx.Err()
+			}
+			log.Print("Activated worker rollback cleanup incomplete. Inspect retained backup records.")
+		}
 	}
 	if err := os.Remove(path); err != nil {
 		return true, err

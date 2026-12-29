@@ -242,8 +242,12 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 				if order == 0 && reply.Commit != candidate.Commit {
 					return nil, domain.Fail(domain.Conflict, "native inventory has the same VERSION but different immutable source")
 				}
-				results = append(results, map[string]any{"target_id": target.TargetID, "role": target.Role,
-					"version": reply.Version, "commit": reply.Commit, "latest": candidate, "upgrade_available": order < 0})
+				row := map[string]any{"target_id": target.TargetID, "role": target.Role,
+					"version": reply.Version, "commit": reply.Commit, "latest": candidate, "upgrade_available": order < 0}
+				if verified, protected, current, ok := upgrade.ParseRollbackInventory(reply.Code); ok && target.Role == "agent" {
+					row["official_rollbacks"], row["protected_archives"], row["current_rollback"] = verified, protected, current
+				}
+				results = append(results, row)
 			}
 		}
 		return map[string]any{"latest": release, "foundation_version": authority.Version,

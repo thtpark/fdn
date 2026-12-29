@@ -143,6 +143,18 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.93
+
+Follow the [delegated procedure](#upgrade-to-0392) from 0.3.92. The server
+stays at SQL 16 and the native message contract is unchanged.
+
+Review [worker backup retention](#retain-one-official-worker-rollback)
+before upgrading. The default now keeps one verified official rollback on
+each agent, including local Founder agent installations. To retain all,
+set `prune_official_worker_backups` to `false` in the protected policy
+before planning. Keep enough space for the previous and new rollback
+together during installation.
+
 ## Upgrade to 0.3.92
 
 Use the [delegated rollout procedure](#upgrade-to-0391) with an explicit
@@ -491,24 +503,29 @@ continue to use their separate pre-install recovery procedure.
 
 #### Retain one official worker rollback
 
-Install a compatible receiver and Founder CLI first. To enable automatic
-retention, set `"prune_official_worker_backups": true` in the worker's
-protected native policy and create a fresh plan. Omission preserves existing
-archives. The Founder CLI checks that the retained private age key matches
-every proposed recipient before dispatch. Keep the key off the target and
-test recovery independently. The worker can verify encrypted bytes and signed
-provenance but cannot test decryption with the off-host key.
+From 0.3.93, an omitted `prune_official_worker_backups` on an agent has
+the same retention behavior as `true`. Explicit `false` preserves all
+archives. The setting applies only to official agent upgrades. It does
+not cover the Foundation server or paired software. Use a fresh plan
+after changing policy. The Founder checks the private age key against
+the proposed recipient. Keep the key off the target and test recovery
+independently. The worker verifies encrypted bytes and signed provenance.
 
-Only after a new official installation has a durable verified result and a
-clear session fence may the receiver remove older verified official worker
-archives. The new and older archives must match their recorded digests, job
-and challenge records, target, generation, policy and signed permits. The
-only permitted historical policy difference is omission of the new option.
+The installer keeps the previous rollback until a new verified result
+is durable and the session fence is clear. For delegated upgrades, the
+activated receiver also checks retention after Foundation acknowledges
+the exact successful verification. This covers the first upgrade from
+an older installer. Reading status cannot start cleanup. The rollout
+receipt confirms the installation and the new backup. Cleanup can take
+longer and its failure never replays installation.
+
+The new and older archives must match their recorded digests, job and
+challenge records, target, generation, policy and signed permits. Omitted
+and enabled retention are compatible for these historical comparisons.
 The receiver records a private retirement intent before unlinking each
-archive. Uncertain records, incomplete backups, keys and receipts stay put.
-This never deletes a server or paired backup and cannot free space in advance
-of the next backup. An interrupted cleanup can leave extra archives. Inspect
-the original evidence without repeating the installation.
+eligible archive. Uncertain records, incomplete backups, keys and receipts
+stay put. If cleanup is interrupted, inspect retained evidence. Never
+remove the sole usable recovery point to make space for its replacement.
 
 #### Retire obsolete paired-upgrade backups
 

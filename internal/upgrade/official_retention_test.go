@@ -58,7 +58,7 @@ func verifiedOfficialBackup(t *testing.T, n *Native, permit domain.UpgradePermit
 func TestOfficialBackupRetentionPreservesEvidenceAndUsableRollback(t *testing.T) {
 	n, rec, signer, key := nativeFixture(t)
 	legacyHash := n.policyHash()
-	n.Policy.PruneOfficialWorkerBackups = true
+	n.Policy.PruneOfficialWorkerBackups = new(true)
 	permit := preparePermit(t, n, rec, signer, key)
 	old := previousOfficialPermit(t, permit, signer, "older.direct")
 	old.Proposal.Challenge.PolicySHA256 = legacyHash
@@ -116,7 +116,7 @@ func TestOfficialBackupRetentionPreservesEvidenceAndUsableRollback(t *testing.T)
 
 func TestOfficialBackupRetentionSkipsAmbiguousHistory(t *testing.T) {
 	n, rec, signer, key := nativeFixture(t)
-	n.Policy.PruneOfficialWorkerBackups = true
+	n.Policy.PruneOfficialWorkerBackups = new(true)
 	permit := preparePermit(t, n, rec, signer, key)
 	dir, current := verifiedOfficialBackup(t, n, permit)
 	var preserved []string
@@ -183,7 +183,7 @@ func TestOfficialBackupRetentionRequiresSafeReplacement(t *testing.T) {
 	for _, failure := range []string{"cancelled", "server", "unverified", "signature", "digest", "missing", "empty", "invalid", "changed-job"} {
 		t.Run(failure, func(t *testing.T) {
 			n, rec, signer, key := nativeFixture(t)
-			n.Policy.PruneOfficialWorkerBackups = true
+			n.Policy.PruneOfficialWorkerBackups = new(true)
 			permit := preparePermit(t, n, rec, signer, key)
 			older, _ := verifiedOfficialBackup(t, n, previousOfficialPermit(t, permit, signer, "previous"))
 			dir, current := verifiedOfficialBackup(t, n, permit)
@@ -240,7 +240,7 @@ func TestOfficialBackupRetentionRequiresSafeReplacement(t *testing.T) {
 
 func TestOfficialBackupRetentionRechecksKeeperAfterReceipt(t *testing.T) {
 	n, rec, signer, key := nativeFixture(t)
-	n.Policy.PruneOfficialWorkerBackups = true
+	n.Policy.PruneOfficialWorkerBackups = new(true)
 	permit := preparePermit(t, n, rec, signer, key)
 	dir, current := verifiedOfficialBackup(t, n, permit)
 	older, _ := verifiedOfficialBackup(t, n, previousOfficialPermit(t, permit, signer, "previous"))
@@ -263,11 +263,13 @@ func TestOfficialBackupRetentionRechecksKeeperAfterReceipt(t *testing.T) {
 	requireBackupEntry(t, older, coldBackupArchive, true)
 }
 
-func TestOfficialBackupRetentionRequiresOptInAndClearFence(t *testing.T) {
-	for _, mode := range []string{"default", "fenced"} {
+func TestOfficialBackupRetentionHonorsOptOutAndRequiresClearFence(t *testing.T) {
+	for _, mode := range []string{"disabled", "fenced"} {
 		t.Run(mode, func(t *testing.T) {
 			n, rec, signer, key := nativeFixture(t)
-			n.Policy.PruneOfficialWorkerBackups = mode == "fenced"
+			if mode == "disabled" {
+				n.Policy.PruneOfficialWorkerBackups = new(false)
+			}
 			rec.clearFence = mode != "fenced"
 			permit := preparePermit(t, n, rec, signer, key)
 			older, _ := verifiedOfficialBackup(t, n, previousOfficialPermit(t, permit, signer, "previous"))
@@ -283,5 +285,52 @@ func TestOfficialBackupRetentionRequiresOptInAndClearFence(t *testing.T) {
 			requireBackupEntry(t, older, coldBackupArchive, true)
 			requireBackupEntry(t, older, backupRetirementFile, false)
 		})
+	}
+}
+
+func TestOfficialRollbackPolicyEncoding(t *testing.T) {
+	n, _, _, _ := nativeFixture(t)
+	path := filepath.Join(filepath.Dir(n.Policy.StateDir), "policy.json")
+	defaultHash := n.policyHash()
+	for _, flag := range []*bool{nil, new(false), new(true)} {
+		n.Policy.PruneOfficialWorkerBackups = flag
+		if err := config.Write(path, n.Policy); err != nil {
+			t.Fatal(err)
+		}
+		p, err := ReadPolicy(path)
+		if err != nil || p.retireWorkerRollbacks() != (flag == nil || *flag) || nativePolicyHash(p) != n.policyHash() || (flag != nil && n.policyHash() == defaultHash) {
+			t.Fatal("retention setting lost during policy read", err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(`{"prune_official_worker_backups":null}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPolicy(path); err == nil || !strings.Contains(err.Error(), "must be true or false") {
+		t.Fatal("null treated as missing", err)
+	}
+	if (Policy{Role: "foundation"}).retireWorkerRollbacks() {
+		t.Fatal("worker retention enabled on server")
+	}
+}
+
+func TestLegacyOptOutCanVerifyButCannotPrune(t *testing.T) {
+	n, _, record, job, _ := verificationFixture(t)
+	n.Policy.PruneOfficialWorkerBackups = new(false)
+	if n.Policy.retireWorkerRollbacks() || n.policyHash() == job.Permit.Proposal.Challenge.PolicySHA256 {
+		t.Fatal("opt-out missing from new policy")
+	}
+	if _, err := n.verifyRollout(context.Background(), record); err != nil {
+		t.Fatal("older omitted-false encoding stranded activation", err)
+	}
+	for _, mutate := range []func(*nativeJob){
+		func(j *nativeJob) { j.State = "prepared" },
+		func(j *nativeJob) { j.Permit.Proposal.Challenge.CurrentVersion = "0.3.93" },
+		func(j *nativeJob) { j.Permit.Proposal.Challenge.PolicySHA256 = domain.Hash("wrong") },
+	} {
+		other := job
+		mutate(&other)
+		if n.verifiedPolicyMatches(other) {
+			t.Fatal("unrelated receipt accepted as older verified opt-out")
+		}
 	}
 }

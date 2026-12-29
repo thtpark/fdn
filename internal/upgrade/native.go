@@ -477,6 +477,16 @@ func (n *Native) idle(ctx context.Context) (string, error) {
 }
 
 func (n *Native) idleState(ctx context.Context) (string, bool, error) {
+	return n.observeWorker(ctx, true)
+}
+
+// Retention runs after the last verified rollout receiver may have been
+// restored to AI. A live task does not use the protected rollback directory.
+func (n *Native) retentionFence(ctx context.Context) (string, bool, error) {
+	return n.observeWorker(ctx, false)
+}
+
+func (n *Native) observeWorker(ctx context.Context, requirePause bool) (string, bool, error) {
 	if n.Policy.Role == "foundation" {
 		return "", true, nil
 	}
@@ -495,10 +505,10 @@ func (n *Native) idleState(ctx context.Context) (string, bool, error) {
 	if result.Pending == nil || result.Work.PendingReports == nil {
 		return "", false, domain.Fail(domain.Unavailable, "native work status omitted required pending-invocation/report observations")
 	}
-	if len(result.Pending) != 0 || *result.Work.PendingReports != 0 {
+	if requirePause && (len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
 		return "", false, domain.Fail(domain.Prerequisite, "worker must be paused with no pending invocation/report; existing fences are preserved, never cleared")
 	}
-	if result.Work.Mode != "manual" {
+	if result.Work.Mode != "manual" && (requirePause || result.Work.Mode != "ai") {
 		return "", false, errors.Join(domain.Fail(domain.Prerequisite, "worker has not yet observed the authoritative Founder pause"), pauseObservationPending)
 	}
 	var fence struct {
@@ -916,6 +926,7 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 			return reply, err
 		}
 		return domain.UpgradeNativeReply{State: "observed", Version: version, Commit: commit,
+			Code: n.rollbackInventory(version, commit, generation),
 			Challenge: &domain.UpgradeChallenge{InstanceID: p.InstanceID, TargetID: p.TargetID, Role: p.Role,
 				Generation: generation, CurrentVersion: version, CurrentCommit: commit, PolicySHA256: n.policyHash()}}, nil
 	}
@@ -934,7 +945,7 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		if err := config.Read(jobPath, &job); err != nil {
 			return reply, err
 		}
-		if job.Permit.Proposal.Challenge.PolicySHA256 != n.policyHash() {
+		if !n.verifiedPolicyMatches(job) {
 			return reply, domain.Fail(domain.Conflict, "native policy changed; retained receipt is not authority for the new configuration")
 		}
 		reply, err := n.verify(ctx, job)

@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.92`) uses server SQL **16**, preserving
+overwritten. Current source (`0.3.93`) uses server SQL **16**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -183,6 +183,10 @@ separate for initial bootstrap and offline recovery, never an automatic fallback
 For a multi-host upgrade with a compatible server and Founder client, add
 `--rollout-window 4h` to the **single** apply command above. Foundation then
 holds the approved sequence and can continue when the Founder goes offline.
+Starting with 0.3.93, each agent keeps its latest verified official rollback
+by default. [Worker rollback retention](DEPLOYMENT.md#retain-one-official-worker-rollback)
+explains the opt-out and which evidence is protected.
+
 Keep the plan and its separate recovery key. From 0.3.92 the activated
 receivers verify the running release, services and encrypted backups again
 before Foundation restores prior AI modes. The Founder receives the outcome
