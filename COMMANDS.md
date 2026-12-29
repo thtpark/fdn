@@ -2598,9 +2598,11 @@ active human-help recipient; an AI delegate is not a replacement.
 
 Run `agent-cli provider login --provider codex` in the installing user's
 terminal. A remote worker offers the same options in the authorized
-authentication terminal. Press Return or 1 for account sign-in. If the
-installed Codex advertises `login --with-api-key`, choose 2 for an OpenAI
-API key. To go straight to the hidden prompt locally, run
+authentication terminal. Press Return for ChatGPT sign-in. If the installed
+Codex advertises `login --with-api-key`, press 2, then Return for an OpenAI
+API key. The menu shows the selected option. Press Delete to clear it.
+Only enter a key when the separate hidden prompt appears. To go straight
+to that prompt locally, run
 
 ```sh
 agent-cli provider login --provider codex --openai-api-key
