@@ -44,7 +44,7 @@ func (s *Store) queueRolloutVerification(ctx context.Context, tx *sql.Tx, founde
 	now := s.timestamp()
 	for i := range m.Proposals {
 		request := verificationRequest(m, i)
-		control, err := s.queueUpgradePreflight(ctx, tx, founder, r.BindingID, request, now)
+		control, err := s.queueUpgradePreflight(ctx, tx, founder, r.BindingID, request, now, r.ChannelID != "" || len(r.AutomaticPackages) > 0)
 		if err != nil {
 			// Preserve the last installation receipt on an admission failure.
 			if _, rollback := tx.ExecContext(ctx, "ROLLBACK TO final_checks"); rollback != nil {

@@ -28,6 +28,10 @@ func (s *Store) UpgradeRollout(ctx context.Context, actor, id string) (domain.Up
 }
 
 func rolloutView(ctx context.Context, q queryer, actor, id string, now int64) (domain.UpgradeRollout, error) {
+	return readRolloutView(ctx, q, actor, id, now, true)
+}
+
+func readRolloutView(ctx context.Context, q queryer, actor, id string, now int64, includeFollowers bool) (domain.UpgradeRollout, error) {
 	var view domain.UpgradeRollout
 	if !domain.ValidUpgradeRolloutID(id) {
 		return view, domain.Fail(domain.Invalid, "an exact upgrade rollout ID is required")
@@ -53,6 +57,22 @@ func rolloutView(ctx context.Context, q queryer, actor, id string, now int64) (d
 		WindowSeconds: r.Request.WindowSeconds, ExpiresAt: r.expires(), Steps: make([]domain.UpgradeRolloutStep, len(m.MessageIDs))}
 	if m.State == "paused" {
 		view.State = "running"
+	}
+	if r.DrainUntil != 0 {
+		if len(m.Proposals) != 1 || len(r.AutomaticPackages) != 3 || m.MessageIDs[0] != "" || m.PermitHashes[0] != "" {
+			return view, domain.Fail(domain.Internal, "inconsistent server drain")
+		}
+		state := "waiting"
+		if now > r.DrainUntil && view.State == "running" {
+			view.State, view.Reason = "blocked", drainExpired
+		}
+		if view.State == "blocked" {
+			state = "blocked"
+		} else {
+			view.Reason = drainWaiting
+		}
+		view.Steps[0] = domain.UpgradeRolloutStep{Proposal: r.Request.Proposals[0], State: state, Reason: view.Reason}
+		return view, nil
 	}
 	if len(r.VerificationIDs) > 0 {
 		if len(r.VerificationIDs) != len(m.MessageIDs) {
@@ -81,7 +101,7 @@ func rolloutView(ctx context.Context, q queryer, actor, id string, now int64) (d
 			if (step.State == "queued" || step.State == "accepted") && now+30 > min(view.ExpiresAt, permit.ExpiresAt, permit.Proposal.Challenge.ExpiresAt) {
 				view.State, view.Reason = "blocked", "Start authority expired. Inspect the original request and temporary pauses before new maintenance."
 			}
-		} else if i > 0 && m.MessageIDs[i-1] != "" {
+		} else if (i > 0 && m.MessageIDs[i-1] != "") || (i == 0 && r.ParentID != "") {
 			if view.State == "blocked" {
 				step.State, step.Reason = "blocked", view.Reason
 			} else {
@@ -89,6 +109,9 @@ func rolloutView(ctx context.Context, q queryer, actor, id string, now int64) (d
 				err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", rolloutNext+id+":"+step.Proposal.Challenge.TargetID).Scan(&key)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return view, err
+				}
+				if errors.Is(err, sql.ErrNoRows) && r.ParentID != "" {
+					return view, domain.Fail(domain.Internal, "missing worker follow challenge")
 				}
 				if err == nil {
 					control, err := readUpgradePreflight(ctx, q, key)
@@ -127,6 +150,9 @@ func rolloutView(ctx context.Context, q queryer, actor, id string, now int64) (d
 			}
 		}
 		view.Steps[i] = step
+	}
+	if includeFollowers && len(r.Followers) != 0 {
+		return r.fleetView(ctx, q, actor, view, now)
 	}
 	return view, nil
 }

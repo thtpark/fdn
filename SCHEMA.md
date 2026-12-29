@@ -4,9 +4,12 @@ Current API and application schema version: **2**. This document describes the
 Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
-Native message protocol version is **2**; server SQLite migration version is
-**16**; local-worker SQLite remains **1**. Existing SQL5-SQL15 databases advance
-through ordered SQL16 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
+Native message protocol version is **2**. Server SQLite migration version is
+**17**. Local-worker SQLite remains **1**. Existing SQL5-SQL16 databases advance
+through ordered SQL17 after verified SQL10 filesystem materialization.
+SQL17 indexes target preflights, maintenance reservations, executing upgrades,
+active Founders and unleased permit hashes. SQL16 binaries cannot open SQL17.
+Earlier server-state formats below SQL5 remain unsupported.
 Deploy the server first. Version 2 requires account-bound public-key admission
 and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from
@@ -921,6 +924,14 @@ native inventory is target-owned read-only preflight over Foundation, or an
 explicitly retained independent operator channel.
 No missing/unknown observation becomes "up to date".
 
+`GET /v1/upgrades/server` returns the same `UpgradeContext` with only the
+current authenticated Founder in `agents`. Server-only planning and checks
+can therefore avoid enumerating workers. `GET /v1/upgrades/fleet` returns a
+Founder-only snapshot of worker `ActivitySummary` rows. Each `context_key`
+identifies one worker, `text` is its label, and `state` is one of `current`,
+`waiting`, `updating`, `verified`, `blocked` or `manual`. Both reads reject
+query parameters and grant no installation authority.
+
 `POST /v1/upgrades/preflight` is Founder-only and accepts only exact instance/
 target/role/platform plus inspect/challenge/status and a bounded native ID.
 No install permit, shell command, helper/policy path or transport credentials
@@ -942,8 +953,9 @@ authority. The new payload changes the locked native fingerprint, not API/
 schema/native version numbers or SQL.
 
 `POST /v1/upgrades/rollouts` accepts a queryless, explicit manual-Founder
-approval with an exact plan ID, operation ID ending in `.rollout`, ordered
-proposals, matching completed Foundation preflight IDs and a window of
+approval with an exact plan ID, operation ID ending in `.rollout`, `.follow`
+or `.automatic`, ordered proposals, a completed Foundation preflight ID per
+planned installation and a window of
 900–86400 seconds. `GET /v1/upgrades/rollouts/{id}` reads a Founder-only
 snapshot. `POST /v1/upgrades/rollouts/{id}/recover` takes a fresh worker
 approval bound to the old ID by operation `NEWID.recover.OLDID`. All three
@@ -959,6 +971,55 @@ certificate renewals. Exact replays resolve the live snapshot from one
 bounded receipt. A read can project blocked status for expired admissions
 without rewriting the journal or expiring an executing installation.
 
+An explicit `PLAN.follow` approval records one server proposal and the
+selected AI worker proposals, each with its original preflight. Server
+verification atomically transfers the original pauses to separate
+single-worker records, each linked to the same parent, approving device
+and deadline. Each worker gets a new challenge at this point. Its permit
+is issued only after the parent proof and worker scope match. Reading the
+parent projects child receipts in the original order. The group remains
+running while any worker is active. A blocked step can still contain a
+verified installation result if a later safety check prevented restoration.
+
+An explicit `PLAN.automatic` approval binds one server preflight and three
+release manifests. The server proposal comes first. The remaining proposals
+must match it in every field except `release`. The packages cover linux-amd64,
+linux-arm64 and darwin-arm64 exactly once at the same version and commit.
+The operation receipt binds the full input. The maintenance record and
+rollout status contain only the server step.
+
+While active tasks or sessions finish, `upgrade-automatic-drain` in settings
+holds new task admissions without changing agent modes. A `running`
+rollout has one `waiting` server step. An expired or blocked drain projects
+a `blocked` rollout and step. Both retain the original proposal, including
+its challenge, with no dispatch challenge ID, message ID, permit hash or
+result. The maintenance monitor checks every 15 seconds. The hold ends
+when fewer than 30 seconds remain on the original server challenge, whose
+lifetime is at most 15 minutes. The server never extends that challenge.
+Once quiet within the deadline, Foundation enters the normal temporary
+pause, signed request, start lease and verification path.
+
+After server activation and final verification, the transaction that restores
+unchanged cutover pauses records the release under `upgrade-automatic-current`
+in settings. It binds the server rollout ID, instance, verified packages,
+public backup recipient, manual Founder generation and mode revision, and
+approving device binding and generation. The server start window governs
+the server step. Eligible AI workers, including later enrollees, can request
+the same running version and commit while that authority remains valid.
+
+`GET /v1/upgrades/current/{platform}` lets an eligible receiver discover its
+approved `UpgradeRelease`. An empty release offers no work. The receiver
+checks the exact native platform, newer version, local work slot and service
+state. `POST /v1/upgrades/claim` uses `UpgradeAuthorizationRequest` with
+operation `CHALLENGE_ID.claim`, that worker's own fresh native challenge and
+the offered package. Only Foundation supplies the backup recipient and reason.
+It rechecks authority, eligibility and quiescence, pauses that worker and
+queues the signed private request in the same transaction that stores its
+rollout ID under `upgrade-automatic-claim:<serverID>:<targetID>`. The key
+prevents a second claim for the same approval. The 15-minute worker window
+starts with the claim. A fresh start lease and normal native verification
+still apply. These routes reuse existing protobuf types and settings.
+
 For delegated worker releases from 0.3.92, each target has a single
 `upgrade-rollout-unleased:` entry tied to the first permit hash. Issuing
 a start lease consumes the entries before returning its signature. Later
@@ -966,6 +1027,12 @@ overlapping approvals supersede those entries. Recovery requires every
 entry, the same approving device and generations, unchanged pauses, a
 terminal failure on the first worker with no result and no later permit.
 Consumption and fresh admission commit together.
+
+For a follow-server rollout, recovery names the parent and one failed
+worker. The server requires a pre-lease capacity refusal and a verified
+server and peers. It binds the refreshed challenge to that child's control
+and consumes only the child's unused lease marker. Direct child recovery
+and replay of an old installation request are rejected.
 
 After all exact results, the server records the final observation IDs,
 `upgrade-verify-control:` links and one `upgrade-verify-deadline:` under

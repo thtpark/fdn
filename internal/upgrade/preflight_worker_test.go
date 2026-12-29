@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
@@ -86,6 +87,25 @@ func TestNativeUpgradePreflightUsesOnlyTheFixedTargetAndNeverStopsOrInstalls(t *
 				t.Fatal("completed preflight repeated a native probe", err)
 			}
 		})
+	}
+}
+
+func TestOnlyAcknowledgedChallengeExpeditesWorkerPolls(t *testing.T) {
+	for _, action := range []string{"inspect", "challenge"} {
+		n, _, record := nativePreflightFixture(t, action)
+		if n.AwaitingUpgrade() {
+			t.Fatal("unrequested polling")
+		}
+		if _, err := n.PreflightStep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if n.AwaitingUpgrade() != (action == "challenge") {
+			t.Fatal(action)
+		}
+		n.Now = func() time.Time { return time.Unix(record.ExpiresAt, 0) }
+		if n.AwaitingUpgrade() {
+			t.Fatal("polling window renewed")
+		}
 	}
 }
 

@@ -3,6 +3,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 suite=${1:-all}
+# Keep the 100-worker case in the race suite. Give the full fleet a separate
+# race run in stress so it never shares the package's unit-test deadline.
+fleet_scale='^TestAutomaticFleet$/^1000$'
 case "$suite" in
   static)
     test -z "$(gofmt -l guidance.go guidance_test.go cmd internal tests tools)"
@@ -17,10 +20,16 @@ case "$suite" in
     sh -n scripts/install.sh
     for script in scripts/dev-agent.sh scripts/agent-cli.sh scripts/agent-service.sh scripts/agent-identity.sh; do sh -n "$script"; done
     ;;
-  unit) go test -race -count=1 -timeout=15m . ./internal/... ./mobile/... ./tools/... ./tests/scenario ./tests/fixtureprovider ;;
+  unit)
+    go test -count=1 -v -timeout=3m -run "$fleet_scale" ./internal/foundation
+    go test -race -count=1 -timeout=15m -skip "$fleet_scale" . ./internal/... ./mobile/... ./tools/... ./tests/scenario ./tests/fixtureprovider
+    ;;
   integration) go test -race -count=1 -timeout=15m -tags=integration ./tests/integration ;;
   e2e) go test -count=1 -tags=e2e ./tests/e2e ;;
-  stress) go test -race -count=1 -tags=stress ./tests/stress ;;
+  stress)
+    go test -race -count=1 -tags=stress ./tests/stress
+    go test -race -count=1 -v -timeout=30m -run "$fleet_scale" ./internal/foundation
+    ;;
   all)
     for selected in static unit integration e2e stress; do bash scripts/test.sh "$selected"; done
     ;;

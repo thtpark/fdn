@@ -10,6 +10,12 @@ import (
 )
 
 func (s *Store) UpgradeContext(ctx context.Context, actor string) (domain.UpgradeContext, error) {
+	return s.upgradeContext(ctx, actor, false)
+}
+func (s *Store) UpgradeServer(ctx context.Context, actor string) (domain.UpgradeContext, error) {
+	return s.upgradeContext(ctx, actor, true)
+}
+func (s *Store) upgradeContext(ctx context.Context, actor string, serverOnly bool) (domain.UpgradeContext, error) {
 	var result domain.UpgradeContext
 	tx, err := s.readSnapshot(ctx)
 	if err != nil {
@@ -25,6 +31,11 @@ func (s *Store) UpgradeContext(ctx context.Context, actor string) (domain.Upgrad
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='instance_id'").Scan(&result.InstanceID); err != nil {
 		return result, err
+	}
+	if serverOnly {
+		result.Agents = []domain.Agent{a}
+		result.Version, result.Commit = domain.Version, domain.Commit
+		return result, nil
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT data FROM agents ORDER BY id")
 	if err != nil {
@@ -190,7 +201,7 @@ func (s *Store) LeaseUpgrade(ctx context.Context, actor string, request domain.U
 	lease = domain.UpgradeLease{PermitSHA256: request.PermitSHA256, Nonce: request.Nonce, IssuedAt: now, ExpiresAt: now + 30}
 	// Serialize the first possible native start with a failed request's
 	// recovery. Never return a signature until the no-start marker is gone.
-	if _, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key GLOB ? AND value=?", unleasedRollout+"*", request.PermitSHA256); err != nil {
+	if _, err = tx.ExecContext(ctx, consumeUnleased, request.PermitSHA256); err != nil {
 		return domain.UpgradeLease{}, err
 	}
 	lease.Signature, err = sign(lease)
@@ -225,7 +236,13 @@ func upgradeQuiescent(ctx context.Context, tx queryer, challenge domain.UpgradeC
 	if occupied != 0 {
 		return domain.Fail(domain.Prerequisite, "active task ownership must stop and reconcile before a native upgrade")
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND "+sessionOccupyingSQL, now).Scan(&occupied); err != nil {
+	query = "SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND " + sessionOccupyingSQL
+	arguments = []any{now}
+	if challenge.Role == "agent" {
+		query += " AND (requester_id=? OR target_id=?)"
+		arguments = append(arguments, challenge.TargetID, challenge.TargetID)
+	}
+	if err := tx.QueryRowContext(ctx, query, arguments...).Scan(&occupied); err != nil {
 		return err
 	}
 	if occupied != 0 {

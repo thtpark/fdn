@@ -564,7 +564,8 @@ closed rather than installing a different release.
 | --- | --- |
 | `agent-cli upgrade check` | `[--platform linux-amd64\|linux-arm64\|darwin-arm64] [--input TARGETS --via-foundation]`; Founder-only published release and actual target-owned inventory; durable inspection metadata, no mode/package/service changes |
 | `agent-cli upgrade plan` | `--input TARGETS --output PLAN [--via-foundation]`; private exact target/source/nonce/hash plan and off-host `PLAN.agekey`; no installation; a pending plan2 resumes only with the same operation/targets/output/key |
-| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
+| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--automatic-workers\|--follow-server\|--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
+| `agent-cli upgrade fleet` | Founder-only read of worker update counts from one Foundation snapshot. Takes no arguments. |
 | `agent-cli upgrade status` | `--input PLAN [--via-foundation\|--operator]`; read retained planning/preflight without dispatch, or request target-owned native status; explicit retained operator recovery works while Foundation is offline; no install/retry authority |
 | `agent-cli upgrade-lease` | Internal native-helper command, bounded protobuf stdin/stdout only; exact issuer/target requests a fresh server nonce proof; no installer/inference |
 | `agent-service upgrade-helper` | `--policy FILE`; administrator-provisioned worker updater, bounded protobuf stdin/stdout only |
@@ -687,6 +688,87 @@ Read the rollout state and reason. Only `completed` confirms the whole
 sequence, including restoration of unchanged temporary AI pauses. A failed
 check or a 15-minute verification timeout preserves receipts and pauses.
 
+#### Let workers request the verified release
+
+Use this option once Foundation, the approving Founder CLI and identity
+service, and the workers' supervised receivers support 0.3.94 or later.
+On older installations, follow the [0.3.94 upgrade procedure](DEPLOYMENT.md#upgrade-to-0394)
+first. Check `autonomous_workers_supported` in `agent-cli upgrade check`.
+This flag indicates compatibility. A manual Founder must still approve
+each new release.
+
+Put only the Foundation server in the private TARGETS file. Use the
+Foundation route and its actual Linux platform. For example, with a new
+plan path, run the following commands once.
+
+```sh
+agent-cli upgrade plan --input TARGETS --output PLAN --via-foundation
+agent-cli upgrade apply --input PLAN --rollout-window 4h --automatic-workers
+```
+
+Apply verifies the three official native packages for the same version
+and commit. It saves `automatic_workers` and `worker_releases` alongside
+the single server item before submitting. Keep PLAN and PLAN.agekey
+private for as long as any associated backup may need recovery.
+
+When work is active, `upgrade status --input PLAN` can show a `running`
+rollout with a `waiting` server step. Foundation holds new task starts
+while existing tasks and sessions finish. Agent modes stay unchanged.
+The monitor checks every 15 seconds. The original server challenge lasts
+at most 15 minutes and must have at least 30 seconds left to start.
+The four-hour window cannot extend it. Once quiet, Foundation performs
+the temporary pause and queues the signed server request. If time runs
+out first, the hold ends and the server step shows `blocked`. Inspect
+the original status before preparing any fresh approval.
+
+The start window covers the server. After Foundation verifies the running
+release and encrypted rollback and restores unchanged pauses, its approval
+can serve eligible AI workers **beyond that window**, including workers
+enrolled later. It remains bound to this instance, running version and
+commit, and the approving manual Founder's unchanged authority and device.
+The next release requires another approval.
+
+Each eligible worker checks for its own package when idle, claims a fresh
+permit and handles its own installation and verification. Manual agents
+remain manual. The Founder's local installation is separate. A busy or
+offline worker can catch up later. Preserve a failed claim for inspection.
+
+Use `agent-cli upgrade status --input PLAN` to read the server result after
+submission, including after a lost reply. Never resubmit apply. For workers
+use `agent-cli upgrade fleet`. Its one snapshot returns `total` and six
+mutually exclusive counts, `current`, `waiting`, `updating`, `verified`,
+`blocked` and `manual`. The total includes active manual workers and excludes
+the Founder and disabled identities. `current` means a fresh report matches
+the running server build. `verified` means the worker completed its update
+and rollback checks. `waiting` can mean current evidence is missing.
+Check the private maintenance request for an individual failure. Fleet
+inspection creates no preflights or permits.
+
+#### Let workers follow a verified server
+
+With a compatible Founder CLI and a server already on 0.3.94 or newer,
+include Foundation first and the selected enrolled AI workers in a single
+Foundation-routed plan. Submit the exact release once with
+`agent-cli upgrade apply --input PLAN --rollout-window 4h --follow-server`.
+An older server requires the existing sequential procedure. Neither a
+published release nor a version change alone authorizes any installation.
+
+The CLI can check up to four Foundation targets at once. Compatible plans
+also collect initial challenges concurrently, recording each acknowledgement
+before polling for the result. The saved target order and release stay fixed.
+
+Only the server receives the first permit. After its activated receiver
+reports verified services, release and encrypted rollback, Foundation
+requests new challenges from every selected worker together. Workers
+can start and finish in any order within the original start window. Each
+receiver checks its own approval, free space, backup and work state. Each
+successful verification restores that worker's unchanged temporary pause.
+Manual accounts stay manual. The Founder's local software is separate.
+
+Read `upgrade status --input PLAN` for the whole group. One failed worker can
+appear alongside others still running. Inspect individual reasons and wait
+for the group to settle. A worker's failure leaves its own pause in place.
+
 #### Recovering a worker rollout
 
 Read `agent-cli upgrade status --input OLDPLAN` first. A manual Founder
@@ -711,6 +793,13 @@ later overlapping approval. It transfers only unchanged temporary pauses
 once. The old rollout remains blocked. An issued lease, uncertain result,
 changed mode or missing evidence requires separate inspection. Never
 repeat apply after an uncertain response.
+
+For a follow-server plan, recovery requires exactly one worker that ran
+out of space before its first lease and verified completion everywhere
+else. Use the original group plan as OLDPLAN and just that worker in
+TARGETS. The successor has its own key and approval. Omit `--follow-server`
+on recovery. The server checks the original approval, the fresh challenge
+it issued to that worker and the unchanged pause before accepting it.
 
 #### Immediate approval
 

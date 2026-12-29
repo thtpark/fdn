@@ -97,7 +97,8 @@ func identityByUID(ctx context.Context, q queryer, uid int64) (domain.AgentIdent
 		return domain.AgentIdentity{}, domain.Fail(domain.Denied, "a provisioned dedicated account is required")
 	}
 	var data []byte
-	if err := q.QueryRowContext(ctx, "SELECT data FROM agent_identities WHERE uid = ?", uid).Scan(&data); err != nil {
+	// The explicit range lets SQLite use the partial identity_uid index.
+	if err := q.QueryRowContext(ctx, "SELECT data FROM agent_identities WHERE uid = ? AND uid >= 0", uid).Scan(&data); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.AgentIdentity{}, domain.Fail(domain.Denied, "account is not bound to an identity")
 		}

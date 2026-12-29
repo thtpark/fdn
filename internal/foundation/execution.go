@@ -39,6 +39,11 @@ func (s *Store) retryBudget(t domain.Task) error {
 
 func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimRequest) (domain.Run, error) {
 	return mutate(ctx, s, actor, "task.claim:"+id, req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Run, error) {
+		if held, err := drainingServer(ctx, tx, s.timestamp()); err != nil {
+			return domain.Run{}, err
+		} else if held {
+			return domain.Run{}, domain.Fail(domain.Prerequisite, "Foundation is waiting for active work before the approved server update")
+		}
 		if !a.Founder && a.Mode != "ai" {
 			return domain.Run{}, domain.Fail(domain.Prerequisite, "Founder paused this agent; a new claim requires Founder-authorized resumption")
 		}
