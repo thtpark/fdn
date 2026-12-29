@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
@@ -198,7 +199,19 @@ func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []b
 		if err == nil {
 			var permit domain.UpgradePermit
 			err = json.Unmarshal([]byte(data), &permit)
-			if err == nil && (permit.ActorID != actor || domain.Hash(permit.Signature) != ref.ID) {
+			if err == nil && permit.ActorID != actor {
+				// A worker can replay only its own claim, never another target's authorization.
+				c := permit.Proposal.Challenge
+				id, ok := strings.CutSuffix(c.ID, ".0")
+				r, loadErr := loadRollout(ctx, tx, id)
+				if loadErr != nil {
+					return zero, loadErr
+				}
+				if !ok || c.Role != "agent" || c.TargetID != actor || r == nil || r.ChannelID == "" || len(r.Request.Proposals) != 1 || r.Request.Proposals[0] != permit.Proposal {
+					err = domain.Fail(domain.Denied, "upgrade receipt does not match this worker claim")
+				}
+			}
+			if err == nil && domain.Hash(permit.Signature) != ref.ID {
 				err = domain.Fail(domain.Denied, "upgrade receipt does not belong to this exact actor and signed proposal")
 			}
 			value = permit

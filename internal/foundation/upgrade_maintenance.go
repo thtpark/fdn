@@ -53,6 +53,9 @@ func (s *Store) PauseUpgradeMaintenance(ctx context.Context, actor string, req d
 }
 
 func (s *Store) pauseUpgradeMaintenance(ctx context.Context, tx *sql.Tx, founder domain.Agent, req domain.UpgradeMaintenanceRequest) (domain.UpgradeMaintenance, error) {
+	return s.stageMaintenance(ctx, tx, founder, req, false)
+}
+func (s *Store) stageMaintenance(ctx context.Context, tx *sql.Tx, founder domain.Agent, req domain.UpgradeMaintenanceRequest, drain bool) (domain.UpgradeMaintenance, error) {
 	var result domain.UpgradeMaintenance
 	if !founder.Founder {
 		return result, domain.Fail(domain.Denied, "only Founder may record a temporary upgrade pause")
@@ -112,7 +115,22 @@ func (s *Store) pauseUpgradeMaintenance(ctx context.Context, tx *sql.Tx, founder
 	result = domain.UpgradeMaintenance{ID: req.ID, FounderID: founder.ID, FounderGeneration: generation,
 		State: "paused", Proposals: slices.Clone(req.Proposals), PausedModes: []domain.UpgradePausedMode{},
 		PermitHashes: make([]string, len(req.Proposals)), MessageIDs: make([]string, len(req.Proposals))}
-	rows, err := tx.QueryContext(ctx, "SELECT data FROM agents WHERE active=1 ORDER BY id")
+	if drain {
+		if !all || len(req.Proposals) != 1 {
+			return result, domain.Fail(domain.Invalid, "only the server can wait for active work")
+		}
+		return result, saveMaintenance(ctx, tx, result)
+	}
+	return s.pauseMaintenanceTargets(ctx, tx, result, all, targets)
+}
+
+func (s *Store) pauseMaintenanceTargets(ctx context.Context, tx *sql.Tx, result domain.UpgradeMaintenance, all bool, targets map[string]bool) (domain.UpgradeMaintenance, error) {
+	query, args := "SELECT data FROM agents WHERE active=1 ORDER BY id", []any{}
+	if !all && len(result.Proposals) == 1 {
+		query = "SELECT data FROM agents WHERE active=1 AND id IN (?,?) ORDER BY id"
+		args = []any{result.FounderID, result.Proposals[0].Challenge.TargetID}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return result, err
 	}
@@ -135,8 +153,8 @@ func (s *Store) pauseUpgradeMaintenance(ctx context.Context, tx *sql.Tx, founder
 			return result, domain.Fail(domain.Denied, "temporary pause cannot adopt an inactive target identity")
 		}
 		prior := target.Mode
-		target, err = s.setAgentMode(ctx, tx, target, founder.ID, "manual",
-			"Temporary Founder-authorized upgrade "+req.ID+"; prior AI intent will resume only after exact verified maintenance")
+		target, err = s.setAgentMode(ctx, tx, target, result.FounderID, "manual",
+			"Temporary Founder-authorized upgrade "+result.ID+"; prior AI intent will resume only after exact verified maintenance")
 		if err != nil {
 			return result, err
 		}
@@ -210,10 +228,25 @@ func (s *Store) finishMaintenance(ctx context.Context, tx *sql.Tx, record domain
 	if err := saveMaintenance(ctx, tx, record); err != nil {
 		return err
 	}
+	if state == "completed" && trigger.Origin == "service" {
+		if r, err := loadRollout(ctx, tx, record.ID); err != nil {
+			return err
+		} else if r != nil && r.ChannelID != "" {
+			return nil
+		}
+	}
 	notice := domain.Message{ID: domain.NewID("message"), SenderID: trigger.RecipientID, RecipientID: record.FounderID,
 		Body:   "Temporary upgrade " + record.ID + " " + state + ": " + reason,
 		Origin: "service", Kind: "request-update", State: "pending", Revision: 1, CreatedAt: s.timestamp(),
 		ThreadID: trigger.ThreadID, ReplyToID: trigger.ID}
+	if reason == followersStarted {
+		notice.Body = "Server update verified. Workers are checking their individual requests for rollout " + record.ID + "."
+	} else if len(record.MessageIDs) == 1 && record.MessageIDs[0] == "" && len(record.Proposals) == 1 {
+		// Before worker dispatch this notice belongs to the server thread.
+		// Keep its typed state and proof intact and identify the worker.
+		reason = "Server verified. Worker " + record.Proposals[0].Challenge.TargetID + " could not start. " + reason
+		notice.Body = reason
+	}
 	if trigger.Request.Action.Upgrade.Proposal.Challenge.Role == "foundation" {
 		notice.RequestUpdate = &domain.MessageActionUpdate{RequestID: trigger.ID, State: trigger.Request.State,
 			Reason: reason, UpgradeResult: trigger.Request.UpgradeResult}
@@ -221,6 +254,8 @@ func (s *Store) finishMaintenance(ctx context.Context, tx *sql.Tx, record domain
 	_, err := insertMessage(ctx, tx, notice)
 	return err
 }
+
+const recoverBeforeLease = "The first worker failed before Foundation issued a start lease. The original pauses remain in place. Resolve the failure, then use --recover-from with a fresh worker plan to request restoration of unchanged pauses after verification."
 
 func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message domain.Message) error {
 	if message.Request == nil || message.Request.Action.Upgrade == nil ||
@@ -244,12 +279,20 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 		if message.Request.State == "failed" && message.Request.UpgradeResult == nil &&
 			len(record.PausedModes) != 0 && len(record.MessageIDs) > 0 && message.ID == record.MessageIDs[0] {
 			var count int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key GLOB ? AND value=?",
-				unleasedRollout+"*", domain.Hash(message.Request.Action.Upgrade.Signature)).Scan(&count); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE "+unleasedScope+" AND value=?",
+				domain.Hash(message.Request.Action.Upgrade.Signature)).Scan(&count); err != nil {
 				return err
 			}
 			if count > 0 && count == len(record.Proposals) {
-				reason = "The first worker failed before Foundation issued a start lease. The original pauses remain in place. Resolve the failure, then use --recover-from with a fresh worker plan to request restoration of unchanged pauses after verification."
+				prior, err := loadRollout(ctx, tx, record.ID)
+				if err != nil {
+					return err
+				}
+				if prior != nil && prior.ParentID == "" && prior.ChannelID == "" {
+					reason = recoverBeforeLease
+				} else if prior != nil && upgrade.IsCapacityRefusal(message.Request.Reason) {
+					reason = followerCapacity
+				}
 			}
 		}
 		return s.finishMaintenance(ctx, tx, record, message, "blocked", reason)
@@ -344,7 +387,13 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 		}
 		candidates = append(candidates, target)
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT value FROM settings WHERE key LIKE 'upgrade-maintenance:%' AND key<>? AND json_extract(value,'$.state')='paused'", maintenanceKey(record.ID))
+	query := "SELECT value FROM settings WHERE key GLOB 'upgrade-maintenance:*' AND key<>? AND json_extract(value,'$.state')='paused'"
+	args := []any{maintenanceKey(record.ID)}
+	if len(candidates) == 1 {
+		query += " AND " + maintenanceScope + " IN ('',?)"
+		args = append(args, candidates[0].ID)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -370,6 +419,14 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 				})) {
 				return s.finishMaintenance(ctx, tx, record, message, "blocked", "Another exact temporary maintenance batch still covers a paused computer. No modes were restored; resolve the outstanding maintenance as Founder.")
 			}
+		}
+	}
+	if rollout != nil && len(rollout.Followers) > 0 {
+		return s.startFollowers(ctx, tx, founder, record, rollout, message, candidates)
+	}
+	if rollout != nil && len(rollout.AutomaticPackages) > 0 {
+		if err := publishAutomatic(ctx, tx, record, rollout); err != nil {
+			return s.blockRollout(ctx, tx, record, message, err)
 		}
 	}
 	for _, target := range candidates {

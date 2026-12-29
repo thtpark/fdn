@@ -20,6 +20,22 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
+func TestCapacityRefusalClassifier(t *testing.T) {
+	for _, label := range []string{"backup", "package manager", "staging", "installation", "identity", "temporary", "application"} {
+		msg := (&spaceShortfall{volume: label, available: 9 * spaceMiB, needed: 11 * spaceMiB}).Error()
+		if !IsCapacityRefusal(msg) {
+			t.Fatal(label)
+		}
+		for _, bad := range []string{msg + " ", msg[:len(msg)-1], strings.Replace(msg, label, "custom", 1),
+			strings.Replace(msg, "9 MiB", "09 MiB", 1), strings.Replace(msg, "11 MiB", "9 MiB", 1),
+			strings.Replace(msg, "9 MiB", "-1 MiB", 1), strings.Replace(msg, "11 MiB", "9999999999999999 MiB", 1)} {
+			if IsCapacityRefusal(bad) {
+				t.Fatal("accepted a different failure", bad)
+			}
+		}
+	}
+}
+
 func TestSpaceRefusalBeforeShutdown(t *testing.T) {
 	for _, stage := range []string{"staging", "backup"} {
 		t.Run(stage, func(t *testing.T) {

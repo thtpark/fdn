@@ -18,7 +18,7 @@ SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
 SQL14 credit usage ledgers, SQL15 recurring `task_occurrences` and retention
-indexes, and SQL16 standing responsibilities. Source-bound acceptance and native deployment qualification remain
+indexes, SQL16 standing responsibilities and SQL17 worker update indexes. Source-bound acceptance and native deployment qualification remain
 separate; no hardware adapter or attestation is claimed.
 
 Native coordination uses version-2 protobuf message sessions over pinned SSH

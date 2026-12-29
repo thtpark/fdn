@@ -282,7 +282,10 @@ func TestSQL10FileMigrationPreservesContentGrantsReceiptsAndRestartEvidence(t *t
 			t.Fatal(err)
 		}
 	}
-	if _, err := image.Exec(`DROP TRIGGER responsibilities_activity; DROP TRIGGER responsibilities_project_epoch; DROP TRIGGER responsibilities_owner_mode;
+	if _, err := image.Exec(`DROP INDEX active_founders; DROP INDEX upgrade_unleased_hash;
+DROP INDEX upgrade_maintenance_scope; DROP INDEX upgrade_permit_scope;
+DROP INDEX upgrade_executing_scope; DROP INDEX upgrade_queued_target;
+DROP TRIGGER responsibilities_activity; DROP TRIGGER responsibilities_project_epoch; DROP TRIGGER responsibilities_owner_mode;
 DROP TABLE responsibility_followups; DROP TABLE responsibilities;
 DROP TABLE task_occurrences;
 DROP INDEX events_created_sequence; DROP INDEX update_feed_created_sequence; DROP INDEX audit_created_sequence;

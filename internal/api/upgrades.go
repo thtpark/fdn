@@ -7,6 +7,42 @@ import (
 
 func (s *Server) upgradeRoutes() {
 	sign := func(p domain.UpgradePermit) (string, error) { return upgrade.SignPermit(p, s.identity.key) }
+	read(s, "GET /v1/upgrades/server", func(r *operationRequest, a domain.Agent) (domain.UpgradeContext, error) {
+		var zero domain.UpgradeContext
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return zero, domain.Fail(domain.Invalid, "upgrade discovery does not accept queries")
+		}
+		if err := agentOperationRead(r, false); err != nil {
+			return zero, err
+		}
+		return s.Store.UpgradeServer(r.Context(), a.ID)
+	})
+	read(s, "GET /v1/upgrades/fleet", func(r *operationRequest, a domain.Agent) ([]domain.ActivitySummary, error) {
+		var zero []domain.ActivitySummary
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return zero, domain.Fail(domain.Invalid, "upgrade discovery does not accept queries")
+		}
+		if err := agentOperationRead(r, false); err != nil {
+			return zero, err
+		}
+		return s.Store.UpgradeFleet(r.Context(), a.ID)
+	})
+	read(s, "GET /v1/upgrades/current/{id}", func(r *operationRequest, a domain.Agent) (domain.UpgradeRelease, error) {
+		var zero domain.UpgradeRelease
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return zero, domain.Fail(domain.Invalid, "upgrade discovery does not accept queries")
+		}
+		if err := agentOperationRead(r, false); err != nil {
+			return zero, err
+		}
+		return s.Store.CurrentWorkerUpgrade(r.Context(), a.ID, r.PathValue("id"))
+	})
+	body(s, "POST /v1/upgrades/claim", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeAuthorizationRequest) (domain.UpgradePermit, error) {
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return domain.UpgradePermit{}, domain.Fail(domain.Invalid, "upgrade claims do not accept queries")
+		}
+		return s.Store.ClaimWorkerUpgrade(r.Context(), a.ID, req, sign)
+	})
 	body(s, "POST /v1/upgrades/rollouts", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeRolloutRequest) (domain.UpgradeRollout, error) {
 		if r.URL.ForceQuery || r.URL.RawQuery != "" {
 			return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "rollout submission does not accept queries")

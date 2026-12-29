@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ type rolloutCLI struct {
 	lostReply bool
 	missing   bool
 	legacy    bool
+	authority *domain.UpgradeContext
 }
 
 func (f *rolloutCLI) run(args ...string) (any, error) {
@@ -56,6 +58,10 @@ func newRolloutCLI(t *testing.T) *rolloutCLI {
 }
 
 func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
+	return rolloutScenario(t, recovering, false)
+}
+
+func rolloutScenario(t *testing.T, recovering, follow bool) *rolloutCLI {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "private")
 	cfg := config.DefaultWorker(root)
@@ -69,6 +75,8 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 	version := "0.3.3"
 	if recovering {
 		version = "0.3.92"
+	} else if follow {
+		version = "0.3.95"
 	}
 	f.catalog.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
 		f.calls = append(f.calls, "catalog")
@@ -89,15 +97,30 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 	} else {
 		authority.Agents = append(authority.Agents, domain.Agent{ID: targets.Targets[0].TargetID, Active: true, Mode: "ai"})
 	}
-	var control domain.UpgradePreflight
+	if follow {
+		authority.Version = "0.3.94"
+		extra := upgrade.Target{Role: "agent", TargetID: domain.NewID("agent"), Platform: "linux-amd64", ViaFoundation: true}
+		targets.Targets = append(targets.Targets, extra)
+		authority.Agents = append(authority.Agents, domain.Agent{ID: extra.TargetID, Active: true, Mode: "ai"})
+	}
+	f.authority = &authority
+	var mu sync.Mutex
+	controls := make(map[string]domain.UpgradePreflight)
 	client.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		call := r.Method + " " + r.URL.RequestURI()
+		control := controls[strings.TrimPrefix(r.URL.Path, "/v1/upgrades/preflight/")]
 		f.calls = append(f.calls, call)
 		w := httptest.NewRecorder()
 		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
 		switch call {
 		case "GET /v1/upgrades/context":
 			diagnosticsEnvelope(t, w, authority, nil)
+		case "GET /v1/upgrades/server":
+			server := authority
+			server.Agents = authority.Agents[:1]
+			diagnosticsEnvelope(t, w, server, nil)
 		case "POST /v1/upgrades/preflight":
 			var req domain.UpgradePreflightRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -107,9 +130,13 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 			control = domain.UpgradePreflight{ID: domain.NewID("preflight"), Request: req, FounderID: credential.AgentID,
 				FounderBindingID: credential.AgentID, FounderGeneration: 1, TargetGeneration: 1, State: "queued",
 				Revision: 1, CreatedAt: now, ExpiresAt: now + 900}
+			controls[control.ID] = control
 			diagnosticsEnvelope(t, w, control, nil)
 		case "GET /v1/upgrades/preflight/" + control.ID:
 			reply := (&upgradePreflightFixture{}).complete(control)
+			if follow {
+				reply.Result.Challenge.CurrentVersion = authority.Version
+			}
 			if recovering {
 				// A valid opaque nonce can contain the letters "ssh".
 				challenge := reply.Result.Challenge
@@ -136,12 +163,18 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 				t.Fatal(err)
 			}
 			role, operation, route := "foundation", plan.ID+".rollout", "POST /v1/upgrades/rollouts"
-			if recovering {
+			count, wantFollow := len(targets.Targets), follow
+			if recovering || follow && f.prior.ID != "" {
 				role, operation, route = "agent", plan.ID+".recover."+f.prior.ID, route+"/"+f.prior.ID+"/recover"
+				if follow {
+					count, wantFollow = 1, false
+				}
+			} else if follow {
+				operation = plan.ID + ".follow"
 			}
 			if call != route || plan.RecoveryRolloutID != f.prior.ID || plan.State != "rollout-submitting" || req.ID != plan.ID || req.OperationID != operation ||
 				plan.RolloutWindowSeconds != 14400 || req.WindowSeconds != plan.RolloutWindowSeconds ||
-				len(req.Proposals) != 2 || len(req.PreflightIDs) != 2 || req.Proposals[0].Challenge.Role != role {
+				plan.FollowServer != wantFollow || len(req.Proposals) != count || len(req.PreflightIDs) != count || req.Proposals[0].Challenge.Role != role {
 				t.Fatal("batch did not match the durable journal")
 			}
 			f.record = domain.UpgradeRollout{ID: req.ID, FounderID: plan.FounderID, State: "running",
@@ -196,6 +229,74 @@ func rolloutFixture(t *testing.T, recovering bool) *rolloutCLI {
 	})
 	f.calls = nil
 	return f
+}
+
+func TestUpgradeAutomaticServerDrain(t *testing.T) {
+	f := automaticCLI(t)
+	server := f.res.client.HTTP.Transport
+	f.res.client.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
+		res, err := server.RoundTrip(r)
+		if err != nil || r.Method != "POST" || r.URL.Path != "/v1/upgrades/rollouts" {
+			return res, err
+		}
+		res.Body.Close()
+		f.record.Steps[0] = domain.UpgradeRolloutStep{Proposal: f.record.Steps[0].Proposal, State: "waiting"}
+		w := httptest.NewRecorder()
+		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
+		diagnosticsEnvelope(t, w, f.record, nil)
+		return w.Result(), nil
+	})
+	if _, err := f.run("apply", "--rollout-window", "4h", "--automatic-workers"); err != nil {
+		t.Fatal("rejected approval awaiting quiescence", err)
+	}
+	p := f.read(t)
+	if p.State != "rollout-accepted" {
+		t.Fatal("waiting approval was not retained")
+	}
+	for _, state := range []string{"running", "blocked"} {
+		f.record.State = state
+		if state == "blocked" {
+			f.record.Steps[0].State = "blocked"
+		}
+		f.calls = nil
+		if _, err := f.run("status"); err != nil || !slices.Equal(f.calls, []string{"GET /v1/upgrades/rollouts/" + p.ID}) {
+			t.Fatal("drain status lost read-only access", state, f.calls, err)
+		}
+		for _, change := range []string{"legacy", "worker", "multiple", "mismatch", "preflight", "completed", "proposal", "challenge", "message", "permit", "result"} {
+			plan, record := p, f.record
+			plan.Items, record.Steps = slices.Clone(p.Items), slices.Clone(f.record.Steps)
+			step := &record.Steps[0]
+			switch change {
+			case "legacy":
+				plan.AutomaticWorkers, plan.WorkerReleases = false, nil
+			case "worker":
+				step.Proposal.Challenge.Role = "agent"
+				plan.Items[0].Proposal = step.Proposal
+			case "multiple":
+				plan.Items = append(plan.Items, p.Items[0])
+				record.Steps = append(record.Steps, *step)
+			case "mismatch":
+				record.State = map[string]string{"running": "blocked", "blocked": "running"}[state]
+			case "preflight":
+				step.State = "preflight"
+			case "completed":
+				record.State = "completed"
+			case "proposal":
+				step.Proposal.Challenge.Nonce = domain.NewToken()
+			case "challenge":
+				step.ChallengeID = step.Proposal.Challenge.ID
+			case "message":
+				step.MessageID = domain.NewID("message")
+			case "permit":
+				step.PermitSHA256 = domain.Hash("permit")
+			case "result":
+				step.Result = &domain.UpgradeResult{}
+			}
+			if err := validateRolloutRecord(plan, record); err == nil {
+				t.Fatal("accepted inconsistent server drain", state, change)
+			}
+		}
+	}
 }
 
 func TestFounderUpgradeRolloutDisconnectUsesOneApprovalAndReadOnlyStatus(t *testing.T) {

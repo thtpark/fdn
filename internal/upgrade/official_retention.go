@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"filippo.io/age"
@@ -19,7 +20,7 @@ import (
 // An outgoing installer may predate worker retention. The activated receiver
 // gets a second chance only after Foundation has acknowledged its exact final
 // verification. This does not grant install authority or change agent mode.
-func (n *Native) retireAfterActivation(ctx context.Context, ack domain.UpgradePreflight) error {
+func (n *Native) retireAfterActivation(ctx context.Context, ack domain.UpgradePreflight, pin *rolloutKeeper) error {
 	p, result := n.Policy, ack.Result
 	if !p.retireWorkerRollbacks() {
 		return nil
@@ -87,7 +88,7 @@ func (n *Native) retireAfterActivation(ctx context.Context, ack domain.UpgradePr
 	if err != nil || !clear || fence != job.Fence {
 		return errors.Join(err, domain.Fail(domain.Conflict, "worker session changed before retention"))
 	}
-	return n.retireOfficialBackups(ctx, filepath.Join(p.StateDir, id), job)
+	return n.retireVerifiedRollbacks(ctx, filepath.Join(p.StateDir, id), job, pin, nil)
 }
 
 // retireOfficialBackups runs under upgrade.lock only after a successful worker
@@ -95,6 +96,10 @@ func (n *Native) retireAfterActivation(ctx context.Context, ack domain.UpgradePr
 // official upgrades produce these same records. A receipt from the paired
 // software bridge cannot authorize, or be retired by, this path.
 func (n *Native) retireOfficialBackups(ctx context.Context, directory string, job nativeJob) error {
+	return n.retireVerifiedRollbacks(ctx, directory, job, nil, nil)
+}
+
+func (n *Native) retireVerifiedRollbacks(ctx context.Context, directory string, job nativeJob, pin *rolloutKeeper, pressure *rollbackPressure) error {
 	p := n.Policy
 	if !p.retireWorkerRollbacks() {
 		return nil
@@ -162,6 +167,7 @@ func (n *Native) retireOfficialBackups(ctx context.Context, directory string, jo
 	if keep.digest == "" {
 		return domain.Fail(domain.Conflict, "current verified worker rollback is missing or inconsistent")
 	}
+	var candidates []backupCandidate
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -175,24 +181,51 @@ func (n *Native) retireOfficialBackups(ctx context.Context, directory string, jo
 			continue
 		}
 		old := plan.prove(dir, name)
+		if pressure != nil {
+			// An interrupted retirement is not free space for the current request.
+			if _, err := dir.Lstat(backupRetirementFile); !os.IsNotExist(err) {
+				old = backupCandidate{}
+			}
+		}
 		dir.Close()
-		if old.digest == "" {
-			continue
+		if old.digest != "" {
+			candidates = append(candidates, old)
+		}
+	}
+	trigger := permit
+	if pressure != nil {
+		trigger = pressure.permit
+		slices.SortFunc(candidates, oldestRollbackFirst)
+	}
+	for _, old := range candidates {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if pressure != nil && pressure.enough() {
+			return nil
 		}
 		// Avoid hashing the new archive at all if nothing can be retired.
-		if keep.file.Bytes == 0 && !verifyBackupArchive(ctx, plan.root, &keep) {
+		if keep.file.Bytes == 0 && !pin.reuse(info, keeper, ca, &keep) && !verifyBackupArchive(ctx, plan.root, &keep) {
 			return errors.Join(ctx.Err(), domain.Fail(domain.Conflict, "current worker rollback could not be verified"))
 		}
 		if !verifyBackupArchive(ctx, plan.root, &old) {
 			continue
 		}
-		dir, err = openBackupJob(root, name)
+		dir, err := openBackupJob(root, old.name)
 		if err != nil {
 			return err
 		}
 		check := func() error {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if pressure != nil {
+				if err := pressure.guard(); err != nil {
+					return err
+				}
+				if pressure.enough() {
+					return errRollbackSpaceRecovered
+				}
 			}
 			if err := protected(p.StateDir, uint32(os.Geteuid())); err != nil {
 				return err
@@ -212,10 +245,17 @@ func (n *Native) retireOfficialBackups(ctx context.Context, directory string, jo
 		}
 		receipt := backupRetirementReceipt{
 			Backup:          retiredBackup{JournalSHA256: old.jobSHA, ArchiveSHA256: old.digest, Archive: old.file},
-			TriggerPermitID: c.ID, TriggerPermitSHA: domain.Hash(permit.Signature),
+			TriggerPermitID: trigger.Proposal.Challenge.ID, TriggerPermitSHA: domain.Hash(trigger.Signature),
 		}
-		if err := errors.Join(pruneBackup(dir, old, receipt, check), dir.Close()); err != nil {
+		err = pruneBackup(dir, old, receipt, check)
+		if pressure != nil && errors.Is(err, errRollbackSpaceRecovered) {
+			return dir.Close()
+		}
+		if err := errors.Join(err, dir.Close()); err != nil {
 			return err
+		}
+		if pressure != nil && pressure.enough() {
+			return nil
 		}
 	}
 	return ctx.Err()
