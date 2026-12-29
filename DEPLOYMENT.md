@@ -150,9 +150,10 @@ from 0.3.93. Include the server and selected workers explicitly. Upgrade
 the local Founder CLI and identity service on the approving device and
 confirm that each independent receiver has loaded the new build.
 
-Server SQL17 adds indexes for maintenance reservations, preflights by
-target and execution queries. Local SQL1, the native message protocol and
-the protobuf payloads stay unchanged. **SQL16 binaries cannot open SQL17.**
+Server SQL17 indexes maintenance reservations, preflights by target, executing
+upgrades, active Founders and unleased permit hashes. Local SQL1, the native
+message protocol and the protobuf payloads stay unchanged. **SQL16 binaries
+cannot open SQL17.**
 Preserve the verified pre-upgrade encrypted rollback and its recovery key.
 A return to SQL16 requires a compatible pre-migration database.
 

@@ -3,13 +3,13 @@ package foundation
 import (
 	"context"
 	"fmt"
-	"github.com/thtpark/fdn/internal/database"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/thtpark/fdn/internal/database"
 	"github.com/thtpark/fdn/internal/domain"
 )
 
@@ -193,6 +193,12 @@ func TestAutomaticSQL17Migration(t *testing.T) {
 	if _, err = old.Exec(`INSERT INTO settings(key,value) VALUES ('non-json','ordinary text'),('upgrade-maintenance:old','{"state":"paused","proposals":[],"paused_modes":[]}'),('upgrade-preflight:old','{"state":"queued","request":{"target_id":"test","role":"agent"}}')`); err != nil {
 		t.Fatal(err)
 	}
+	// A legacy plan may have several workers sharing its first permit.
+	if _, err = old.Exec(`INSERT INTO settings(key,value) VALUES
+		('upgrade-rollout-unleased:a','shared'), ('upgrade-rollout-unleased:b','shared'),
+		('upgrade-rollout-unleased:c','independent'), ('other-scope','shared')`); err != nil {
+		t.Fatal(err)
+	}
 	if err = old.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +209,16 @@ func TestAutomaticSQL17Migration(t *testing.T) {
 	var count int
 	if err = current.QueryRow("SELECT COUNT(*) FROM settings WHERE key IN ('non-json','upgrade-maintenance:old','upgrade-preflight:old')").Scan(&count); err != nil || count != 3 {
 		t.Fatal(count, err)
+	}
+	result, err := current.Exec(consumeUnleased, "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 2 {
+		t.Fatal("expected both legacy markers", n, err)
+	}
+	if err = current.QueryRow("SELECT COUNT(*) FROM settings WHERE key IN ('other-scope','upgrade-rollout-unleased:c')").Scan(&count); err != nil || count != 2 {
+		t.Fatal("unrelated recovery state changed", count, err)
 	}
 	if err = database.Check(ctx, current); err != nil {
 		t.Fatal(err)

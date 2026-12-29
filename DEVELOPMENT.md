@@ -455,9 +455,10 @@ filesystem content store and durable exact-UID ACL reconciliation; SQL11 adds
 private unified-sharing selection; SQL12 adds internal software/Git/builds;
 SQL13 adds Messenger rooms; SQL14 adds credit usage ledgers; SQL15 adds
 recurring `task_occurrences` and retention indexes. SQL16 adds responsibilities
-and deduplicated task links. SQL17 adds indexes for target preflights,
-maintenance reservations and execution queries. Preserve SQL16 state and
-exercise both fresh and migrated databases. SQL16 binaries cannot open SQL17.
+and deduplicated task links. SQL17 indexes target preflights, maintenance
+reservations, executing upgrades, active Founders and unleased permit hashes.
+Preserve SQL16 state and exercise both fresh and migrated databases.
+SQL16 binaries cannot open SQL17.
 Run the responsibility suites across store, native
 message, worker, CLI and client layers. Use simulated providers and fixture
 GitHub metadata. No live API or inference account is required.
@@ -581,6 +582,11 @@ the acceptance run identifies the initiating PR, target branch and exact head;
 a successful same-head sibling PR cannot authorize publication. Packaging runs only
 for merged PRs into `release`, on the exact merge commit. Version changes must
 produce new immutable releases.
+
+Both unit jobs exercise the 1,000-worker lifecycle at normal speed and the
+100-worker case under race detection. The stress job repeats all 1,000 workers
+under race detection with a separate deadline. These tests simulate native
+receipts and measure server work. They do not time real backup or installation.
 
 The release jobs build all four binaries (`agent-cli`, `agent-service`,
 `agent-identity`, `fdn-service`) twice, compare hashes, create native archives

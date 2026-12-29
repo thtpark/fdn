@@ -7,9 +7,9 @@ for migrations.
 Native message protocol version is **2**. Server SQLite migration version is
 **17**. Local-worker SQLite remains **1**. Existing SQL5-SQL16 databases advance
 through ordered SQL17 after verified SQL10 filesystem materialization.
-SQL17 adds indexes for target preflights, maintenance reservations and
-execution lookups. SQL16 binaries cannot open SQL17. Earlier server-state
-formats below SQL5 remain unsupported.
+SQL17 indexes target preflights, maintenance reservations, executing upgrades,
+active Founders and unleased permit hashes. SQL16 binaries cannot open SQL17.
+Earlier server-state formats below SQL5 remain unsupported.
 Deploy the server first. Version 2 requires account-bound public-key admission
 and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from

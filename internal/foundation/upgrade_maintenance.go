@@ -279,8 +279,8 @@ func (s *Store) completeMaintenance(ctx context.Context, tx *sql.Tx, message dom
 		if message.Request.State == "failed" && message.Request.UpgradeResult == nil &&
 			len(record.PausedModes) != 0 && len(record.MessageIDs) > 0 && message.ID == record.MessageIDs[0] {
 			var count int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key GLOB ? AND value=?",
-				unleasedRollout+"*", domain.Hash(message.Request.Action.Upgrade.Signature)).Scan(&count); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE "+unleasedScope+" AND value=?",
+				domain.Hash(message.Request.Action.Upgrade.Signature)).Scan(&count); err != nil {
 				return err
 			}
 			if count > 0 && count == len(record.Proposals) {

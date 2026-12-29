@@ -10,13 +10,18 @@ import (
 
 const unleasedRollout = "upgrade-rollout-unleased:"
 
+// Keep the literal predicate identical to SQL17's partial index. Only the
+// permit digest varies, including for a single permit covering many workers.
+const unleasedScope = "key GLOB '" + unleasedRollout + "*'"
+const consumeUnleased = "DELETE FROM settings WHERE " + unleasedScope + " AND value=?"
+
 // Each target can belong to at most one recoverable plan. A new approval,
 // including an immediate permit, supersedes the old scope even if the worker
 // is still manual. A server upgrade covers the whole fleet.
 func supersedeRolloutRecovery(ctx context.Context, tx *sql.Tx, proposals []domain.UpgradeProposal) error {
 	for _, p := range proposals {
 		if p.Challenge.Role == "foundation" {
-			_, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key GLOB ?", unleasedRollout+"*")
+			_, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE "+unleasedScope)
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", unleasedRollout+p.Challenge.TargetID); err != nil {
@@ -89,7 +94,7 @@ func inheritRolloutPauses(ctx context.Context, tx *sql.Tx, previous string, next
 	}
 	// Consuming all single-use markers and recording the successor are one
 	// transaction. Any failure (including signing) rolls back both.
-	result, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key GLOB ? AND value=?", unleasedRollout+"*", old.PermitHashes[0])
+	result, err := tx.ExecContext(ctx, consumeUnleased, old.PermitHashes[0])
 	if err != nil {
 		return err
 	}

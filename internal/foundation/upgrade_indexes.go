@@ -14,6 +14,9 @@ const executingScope = `CASE WHEN json_extract(data,'$.request.action.upgrade.pr
  THEN recipient_id ELSE '' END`
 
 const upgradeIndexesSchema = `
+CREATE INDEX active_founders ON agents(id)
+ WHERE active=1 AND json_extract(data,'$.founder')=1 AND COALESCE(json_extract(data,'$.banned'),0)=0;
+CREATE INDEX upgrade_unleased_hash ON settings(value) WHERE ` + unleasedScope + `;
 CREATE INDEX upgrade_maintenance_scope ON settings(` + maintenanceScope + `)
  WHERE key GLOB 'upgrade-maintenance:*' AND json_extract(value,'$.state')='paused';
 CREATE INDEX upgrade_permit_scope ON settings(` + permitScope + `) WHERE key GLOB 'upgrade-permit:*';
