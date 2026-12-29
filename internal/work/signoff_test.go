@@ -80,7 +80,11 @@ func TestReadinessNotificationRouting(t *testing.T) {
 		}, nil},
 		{"external-project", func(r *signoffTransport) {
 			r.task.ProjectID, r.project.ID = "project_external", "project_external"
-		}, []string{founder, lead}},
+		}, []string{lead}},
+		{"active-recurring", func(r *signoffTransport) {
+			r.task.Repetitive = true
+			r.task.Recurrence = &domain.RecurrenceRule{Cadence: domain.CadenceDaily}
+		}, []string{lead}},
 		{"no-automatic-review", func(r *signoffTransport) {
 			r.task.Repetitive = true
 		}, []string{founder, lead}},

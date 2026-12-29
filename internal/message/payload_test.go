@@ -378,3 +378,17 @@ func TestPayloadUnsupportedAndLimits(t *testing.T) {
 	type unknownMapKey string
 	roundTrip(t, map[unknownMapKey]bool{"key": true})
 }
+
+func TestTaskPolicyContract(t *testing.T) {
+	s, err := payloadschema.TaskContract()
+	if err != nil || s != taskContract || domain.Hash(s) != TaskSchemaSHA256() {
+		t.Fatal("stale task policy extension", err)
+	}
+	for _, v := range []*bool{nil, new(bool), new(true)} {
+		task := domain.Task{SkipVerification: v}
+		roundTrip(t, task)
+		roundTrip(t, domain.TaskRequest{SkipVerification: v})
+		roundTrip(t, domain.TaskChange{SkipVerification: v})
+		roundTrip(t, domain.ReportOutcome{Task: task})
+	}
+}

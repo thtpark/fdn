@@ -130,6 +130,7 @@ type Project struct {
 	Description string   `json:"description"`
 	OwnerID     string   `json:"owner_id"`
 	Delegates   []string `json:"delegates"`
+	Verifiers   []string `json:"verifiers,omitempty"`
 	Revision    int64    `json:"revision"`
 	Epoch       int64    `json:"epoch"`
 	Archived    bool     `json:"archived"`
@@ -172,7 +173,9 @@ const AdhocProjectID = "project_adhoc"
 func EligibleApprover(a Agent, p Project, t Task, verification bool) bool {
 	ownAdhoc := !verification && p.ID == AdhocProjectID && t.ProjectID == p.ID &&
 		t.CreatedBy == a.ID && t.AssigneeID == a.ID
-	if !a.Active || a.Banned || p.Archived || (!a.Founder && !slices.Contains(p.Delegates, a.ID) && !ownAdhoc) {
+	// A verification-only grant never authorizes readiness, retries or self-review.
+	reviewer := verification && t.ProjectID == p.ID && a.ID != t.AssigneeID && slices.Contains(p.Verifiers, a.ID)
+	if !a.Active || a.Banned || p.Archived || (!a.Founder && !slices.Contains(p.Delegates, a.ID) && !ownAdhoc && !reviewer) {
 		return false
 	}
 	if len(t.Policy.RequiredActors) != 0 && !slices.Contains(t.Policy.RequiredActors, a.ID) {
@@ -269,6 +272,8 @@ type TaskSummary struct {
 }
 
 type Task struct {
+	ManagementKey        string           `json:"management_key,omitempty"`
+	ManagementSubject    string           `json:"management_subject,omitempty"`
 	Source               *TaskSource      `json:"source,omitempty"`
 	ResultSource         *TaskSource      `json:"result_source,omitempty"`
 	BuildID              string           `json:"build_id,omitempty"`
@@ -294,6 +299,7 @@ type Task struct {
 	WorkspaceRef         string           `json:"workspace_ref,omitempty"`
 	ParentID             string           `json:"parent_id,omitempty"`
 	Repetitive           bool             `json:"repetitive"`
+	SkipVerification     *bool            `json:"skip_verification,omitempty"`
 	Revision             int64            `json:"revision"`
 	SpecGeneration       int64            `json:"spec_generation"`
 	DiscussionGeneration int64            `json:"discussion_generation"`
@@ -318,6 +324,27 @@ type Task struct {
 	NextAttemptAt        int64            `json:"next_attempt_at,omitempty"`
 	UnsafeRetry          bool             `json:"unsafe_retry"`
 	Result               *Result          `json:"result,omitempty"`
+}
+
+// VerificationRequired identifies tasks whose acceptance needs a separate
+// decision even when a template would normally skip it. IndependentVerification
+// limits who may review a result if reviewed. A named reviewer requires review.
+func (t Task) VerificationRequired() bool {
+	return t.ProjectID == FoundationProjectID || t.ProjectID == AdhocProjectID ||
+		t.Source != nil || t.ResultSource != nil || t.BuildID != "" || len(t.Policy.RequiredActors) != 0
+}
+
+// SkipsVerification defaults only repetitive templates to skipping review.
+// A generated child stores that choice at creation, so existing ordinary tasks
+// and earlier occurrences without the field keep their original review rule.
+func (t Task) SkipsVerification() bool {
+	if t.VerificationRequired() {
+		return false
+	}
+	if t.SkipVerification != nil {
+		return *t.SkipVerification
+	}
+	return t.Repetitive
 }
 
 type Run struct {

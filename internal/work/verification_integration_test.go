@@ -58,13 +58,17 @@ func TestHostedVerificationBeforeReport(t *testing.T) {
 		{"external review", nil, "", "accept", "accept"},
 		{"no work ref", pinned, "", "accept", "accept"},
 		{"rework", source, "", "rework", "rework"},
+		{"verification only", nil, "", "rework", "rework"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPushFixture(t)
 			f.task.Status, f.task.AssigneeID, f.task.ResultSource = domain.Completed, "agent_author", tc.source
 			f.task.ActiveRun.Kind = domain.VerificationRun
 			f.task.Result = &domain.Result{RunID: "run_author", SpecGeneration: f.task.SpecGeneration}
-			launch := Launch{Phase: domain.VerificationRun, AgentID: f.me.ID, Project: &f.project, Task: &f.task}
+			if tc.name == "verification only" {
+				f.project.Verifiers, f.project.Delegates = []string{f.me.ID}, nil
+			}
+			launch := Launch{Phase: domain.VerificationRun, AgentID: f.me.ID, ExecutorAgent: &f.me, Project: &f.project, Task: &f.task}
 			reply := provider.Reply{Outcome: "reviewed", Decision: tc.decision, Summary: "Review complete", Evidence: []string{"Checked the fixture"}}
 			raw, err := json.Marshal(reply)
 			if err != nil {
@@ -126,7 +130,8 @@ func TestHostedVerificationBeforeReport(t *testing.T) {
 					t.Errorf("missing or unsafe pause explanation: %q", report.Summary)
 				}
 			}
-			if reports != 1 || report.Outcome != wantOutcome || report.Decision != tc.want || report.ApproveRework != (tc.want == "rework") ||
+			wantApproval := tc.want == "rework" && tc.name != "verification only"
+			if reports != 1 || report.Outcome != wantOutcome || report.Decision != tc.want || report.ApproveRework != wantApproval ||
 				report.SafeToRetry || report.RunID != j.RunID || report.ResultGeneration != f.task.ResultGeneration || report.OperationID != j.ID+".report" {
 				t.Fatalf("unexpected verification report (%d calls): %+v", reports, report)
 			}

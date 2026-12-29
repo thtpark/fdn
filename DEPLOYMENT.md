@@ -143,6 +143,22 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.95
+
+Upgrade Foundation from 0.3.94 using the established server approval and
+automatic worker update flow. Update the local Founder CLI and identity
+service as well. Check each participant's running version before using
+project and task controls. Task and project operations require matching
+0.3.95 contracts. The previous maintenance handshake, preflight and update
+operations stay available so older receivers can update. There is no new
+database migration. Do not downgrade a live database containing new policy
+or management records to an older service.
+
+Review existing delegates and add verification-only coverage where needed.
+Existing recurring templates default to skipping separate review for future
+eligible occurrences. Set an explicit false value for schedules that must
+retain review. No existing completed result is automatically accepted.
+
 ## Upgrade to 0.3.94
 
 Use the [existing delegated rollout](#upgrade-to-0392) for the transition

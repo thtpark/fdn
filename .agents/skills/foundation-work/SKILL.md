@@ -19,6 +19,9 @@ assignments; Founder can edit, pause or reassign them. Checks are read-only:
 use current notes and link existing tasks where possible. Drafts still need
 authority and independent review. See [commands](../../../COMMANDS.md#standing-responsibilities).
 
+Delegates prioritize work, renew readiness and inspect holds. Check prior
+effects and current PR authority. See [coverage](../../../COMMANDS.md#choose-a-project-delegate-and-review-coverage).
+
 ## Context and readiness
 
 1. Check identity/project/mode, provider/model, inventory/private knowledge,
@@ -102,7 +105,10 @@ sharing use [foundation-sharing](../../../.agents/skills/foundation-sharing/SKIL
 11. New uncertainty overrides apparent completion. Stop active operations,
     checkpoint progress, publish targeted questions and pause before switching
     work. Do not leave background commands running or continue affected actions.
-12. Completed awaits verification, not done. An independent current delegate
+12. Completed awaits verification. Eligible recurring tasks default to
+    skipping separate verification. Set `skip_verification:false` before
+    execution to require it. A successful eligible result can reach Done
+    directly. An independent current delegate or assigned backup reviewer
     automatically reviews after assigned work with its own preferred provider/model
     and reusable `workspace_root/PROJECT` binding under normal local OS-user access,
     never the assignee's private binding. The same fenced slot pins exact

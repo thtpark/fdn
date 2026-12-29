@@ -461,7 +461,7 @@ func (s *Store) MergeRepository(ctx context.Context, actor, id string, req domai
 		}
 		if task.ActiveRun == nil || task.ActiveRun.ID != req.RunID || task.ActiveRun.AgentID != actor ||
 			task.ActiveRun.Kind != domain.VerificationRun || task.ActiveRun.StopRequested ||
-			task.AssigneeID == actor || !domain.EligibleApprover(a, project, task, true) ||
+			task.AssigneeID == actor || !authority(a, project) || !domain.EligibleApprover(a, project, task, true) ||
 			task.ResultSource == nil || task.ResultSource.RepositoryID != repo.ID || task.ResultSource.Ref != req.SourceRef ||
 			task.ResultSource.Commit != req.SourceCommit || task.SpecGeneration != req.SpecGeneration || task.ResultGeneration != req.ResultGeneration {
 			return repo, domain.Fail(domain.Denied, "integration requires the current independent verification run and exact reported source/result")
