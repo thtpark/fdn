@@ -143,6 +143,39 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.94
+
+Use the [existing delegated rollout](#upgrade-to-0392) for the transition
+from 0.3.93. Include the server and selected workers explicitly. Upgrade
+the local Founder CLI and identity service on the approving device and
+confirm that each independent receiver has loaded the new build.
+
+Server SQL17 adds indexes for maintenance reservations, preflights by
+target and execution queries. Local SQL1, the native message protocol and
+the protobuf payloads stay unchanged. **SQL16 binaries cannot open SQL17.**
+Preserve the verified pre-upgrade encrypted rollback and its recovery key.
+A return to SQL16 requires a compatible pre-migration database.
+
+For later releases a manual Founder can [approve automatic worker updates](COMMANDS.md#let-workers-request-the-verified-release)
+with a single server target. Plan for fleet-wide quiescence during server
+cutover. While the server step is `waiting`, new task starts are held.
+Running tasks and sessions can finish with agent modes unchanged. The
+monitor checks every 15 seconds. The original server challenge has a
+maximum lifetime of 15 minutes and must retain 30 seconds for the start
+lease. Foundation never renews that challenge. An expired wait releases
+the hold and leaves the server step blocked for inspection.
+
+When the system is quiet, Foundation applies the temporary cutover pauses
+and issues the signed request. Once the new server verifies and releases
+the temporary pauses, each eligible AI worker can claim its own matching
+package while idle.
+The original server window bounds the server start. Worker discovery
+continues for this exact live release while the approving authority stays
+current, including for later enrollees. Keep the independent receivers
+running and retain the original Founder key for worker rollback archives.
+Use `upgrade status --input PLAN` for the server and `upgrade fleet` for
+worker counts. A completed server step alone cannot confirm worker success.
+
 ## Independent worker updates
 
 Upgrade an older server with the existing delegated procedure. Once the

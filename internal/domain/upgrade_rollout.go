@@ -2,6 +2,10 @@ package domain
 
 import "regexp"
 
+func ValidUpgradePlatform(platform string) bool {
+	return platform == "linux-amd64" || platform == "linux-arm64" || platform == "darwin-arm64"
+}
+
 var rolloutID = regexp.MustCompile(`^upgrade_[0-9a-f]{32}$`)
 
 // ValidUpgradeRolloutID accepts only a generated plan ID, including on reads.

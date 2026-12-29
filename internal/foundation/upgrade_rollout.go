@@ -14,6 +14,9 @@ import (
 // The immutable Founder scope is separate from the resolved proposals in the
 // maintenance journal. A target may return a new challenge, never a new scope.
 type rolloutIntent struct {
+	DrainUntil        int64                   `json:",omitempty"`
+	AutomaticPackages []domain.UpgradeRelease `json:",omitempty"`
+	ChannelID         string                  `json:",omitempty"`
 	Request           domain.UpgradeRolloutRequest
 	BindingID         string
 	BindingGeneration int64
@@ -52,6 +55,15 @@ func (r *rolloutIntent) expires() int64 { return r.CreatedAt + r.Request.WindowS
 func (r *rolloutIntent) current(ctx context.Context, q queryer, m domain.UpgradeMaintenance) (domain.Agent, error) {
 	if m.State != "paused" {
 		return domain.Agent{}, domain.Fail(domain.Conflict, "upgrade rollout is no longer active")
+	}
+	if r.ChannelID != "" {
+		live, err := loadAutomatic(ctx, q)
+		if err != nil {
+			return domain.Agent{}, err
+		}
+		if live == nil || live.ID != r.ChannelID || len(m.Proposals) != 1 || !slices.Contains(live.Packages, m.Proposals[0].Release) || live.BackupRecipient != m.Proposals[0].BackupRecipient {
+			return domain.Agent{}, domain.Fail(domain.Denied, "the verified Foundation release changed")
+		}
 	}
 	return r.authority(ctx, q, m)
 }
@@ -131,9 +143,12 @@ func (s *Store) RecoverUpgradeRollout(ctx context.Context, actor, previous strin
 
 func (s *Store) startRollout(ctx context.Context, actor, previous string, req domain.UpgradeRolloutRequest, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradeRollout, error) {
 	operation := req.ID + ".rollout"
+	automatic := previous == "" && req.OperationID == req.ID+".automatic"
 	follow := previous == "" && req.OperationID == req.ID+".follow"
 	if previous != "" {
 		operation = req.ID + ".recover." + previous
+	} else if automatic {
+		operation = req.ID + ".automatic"
 	} else if follow {
 		operation = req.ID + ".follow"
 	}
@@ -145,11 +160,19 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 		if !founder.Founder || founder.Mode != "manual" {
 			return zero, domain.Fail(domain.Denied, "only a manual Founder may approve an upgrade rollout")
 		}
+		var packages []domain.UpgradeRelease
+		if automatic {
+			var err error
+			packages, err = splitAutomatic(&req)
+			if err != nil {
+				return zero, err
+			}
+		}
 		if !domain.ValidUpgradeRolloutID(req.ID) || req.ExpectedRevision != 0 ||
 			req.WindowSeconds < 900 || req.WindowSeconds > 86400 || len(req.Proposals) == 0 || len(req.Proposals) > 32 || len(req.PreflightIDs) != len(req.Proposals) {
 			return zero, domain.Fail(domain.Invalid, "rollout requires an exact plan, 1-32 matching target preflights and a 15-minute to 24-hour window")
 		}
-		r := rolloutIntent{Request: req, BindingID: actor, CreatedAt: s.timestamp(), Revisions: map[string]int64{actor: founder.Revision}}
+		r := rolloutIntent{AutomaticPackages: packages, Request: req, BindingID: actor, CreatedAt: s.timestamp(), Revisions: map[string]int64{actor: founder.Revision}}
 		if cert, ok := ctx.Value(identityFenceKey{}).(domain.CertificateIdentity); ok {
 			r.BindingID = cert.BindingID()
 		}
@@ -179,7 +202,19 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 		if err := reserveUpgradeScope(ctx, tx, req.Proposals, true, r.CreatedAt); err != nil {
 			return zero, err
 		}
-		m, err := s.pauseUpgradeMaintenance(ctx, tx, founder, domain.UpgradeMaintenanceRequest{ID: req.ID, Proposals: slices.Clone(req.Proposals)})
+		if automatic {
+			if sign == nil {
+				return zero, domain.Fail(domain.Prerequisite, "rollout authorization signer unavailable")
+			}
+			busy, err := serverBusy(ctx, tx, r.CreatedAt)
+			if err != nil {
+				return zero, err
+			}
+			if busy {
+				r.DrainUntil = min(req.Proposals[0].Challenge.ExpiresAt, r.expires()) - 30
+			}
+		}
+		m, err := s.stageMaintenance(ctx, tx, founder, domain.UpgradeMaintenanceRequest{ID: req.ID, Proposals: slices.Clone(req.Proposals)}, r.DrainUntil != 0)
 		if err != nil {
 			return zero, err
 		}
@@ -188,22 +223,24 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 				return zero, err
 			}
 		}
-		if err := supersedeRolloutRecovery(ctx, tx, m.Proposals); err != nil {
-			return zero, err
-		}
-		for _, a := range m.PausedModes {
-			r.Revisions[a.AgentID] = a.Revision
-		}
-		for _, p := range m.Proposals {
-			if err := upgradeQuiescent(ctx, tx, p.Challenge, r.CreatedAt); err != nil {
+		if r.DrainUntil == 0 {
+			if err := supersedeRolloutRecovery(ctx, tx, m.Proposals); err != nil {
 				return zero, err
 			}
-			if p.Challenge.Role == "agent" {
-				a, err := activeIdentitySubject(ctx, tx, p.Challenge.TargetID)
-				if err != nil {
+			for _, a := range m.PausedModes {
+				r.Revisions[a.AgentID] = a.Revision
+			}
+			for _, p := range m.Proposals {
+				if err := upgradeQuiescent(ctx, tx, p.Challenge, r.CreatedAt); err != nil {
 					return zero, err
 				}
-				r.Revisions[a.ID] = a.Revision
+				if p.Challenge.Role == "agent" {
+					a, err := activeIdentitySubject(ctx, tx, p.Challenge.TargetID)
+					if err != nil {
+						return zero, err
+					}
+					r.Revisions[a.ID] = a.Revision
+				}
 			}
 		}
 		// Older agents have no marker until their first mode request. Seed
@@ -233,7 +270,11 @@ func (s *Store) startRollout(ctx context.Context, actor, previous string, req do
 		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", rolloutPrefix+m.ID, string(raw)); err != nil {
 			return zero, err
 		}
-		if err = s.dispatchRollout(ctx, tx, founder, m, 0, sign); err != nil {
+		if r.DrainUntil != 0 {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", drainKey, m.ID); err != nil {
+				return zero, err
+			}
+		} else if err = s.dispatchRollout(ctx, tx, founder, m, 0, sign); err != nil {
 			return zero, err
 		}
 		return rolloutView(ctx, tx, actor, m.ID, s.timestamp())
@@ -259,9 +300,15 @@ func (s *Store) dispatchRollout(ctx context.Context, tx *sql.Tx, founder domain.
 			}
 		}
 	}
+	origin, body := "human", "Founder approved Foundation "+p.Release.Version+" in rollout "+m.ID+". Verify the signed request, local policy and current safety before installation."
+	if r, err := loadRollout(ctx, tx, m.ID); err != nil {
+		return err
+	} else if r != nil && r.ChannelID != "" {
+		origin, body = "service", "Worker claimed verified Foundation "+p.Release.Version+" for local installation."
+	}
 	_, err = s.sendMessage(ctx, tx, founder, domain.MessageRequest{
-		RecipientID: p.Challenge.TargetID, Origin: "human", Kind: "request", ResponseRequest: true,
-		Body:    "Founder approved Foundation " + p.Release.Version + " in rollout " + m.ID + ". Verify the signed request, local policy and current safety before installation.",
+		RecipientID: p.Challenge.TargetID, Origin: origin, Kind: "request", ResponseRequest: true,
+		Body:    body,
 		Request: &domain.MessageAction{Kind: "upgrade", Upgrade: &permit, Dependencies: slices.Clone(m.MessageIDs[:i])},
 	})
 	return err
@@ -304,7 +351,7 @@ func (s *Store) nextRolloutChallenge(ctx context.Context, tx *sql.Tx, m domain.U
 	if err := upgrade.ValidatePreflight(request); err != nil {
 		return s.blockRollout(ctx, tx, m, previous, err)
 	}
-	control, err := s.queueUpgradePreflight(ctx, tx, founder, r.BindingID, request, s.timestamp())
+	control, err := s.queueUpgradePreflight(ctx, tx, founder, r.BindingID, request, s.timestamp(), false)
 	if err != nil {
 		return s.blockRollout(ctx, tx, m, previous, err)
 	}

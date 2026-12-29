@@ -36,7 +36,7 @@ func (n *Native) ControlStep(ctx context.Context) (bool, error) {
 	if handled || err != nil {
 		return handled, err
 	}
-	handled, err = n.preflightStep(ctx, n.retireAfterActivation)
+	handled, err = n.preflightStep(ctx, n.retireAfterActivation, nil)
 	if handled || err != nil {
 		return handled, err
 	}
@@ -44,24 +44,27 @@ func (n *Native) ControlStep(ctx context.Context) (bool, error) {
 }
 
 func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
-	return n.preflightStep(ctx, nil)
+	return n.preflightStep(ctx, nil, nil)
 }
 
-func (n *Native) preflightStep(ctx context.Context, afterAck func(context.Context, domain.UpgradePreflight, *rolloutKeeper) error) (bool, error) {
+func (n *Native) preflightStep(ctx context.Context, afterAck func(context.Context, domain.UpgradePreflight, *rolloutKeeper) error, polled *domain.MessageWorkerReply) (bool, error) {
 	if n.Mailbox == nil {
 		return false, domain.Fail(domain.Prerequisite, "native preflight inbox is not configured")
 	}
 	path := filepath.Join(n.Policy.StateDir, "preflight-inflight.json")
 	var progress nativePreflightProgress
 	if err := config.Read(path, &progress); os.IsNotExist(err) {
-		inbox, err := n.Mailbox(ctx, domain.MessageWorkerCommand{Preflight: true})
-		if err != nil {
-			return false, err
+		if polled == nil {
+			inbox, err := n.Mailbox(ctx, domain.MessageWorkerCommand{Preflight: true})
+			if err != nil {
+				return false, err
+			}
+			polled = &inbox
 		}
-		if len(inbox.Preflights) == 0 {
+		if len(polled.Preflights) == 0 {
 			return false, nil
 		}
-		progress.Request = inbox.Preflights[0]
+		progress.Request = polled.Preflights[0]
 	} else if err != nil {
 		return false, err
 	}

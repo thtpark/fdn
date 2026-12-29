@@ -35,7 +35,7 @@ func inheritRolloutPauses(ctx context.Context, tx *sql.Tx, previous string, next
 	if err != nil {
 		return err
 	}
-	if prior == nil || prior.ParentID != "" || next.BindingID != prior.BindingID || next.BindingGeneration != prior.BindingGeneration || len(m.PausedModes) != 0 {
+	if prior == nil || prior.ParentID != "" || prior.ChannelID != "" || next.BindingID != prior.BindingID || next.BindingGeneration != prior.BindingGeneration || len(m.PausedModes) != 0 {
 		return refuse
 	}
 	if len(prior.Followers) != 0 {

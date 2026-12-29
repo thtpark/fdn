@@ -18,6 +18,12 @@ import (
 
 func (a *app) messageWorker(ctx context.Context, r *resources, args []string) (any, error) {
 	a.nativeOutput = true
+	if len(args) == 1 && args[0] == "poll" {
+		return nil, a.pollMaintenance(ctx, r)
+	}
+	if len(args) == 1 && args[0] == "claim" {
+		return nil, a.claimMaintenance(ctx, r)
+	}
 	if err := requireArgs(args, 0); err != nil {
 		return nil, err
 	}
@@ -99,5 +105,8 @@ func (a *app) requestWorker(ctx context.Context, args []string) (any, error) {
 	}
 	defer lock.Close()
 	native := upgrade.NewNative(policy)
+	if !*once && policy.Role == "agent" {
+		return a.runReceiver(ctx, native, false, native.WorkerStep, true)
+	}
 	return a.runMaintenanceReceiver(ctx, native, *once, native.ControlStep)
 }

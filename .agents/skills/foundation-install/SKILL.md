@@ -5,6 +5,10 @@ description: "Use when installing Foundation, agents, new internal tools or adop
 
 # Install or upgrade Foundation
 
+For 0.3.94, follow the [server and receiver upgrade](../../../DEPLOYMENT.md#upgrade-to-0394)
+before using automatic worker updates. Server SQL17 adds indexes. SQL16
+binaries cannot open SQL17. Retain the encrypted pre-migration rollback and key.
+
 For 0.3.86, read [Responsibilities upgrade](../../../DEPLOYMENT.md#responsibilities-upgrade)
 before activation. SQL16 and the new native payload require coordinated
 preparation of all paired services before the server switches.
@@ -135,6 +139,15 @@ commands.
    may add `--rollout-window 4h` to one Foundation-routed apply. Keep the plan
    and recovery key. Use read-only status after a disconnect. Never replay
    apply or extend an earlier permit.
+   With 0.3.94 or newer on the server, approving device and supervised
+   receivers, check `autonomous_workers_supported` before offering
+   `--automatic-workers`. Plan only the Foundation server and use
+   `--rollout-window 4h --automatic-workers` on apply. This authorizes
+   eligible AI workers, including later enrollees, to request that exact
+   verified release beyond the server start window while Founder authority
+   stays current. Retain the plan and key. Check `upgrade status --input PLAN`
+   for server verification and `upgrade fleet` for worker counts. The
+   Founder's local installation remains a separate step.
    A compatible Founder can add `--follow-server` to a server-first plan
    with enrolled AI workers. After server verification, check the original
    plan for each worker's independent installation and verification.
@@ -188,7 +201,8 @@ commands.
    `/var/lib/fdn-files`, 0711). Provision it outside private state with traversable
    ancestors, sandbox write access and an exact native `backup_paths` entry
    before cutover. No private HOME/state permissions may be weakened.
-   Current server SQL16 adds responsibilities after SQL15 recurring tasks,
+   Current server SQL17 adds maintenance and execution indexes after SQL16
+   responsibilities, SQL15 recurring tasks,
    SQL14 credit ledgers, SQL13 Messenger and SQL12 internal software.
    SQL11 adds private sharing selection while retaining SQL10
    file storage, SQL9 publications/file metadata and

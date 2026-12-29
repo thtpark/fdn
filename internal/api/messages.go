@@ -326,6 +326,9 @@ func validateMessageRequest(request message.Request, spec *messageOperation) (*o
 		return nil, domain.Fail(domain.Invalid, "invalid operation target")
 	}
 	_, pattern, _ := strings.Cut(spec.pattern, " ")
+	if pattern == "/v1/upgrades/current/{id}" && !domain.ValidUpgradePlatform(request.Target) {
+		return nil, domain.Fail(domain.Invalid, "unsupported worker platform")
+	}
 	if strings.Contains(pattern, "{id}") != (request.Target != "") {
 		return nil, domain.Fail(domain.Invalid, "operation target does not match its contract")
 	}

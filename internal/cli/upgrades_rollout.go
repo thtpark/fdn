@@ -33,6 +33,16 @@ func (w *rolloutWindow) Set(text string) error {
 // Reconstruct only the immutable, public part of the retained plan. No private
 // key, local file name or operator route belongs in the Foundation request.
 func rolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
+	req, err := primaryRolloutRequest(plan)
+	if err == nil && plan.AutomaticWorkers {
+		err = appendWorkerReleases(&req, plan.WorkerReleases)
+	}
+	return req, err
+}
+
+// The only installation in an automatic rollout is the server. Validate
+// its original target and approval independently from the package list.
+func primaryRolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
 	req := domain.UpgradeRolloutRequest{
 		Command: domain.Command{OperationID: plan.ID + ".rollout"}, ID: plan.ID, WindowSeconds: plan.RolloutWindowSeconds,
 	}
@@ -42,7 +52,17 @@ func rolloutRequest(plan upgrade.Plan) (domain.UpgradeRolloutRequest, error) {
 		len(plan.Items) == 0 || len(plan.Items) > 32 {
 		return req, domain.Fail(domain.Invalid, "a delegated rollout requires a complete Foundation-routed plan and a bounded window")
 	}
-	if plan.FollowServer {
+	if !plan.AutomaticWorkers && plan.WorkerReleases != nil {
+		return req, domain.Fail(domain.Conflict, "worker packages require an explicit automatic approval")
+	}
+	if plan.AutomaticWorkers {
+		server := plan.Items[0].Proposal
+		if plan.RecoveryRolloutID != "" || plan.FollowServer || len(plan.Items) != 1 || server.Challenge.Role != "foundation" ||
+			!upgrade.SupportsFollowServer(server.Challenge.CurrentVersion) || !upgrade.SupportsFollowServer(server.Release.Version) {
+			return req, domain.Fail(domain.Invalid, "automatic worker updates require a single compatible Foundation server plan")
+		}
+		req.OperationID = plan.ID + ".automatic"
+	} else if plan.FollowServer {
 		server := plan.Items[0].Proposal.Challenge
 		if plan.RecoveryRolloutID != "" || len(plan.Items) < 2 || server.Role != "foundation" || !upgrade.SupportsFollowServer(server.CurrentVersion) {
 			return req, domain.Fail(domain.Invalid, "following Foundation requires a compatible server-first plan and at least one AI worker")
@@ -102,7 +122,7 @@ func recoverySource(ctx context.Context, client *api.Client, authority domain.Up
 	if err := config.Read(path, &prior); err != nil {
 		return "", err
 	}
-	if prior.State != "rollout-accepted" && prior.State != "rollout-submitting" ||
+	if prior.AutomaticWorkers || fresh.AutomaticWorkers || prior.State != "rollout-accepted" && prior.State != "rollout-submitting" ||
 		prior.RecoveryKey != path+".agekey" || prior.InstanceID != fresh.InstanceID || prior.FounderID != fresh.FounderID ||
 		prior.ID == fresh.ID || prior.OperationID == fresh.OperationID || prior.BackupRecipient == fresh.BackupRecipient ||
 		!prior.FollowServer && len(prior.Items) != len(fresh.Items) {
@@ -205,7 +225,7 @@ func submitRollout(ctx context.Context, client *api.Client, authority domain.Upg
 		plan.RecoveryRolloutID = previous
 		endpoint = api.Path("upgrades", "rollouts", previous, "recover")
 	}
-	req, err := rolloutRequest(plan)
+	req, err := primaryRolloutRequest(plan)
 	if err != nil {
 		return nil, err
 	}
@@ -241,6 +261,18 @@ func submitRollout(ctx context.Context, client *api.Client, authority domain.Upg
 		}
 		if release != p.Release {
 			return nil, domain.Fail(domain.Conflict, "planned release differs from its published source or package")
+		}
+	}
+	if plan.AutomaticWorkers {
+		if plan.WorkerReleases != nil {
+			return nil, domain.Fail(domain.Conflict, "automatic approval requires a fresh server-only plan")
+		}
+		plan.WorkerReleases, err = publishedWorkerReleases(ctx, catalog, req.Proposals[0].Release)
+		if err != nil {
+			return nil, err
+		}
+		if err := appendWorkerReleases(&req, plan.WorkerReleases); err != nil {
+			return nil, err
 		}
 	}
 	// Persist intent before the only mutating call. After a lost reply the
@@ -313,7 +345,11 @@ func validateRolloutRecord(plan upgrade.Plan, record domain.UpgradeRollout) erro
 		}
 	}
 	for i, step := range record.Steps {
-		if step.Proposal != plan.Items[i].Proposal || i == 0 && step.ChallengeID != step.Proposal.Challenge.ID {
+		// During a server drain the original challenge remains in the
+		// approved proposal. Dispatch IDs appear only after work finishes.
+		drain := plan.AutomaticWorkers && len(plan.Items) == 1 && step.Proposal.Challenge.Role == "foundation" && step.Result == nil &&
+			(record.State == "running" && step.State == "waiting" || record.State == "blocked" && step.State == "blocked")
+		if step.Proposal != plan.Items[i].Proposal || i == 0 && !drain && step.ChallengeID != step.Proposal.Challenge.ID {
 			return domain.Fail(domain.Conflict, "rollout target or approved release changed")
 		}
 		if plan.FollowServer {

@@ -231,6 +231,10 @@ func (n *Native) recoverMessageReceipt(ctx context.Context, permit domain.Upgrad
 // MessageStep runs in the separately provisioned native maintenance service,
 // never as a child of the identity/runner units it must stop.
 func (n *Native) MessageStep(ctx context.Context) (bool, error) {
+	return n.messageStep(ctx, nil)
+}
+
+func (n *Native) messageStep(ctx context.Context, polled *domain.MessageWorkerReply) (bool, error) {
 	if n.Mailbox == nil {
 		return false, domain.Fail(domain.Prerequisite, "native request inbox transport is not configured")
 	}
@@ -238,11 +242,14 @@ func (n *Native) MessageStep(ctx context.Context) (bool, error) {
 	resuming := true
 	if err := config.Read(filepath.Join(n.Policy.StateDir, "message-inflight.json"), &progress); os.IsNotExist(err) {
 		resuming = false
-		inbox, err := n.Mailbox(ctx, domain.MessageWorkerCommand{})
-		if err != nil {
-			return false, err
+		if polled == nil {
+			inbox, err := n.Mailbox(ctx, domain.MessageWorkerCommand{})
+			if err != nil {
+				return false, err
+			}
+			polled = &inbox
 		}
-		for _, request := range inbox.Messages {
+		for _, request := range polled.Messages {
 			if request.Request != nil && request.Request.Action.Kind == "upgrade" {
 				progress.Message = request
 				break
@@ -260,6 +267,13 @@ func (n *Native) MessageStep(ctx context.Context) (bool, error) {
 	permit := progress.Request.Action.Upgrade
 	if permit.Proposal.Challenge.TargetID != n.Policy.TargetID || progress.RecipientID != n.Policy.TargetID {
 		return false, domain.Fail(domain.Denied, "maintenance request is addressed to another fixed native policy")
+	}
+	// A private request can arrive even if the claim response was lost.
+	// Its durable decision now owns reconciliation, including any failure.
+	if n.workerClaim.OperationID != "" && n.workerClaim.Proposal.Challenge == permit.Proposal.Challenge &&
+		n.workerClaim.Proposal.Release == permit.Proposal.Release {
+		n.claimedRelease = permit.Proposal.Release
+		n.workerClaim = domain.UpgradeAuthorizationRequest{}
 	}
 	if progress.PendingReport != nil {
 		if err := n.deliverNativeMessage(ctx, &progress); err != nil {

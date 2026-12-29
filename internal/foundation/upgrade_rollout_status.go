@@ -58,6 +58,22 @@ func readRolloutView(ctx context.Context, q queryer, actor, id string, now int64
 	if m.State == "paused" {
 		view.State = "running"
 	}
+	if r.DrainUntil != 0 {
+		if len(m.Proposals) != 1 || len(r.AutomaticPackages) != 3 || m.MessageIDs[0] != "" || m.PermitHashes[0] != "" {
+			return view, domain.Fail(domain.Internal, "inconsistent server drain")
+		}
+		state := "waiting"
+		if now > r.DrainUntil && view.State == "running" {
+			view.State, view.Reason = "blocked", drainExpired
+		}
+		if view.State == "blocked" {
+			state = "blocked"
+		} else {
+			view.Reason = drainWaiting
+		}
+		view.Steps[0] = domain.UpgradeRolloutStep{Proposal: r.Request.Proposals[0], State: state, Reason: view.Reason}
+		return view, nil
+	}
 	if len(r.VerificationIDs) > 0 {
 		if len(r.VerificationIDs) != len(m.MessageIDs) {
 			return view, domain.Fail(domain.Internal, "incomplete final verification records")

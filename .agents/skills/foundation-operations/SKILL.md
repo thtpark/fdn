@@ -229,6 +229,14 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
      An explicitly approved `--rollout-window` delegates a Foundation-routed
      sequence to the server. Check the original plan with `upgrade status`
      after a lost reply. Preserve blocked pauses for Founder reconciliation.
+     With `--automatic-workers`, the original plan covers only Foundation.
+     After final server verification, eligible idle AI workers request the
+     approved package themselves. This includes later enrollees while the
+     same server release and Founder authority remain current. The server
+     window bounds the server start. Each claim has its own short permit.
+     Inspect `upgrade status --input PLAN` for the server and `upgrade fleet`
+     for worker counts. Read the original private request for a blocked
+     worker. Preserve its receipts and pause. Never replay a failed claim.
      With `--follow-server`, workers proceed independently after the server
      verifies. Inspect each step while the group is running. For one worker
      blocked by capacity before a lease, wait for verified peers and use

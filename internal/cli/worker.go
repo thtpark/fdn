@@ -20,9 +20,10 @@ import (
 )
 
 type resources struct {
-	config config.Worker
-	state  *local.State
-	client *api.Client
+	config           config.Worker
+	state            *local.State
+	client           *api.Client
+	autonomousWorker bool
 }
 
 func (r *resources) close() error {
@@ -106,6 +107,7 @@ func (r *resources) authenticate(ctx context.Context) error {
 	if me.ID != credential.AgentID {
 		return domain.Fail(domain.Denied, "local identity service does not match the enrolled worker; never borrow another identity")
 	}
+	r.autonomousWorker = me.Active && !me.Banned && !me.Founder && me.Mode == "ai"
 	return nil
 }
 

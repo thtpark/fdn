@@ -49,9 +49,20 @@ func activeMaintenance(ctx context.Context, q queryer, m domain.UpgradeMaintenan
 // Legacy submissions keep their existing semantics against each other.
 func reserveUpgradeScope(ctx context.Context, tx queryer, proposals []domain.UpgradeProposal, staged bool, now int64) error {
 	busy := domain.Fail(domain.Conflict, "another active maintenance request covers this upgrade target")
+	scope, permit, executing := "", "", ""
+	args := []any{staged}
+	permitArgs, executingArgs := []any{now}, []any{}
+	if len(proposals) == 1 && proposals[0].Challenge.Role == "agent" {
+		id := proposals[0].Challenge.TargetID
+		scope = " AND " + maintenanceScope + " IN ('',?)"
+		permit = " AND " + permitScope + " IN ('',?)"
+		executing = " AND " + executingScope + " IN ('',?)"
+		args = append(args, id)
+		permitArgs, executingArgs = append(permitArgs, id), []any{id}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT m.value FROM settings m
 		WHERE m.key GLOB 'upgrade-maintenance:*' AND json_extract(m.value,'$.state')='paused'
-		AND (? OR EXISTS (SELECT 1 FROM settings r WHERE r.key='upgrade-rollout:'||json_extract(m.value,'$.id')))`, staged)
+		AND (? OR EXISTS (SELECT 1 FROM settings r WHERE r.key='upgrade-rollout:'||json_extract(m.value,'$.id')))`+scope, args...)
 	if err != nil {
 		return err
 	}
@@ -83,9 +94,9 @@ func reserveUpgradeScope(ctx context.Context, tx queryer, proposals []domain.Upg
 		WHERE p.key GLOB 'upgrade-permit:*'
 		AND NOT EXISTS (SELECT 1 FROM settings b JOIN settings r ON r.key='upgrade-rollout:'||b.value
 			WHERE b.key='upgrade-maintenance-permit:'||substr(p.key,length('upgrade-permit:')+1))
-		AND min(json_extract(value,'$.expires_at'),json_extract(value,'$.proposal.challenge.expires_at'))+30>?
+		AND min(json_extract(value,'$.expires_at'),json_extract(value,'$.proposal.challenge.expires_at'))+30>?`+permit+`
 		UNION ALL SELECT json_extract(data,'$.request.action.upgrade') FROM messages
-		WHERE json_extract(data,'$.request.state')='executing' AND json_extract(data,'$.request.action.kind')='upgrade'`, now)
+		WHERE json_extract(data,'$.request.state')='executing' AND json_extract(data,'$.request.action.kind')='upgrade'`+executing, append(permitArgs, executingArgs...)...)
 	if err != nil {
 		return err
 	}

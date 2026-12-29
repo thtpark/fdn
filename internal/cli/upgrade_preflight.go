@@ -138,7 +138,7 @@ func (a *app) planUpgradeViaFoundation(ctx context.Context, r *resources, author
 		}
 	} else if err != nil {
 		return nil, err
-	} else if plan.Version != 2 || plan.State != "planning" || plan.OperationID != a.operation ||
+	} else if plan.Version != 2 || plan.State != "planning" || plan.OperationID != a.operation || plan.AutomaticWorkers || plan.WorkerReleases != nil ||
 		plan.InstanceID != authority.InstanceID || plan.FounderID != r.client.Credential.AgentID ||
 		plan.TargetsSHA256 != fingerprint || len(plan.Items) != len(targets.Targets) {
 		return nil, domain.Fail(domain.Conflict, "retained upgrade planning belongs to another exact operation, target set or state; it was not overwritten")

@@ -60,7 +60,7 @@ var AgentCommands = []string{
 	"workspace bind", "workspace list", "workspace timeout", "workspace enable", "workspace disable", "screen list", "screen launch",
 	"provider status", "provider install", "provider update", "provider login", "provider link", "provider exec", "local-model init", "local-model status", "preferences show", "preferences set",
 	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "work retention", "cleanup", "service plan", "service install", "service status",
-	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status",
+	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status", "upgrade fleet",
 	"upgrade-lease", "message-worker", "software-mailbox",
 	"share show", "share sessions", "share publish", "share terminal", "share select", "share approve", "share revoke", "share request", "share open", "share stream", "share input", "share release-input", "share help",
 	"share status",
@@ -227,7 +227,9 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "upgrade plan":
 				usage = "upgrade plan --input TARGETS --output PLAN [--via-foundation]; Founder-only target-owned challenges, exact published source and off-host recovery key; minimal targets need no operator SSH; pending plan2 resumes only with the same operation/targets/output/key, no service stop or installation"
 			case "upgrade apply":
-				usage = "upgrade apply --input PLAN [--rollout-window 4h [--follow-server|--recover-from OLDPLAN]]. A 15m to 24h window delegates sequencing and verification to Foundation. Use --follow-server for independent AI worker installations once the approved server verifies. For an eligible failure before a start lease, use --recover-from with a fresh worker plan to carry forward only unchanged temporary pauses."
+				usage = "upgrade apply --input PLAN [--rollout-window 4h [--automatic-workers|--follow-server|--recover-from OLDPLAN]]. A 15m to 24h window delegates the planned installations. With --automatic-workers, plan only Foundation. After server verification, eligible AI workers including future enrollees can claim this release while approval remains current. Use --follow-server for selected workers within the window, or --recover-from for an eligible failure before a start lease."
+			case "upgrade fleet":
+				usage = "upgrade fleet. Founder-only read of worker update counts from one Foundation snapshot. Use upgrade status --input PLAN to inspect the original server approval."
 			case "upgrade status":
 				usage = "upgrade status --input PLAN [--via-foundation|--operator]. Read the Foundation rollout after submission or lost acknowledgement. Other plans report retained preflight or native status. Operator recovery requires a retained operator route. No installation or retry."
 			case "upgrade-helper":

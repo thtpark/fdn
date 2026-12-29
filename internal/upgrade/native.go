@@ -32,6 +32,8 @@ import (
 
 type Native struct {
 	challengeUntil int64
+	workerClaim    domain.UpgradeAuthorizationRequest
+	claimedRelease domain.UpgradeRelease
 	freeBytes      func(string) (int64, error)
 	cleanCaches    func(context.Context, uint64, func() error, func() bool) error
 	Policy         Policy
@@ -480,20 +482,29 @@ func (n *Native) idle(ctx context.Context) (string, error) {
 }
 
 func (n *Native) idleState(ctx context.Context) (string, bool, error) {
-	return n.observeWorker(ctx, true)
+	return n.observeWorker(ctx, observeForInstall)
 }
 
 // Retention runs after the last verified rollout receiver may have been
 // restored to AI. A live task does not use the protected rollback directory.
 func (n *Native) retentionFence(ctx context.Context) (string, bool, error) {
-	return n.observeWorker(ctx, false)
+	return n.observeWorker(ctx, observeForRetention)
 }
 
-func (n *Native) observeWorker(ctx context.Context, requirePause bool) (string, bool, error) {
+type workerObservation int
+
+const (
+	observeForInstall workerObservation = iota
+	observeForRetention
+	observeForClaim
+)
+
+func (n *Native) observeWorker(ctx context.Context, purpose workerObservation) (string, bool, error) {
 	if n.Policy.Role == "foundation" {
 		return "", true, nil
 	}
 	var result struct {
+		Running bool              `json:"daemon_running"`
 		Pending []json.RawMessage `json:"pending_invocations"`
 		Fence   json.RawMessage   `json:"session_fence"`
 		Work    struct {
@@ -508,6 +519,12 @@ func (n *Native) observeWorker(ctx context.Context, requirePause bool) (string, 
 	if result.Pending == nil || result.Work.PendingReports == nil {
 		return "", false, domain.Fail(domain.Unavailable, "native work status omitted required pending-invocation/report observations")
 	}
+	// The runner must be available to observe the temporary pause. Never
+	// claim on behalf of a stopped worker with stale AI configuration.
+	if purpose == observeForClaim && (!result.Running || result.Work.Mode != "ai" || len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
+		return "", false, nil
+	}
+	requirePause := purpose == observeForInstall
 	if requirePause && (len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
 		return "", false, domain.Fail(domain.Prerequisite, "worker must be paused with no pending invocation/report; existing fences are preserved, never cleared")
 	}

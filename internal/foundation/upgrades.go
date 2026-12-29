@@ -10,6 +10,12 @@ import (
 )
 
 func (s *Store) UpgradeContext(ctx context.Context, actor string) (domain.UpgradeContext, error) {
+	return s.upgradeContext(ctx, actor, false)
+}
+func (s *Store) UpgradeServer(ctx context.Context, actor string) (domain.UpgradeContext, error) {
+	return s.upgradeContext(ctx, actor, true)
+}
+func (s *Store) upgradeContext(ctx context.Context, actor string, serverOnly bool) (domain.UpgradeContext, error) {
 	var result domain.UpgradeContext
 	tx, err := s.readSnapshot(ctx)
 	if err != nil {
@@ -25,6 +31,11 @@ func (s *Store) UpgradeContext(ctx context.Context, actor string) (domain.Upgrad
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='instance_id'").Scan(&result.InstanceID); err != nil {
 		return result, err
+	}
+	if serverOnly {
+		result.Agents = []domain.Agent{a}
+		result.Version, result.Commit = domain.Version, domain.Commit
+		return result, nil
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT data FROM agents ORDER BY id")
 	if err != nil {
@@ -225,7 +236,7 @@ func upgradeQuiescent(ctx context.Context, tx queryer, challenge domain.UpgradeC
 	if occupied != 0 {
 		return domain.Fail(domain.Prerequisite, "active task ownership must stop and reconcile before a native upgrade")
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND "+sessionOccupyingSQL, now).Scan(&occupied); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE state IN ('consented','active') AND "+sessionOccupyingSQL+" AND (? OR requester_id=? OR target_id=?)", now, challenge.Role != "agent", challenge.TargetID, challenge.TargetID).Scan(&occupied); err != nil {
 		return err
 	}
 	if occupied != 0 {

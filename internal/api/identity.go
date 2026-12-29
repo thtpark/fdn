@@ -75,7 +75,9 @@ func (s *Server) ConfigureIdentity(options IdentityOptions) error {
 	if err != nil {
 		return err
 	}
+	s.identity.mu.Lock()
 	s.identity.options, s.identity.ca, s.identity.key = options, ca, key
+	s.identity.mu.Unlock()
 	if options.DistributionKeyFile != "" {
 		if err := s.ConfigureDistributionKey(options.DistributionKeyFile); err != nil {
 			return err

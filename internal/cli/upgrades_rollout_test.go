@@ -117,6 +117,10 @@ func rolloutScenario(t *testing.T, recovering, follow bool) *rolloutCLI {
 		switch call {
 		case "GET /v1/upgrades/context":
 			diagnosticsEnvelope(t, w, authority, nil)
+		case "GET /v1/upgrades/server":
+			server := authority
+			server.Agents = authority.Agents[:1]
+			diagnosticsEnvelope(t, w, server, nil)
 		case "POST /v1/upgrades/preflight":
 			var req domain.UpgradePreflightRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -225,6 +229,74 @@ func rolloutScenario(t *testing.T, recovering, follow bool) *rolloutCLI {
 	})
 	f.calls = nil
 	return f
+}
+
+func TestUpgradeAutomaticServerDrain(t *testing.T) {
+	f := automaticCLI(t)
+	server := f.res.client.HTTP.Transport
+	f.res.client.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
+		res, err := server.RoundTrip(r)
+		if err != nil || r.Method != "POST" || r.URL.Path != "/v1/upgrades/rollouts" {
+			return res, err
+		}
+		res.Body.Close()
+		f.record.Steps[0] = domain.UpgradeRolloutStep{Proposal: f.record.Steps[0].Proposal, State: "waiting"}
+		w := httptest.NewRecorder()
+		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
+		diagnosticsEnvelope(t, w, f.record, nil)
+		return w.Result(), nil
+	})
+	if _, err := f.run("apply", "--rollout-window", "4h", "--automatic-workers"); err != nil {
+		t.Fatal("rejected approval awaiting quiescence", err)
+	}
+	p := f.read(t)
+	if p.State != "rollout-accepted" {
+		t.Fatal("waiting approval was not retained")
+	}
+	for _, state := range []string{"running", "blocked"} {
+		f.record.State = state
+		if state == "blocked" {
+			f.record.Steps[0].State = "blocked"
+		}
+		f.calls = nil
+		if _, err := f.run("status"); err != nil || !slices.Equal(f.calls, []string{"GET /v1/upgrades/rollouts/" + p.ID}) {
+			t.Fatal("drain status lost read-only access", state, f.calls, err)
+		}
+		for _, change := range []string{"legacy", "worker", "multiple", "mismatch", "preflight", "completed", "proposal", "challenge", "message", "permit", "result"} {
+			plan, record := p, f.record
+			plan.Items, record.Steps = slices.Clone(p.Items), slices.Clone(f.record.Steps)
+			step := &record.Steps[0]
+			switch change {
+			case "legacy":
+				plan.AutomaticWorkers, plan.WorkerReleases = false, nil
+			case "worker":
+				step.Proposal.Challenge.Role = "agent"
+				plan.Items[0].Proposal = step.Proposal
+			case "multiple":
+				plan.Items = append(plan.Items, p.Items[0])
+				record.Steps = append(record.Steps, *step)
+			case "mismatch":
+				record.State = map[string]string{"running": "blocked", "blocked": "running"}[state]
+			case "preflight":
+				step.State = "preflight"
+			case "completed":
+				record.State = "completed"
+			case "proposal":
+				step.Proposal.Challenge.Nonce = domain.NewToken()
+			case "challenge":
+				step.ChallengeID = step.Proposal.Challenge.ID
+			case "message":
+				step.MessageID = domain.NewID("message")
+			case "permit":
+				step.PermitSHA256 = domain.Hash("permit")
+			case "result":
+				step.Result = &domain.UpgradeResult{}
+			}
+			if err := validateRolloutRecord(plan, record); err == nil {
+				t.Fatal("accepted inconsistent server drain", state, change)
+			}
+		}
+	}
 }
 
 func TestFounderUpgradeRolloutDisconnectUsesOneApprovalAndReadOnlyStatus(t *testing.T) {

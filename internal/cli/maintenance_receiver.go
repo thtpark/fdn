@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,8 +62,24 @@ func (s *receiverSource) advanced(ctx context.Context, version, commit string) (
 }
 
 func (a *app) runMaintenanceReceiver(ctx context.Context, native *upgrade.Native, once bool, step func(context.Context) (bool, error)) (any, error) {
+	return a.runReceiver(ctx, native, once, step, false)
+}
+
+// Poll immediately on startup. A brief disconnect (including a Foundation
+// restart) gets a fast reconnect, with jitter and a bounded backoff so a
+// large fleet does not synchronize its steady-state requests.
+func workerPollDelay(failures int) time.Duration {
+	if failures == 0 {
+		return 20*time.Second + rand.N(10*time.Second)
+	}
+	return (time.Second << min(failures, 4)) + rand.N(time.Second)
+}
+
+func (a *app) runReceiver(ctx context.Context, native *upgrade.Native, once bool, step func(context.Context) (bool, error), discovery bool) (any, error) {
 	source := receiverSource{native: native}
+	failures := 0
 	for {
+		next := step
 		if !once {
 			changed, err := source.advanced(ctx, domain.Version, domain.Commit)
 			if changed {
@@ -70,12 +87,17 @@ func (a *app) runMaintenanceReceiver(ctx context.Context, native *upgrade.Native
 			}
 			// Probe failures cannot prevent delivery of a retained outbox.
 			if err != nil {
+				if discovery {
+					// A partially switched package may deliver retained work,
+					// but must not originate a new challenge.
+					next = native.ControlStep
+				}
 				if _, writeErr := fmt.Fprintln(a.diagnostic, domain.AsFault(err)); writeErr != nil {
 					return nil, errors.Join(err, writeErr)
 				}
 			}
 		}
-		handled, err := step(ctx)
+		handled, err := next(ctx)
 		if once {
 			return map[string]bool{"request_processed": handled}, err
 		}
@@ -88,6 +110,14 @@ func (a *app) runMaintenanceReceiver(ctx context.Context, native *upgrade.Native
 			}
 		}
 		delay := 30 * time.Second
+		if discovery {
+			if err == nil {
+				failures = 0
+			} else {
+				failures = min(failures+1, 4)
+			}
+			delay = workerPollDelay(failures)
+		}
 		if handled && err == nil {
 			delay = time.Second
 		} else if native != nil && native.AwaitingUpgrade() {
