@@ -7,16 +7,12 @@ import (
 	"time"
 
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/local"
 	"github.com/thtpark/fdn/internal/provider"
 )
 
-// The packing task is complete but awaits inspection. A delegate attaches
-// it to dispatch and can still route unrelated work. Only acceptance wakes
-// dispatch, which still needs its own independent readiness decision.
-func TestDelegateWaitsForAcceptedOutcomeAndRevisitsImmediately(t *testing.T) {
-	f := newDelegateQueue(t)
-	now := time.Now()
-	f.store.SetClock(func() time.Time { return now })
+func completedPackingTask(t *testing.T, f *delegateQueueFixture) domain.Task {
+	t.Helper()
 	pack := f.add(domain.Todo, 2, f.worker.ID, false)
 	change := func(req domain.TaskChange) {
 		t.Helper()
@@ -47,6 +43,17 @@ func TestDelegateWaitsForAcceptedOutcomeAndRevisitsImmediately(t *testing.T) {
 	if err != nil || outcome.Task.Status != domain.Completed {
 		t.Fatal(outcome.Task.Status, err)
 	}
+	return outcome.Task
+}
+
+// The packing task is complete but awaits inspection. A delegate attaches
+// it to dispatch and can still route unrelated work. Only acceptance wakes
+// dispatch, which still needs its own independent readiness decision.
+func TestDelegateWaitsForAcceptedOutcomeAndRevisitsImmediately(t *testing.T) {
+	f := newDelegateQueue(t)
+	now := time.Now()
+	f.store.SetClock(func() time.Time { return now })
+	pack := completedPackingTask(t, f)
 	dispatch := f.add(domain.Backlogged, 4, f.worker.ID, false)
 	dispatch = f.change(dispatch, domain.TaskChange{Kind: "coordinate", Coordination: &domain.TaskCoordination{
 		OwnerID: f.founder.ID, EscalateAfterMinutes: 45, EscalateTo: f.lead.ID,
@@ -76,8 +83,8 @@ func TestDelegateWaitsForAcceptedOutcomeAndRevisitsImmediately(t *testing.T) {
 	f.step(other.ID)
 	f.change(f.read(other), domain.TaskChange{Kind: "status", Status: domain.CancelledStatus})
 	f.step("")
-	accept := domain.TaskChange{Kind: "verify", Decision: "accept", SpecGeneration: outcome.Task.SpecGeneration, ResultGeneration: outcome.Task.ResultGeneration}
-	accepted := f.change(outcome.Task, accept)
+	accept := domain.TaskChange{Kind: "verify", Decision: "accept", SpecGeneration: pack.SpecGeneration, ResultGeneration: pack.ResultGeneration}
+	accepted := f.change(pack, accept)
 	resumed := f.read(dispatch)
 	if len(resumed.PendingDependencies) != 0 || resumed.Revision <= wait.Revision || resumed.Status != domain.Backlogged || resumed.Readiness != nil {
 		t.Fatal("the event should wake the delegate, without approving or moving work", resumed)
@@ -216,5 +223,39 @@ func TestDelegateWorkloadCountsVerifierSeparatelyFromAssignee(t *testing.T) {
 	reviewer := launch.CandidateWorkload["inspector"]
 	if !packer.CanPull || packer.AwaitingVerification != 1 || packer.Running || reviewer.CanPull || !reviewer.Running {
 		t.Fatal("a live review claim must take precedence over an older idle observation", launch.CandidateWorkload)
+	}
+}
+
+// The task can lose its prerequisite while the worker is reviewing the
+// instructions or replaying a prepared reply, even in the same clock tick.
+func TestDependencyWaitRetiresStalePreflight(t *testing.T) {
+	f := newDelegateQueue(t)
+	now := time.Now()
+	f.store.SetClock(func() time.Time { return now })
+	pack := completedPackingTask(t, f)
+	accept := domain.TaskChange{Kind: "verify", Decision: "accept", SpecGeneration: pack.SpecGeneration, ResultGeneration: pack.ResultGeneration}
+	pack = f.change(pack, accept)
+	task := f.add(domain.Todo, 2, f.lead.ID, false)
+	task = f.change(task, domain.TaskChange{Kind: "coordinate", Coordination: &domain.TaskCoordination{DependsOn: []string{pack.ID}}})
+	task = f.change(task, domain.TaskChange{Kind: "approve", SpecGeneration: task.SpecGeneration})
+	launch := Launch{Phase: "preflight", AgentID: f.lead.ID, Project: &f.project, Task: &task}
+	reply := provider.Reply{Outcome: "clear", Summary: "Ready for dispatch."}
+	pack = f.change(pack, domain.TaskChange{Kind: "withdraw"})
+	for _, state := range []string{"reply-prepared", "applying"} {
+		if state == "applying" {
+			f.change(pack, accept)
+		}
+		before := f.read(task)
+		j := local.Journal{ID: domain.NewID("invocation"), Kind: launch.Phase, State: state, TaskID: task.ID}
+		err := f.engine.applyText(t.Context(), &j, launch, reply)
+		if err == nil || domain.AsFault(err).Code != domain.Conflict || j.State != "stale" {
+			t.Errorf("%s review should retire as stale, got %s with %v", state, j.State, err)
+		}
+		if current := f.read(task); current.Revision != before.Revision || current.Clarity != nil {
+			t.Fatal("stale review modified the task", current)
+		}
+	}
+	if pending, err := f.engine.State.Journals(t.Context(), true); err != nil || len(pending) != 0 {
+		t.Fatal("a stale preflight must not hold the worker slot", pending, err)
 	}
 }
