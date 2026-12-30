@@ -196,8 +196,12 @@ func clarificationReview(task domain.Task, entries []domain.Entry) clarification
 	return review
 }
 
+func (launch Launch) isPreparation() bool {
+	return launch.Task != nil && slices.Contains([]string{"scope", "acceptance", "preflight"}, launch.Phase)
+}
+
 func validatePreparationReply(launch Launch, reply provider.Reply) error {
-	if launch.Task == nil || !slices.Contains([]string{"scope", "acceptance", "preflight"}, launch.Phase) {
+	if !launch.isPreparation() {
 		return nil
 	}
 	if reply.Outcome != "clear" {

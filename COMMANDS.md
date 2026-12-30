@@ -2485,7 +2485,11 @@ grace; a prompt recovery does not interrupt Founder.
 
 Tool-disabled scope, acceptance and preflight replies require `clear`, `blocked`
 or `paused`; `reviewed` is not a preparation outcome. Each prompt pins the current
-phase and its allowed outcomes. A fully returned but phase-invalid text reply is
+phase and its allowed outcomes. Omit `checkpoint` during preparation. A `clear`
+preparation review has no work to resume, so the worker ignores an unused
+checkpoint longer than 256 bytes and keeps the original provider output private.
+Answer references, open questions, approval checks and execution checkpoint
+limits still apply. A fully returned but phase-invalid text reply is
 retained as `reply-rejected` with an atomic semantic-action fence, rather than
 replayed forever at global admission. `work status` exposes bounded
 `text_response_blocks` summaries with the exact journal/phase/task references.

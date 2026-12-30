@@ -229,6 +229,50 @@ func TestAntigravityCodingAndToolDisabledTextUseExactIsolatedCLIContract(t *test
 	}
 }
 
+func TestAntigravityClearPreparationKeepsAnswersAndOriginalEvidence(t *testing.T) {
+	for _, size := range []int{256, 257, 288, 289} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			checkpoint := strings.Repeat("x", size)
+			raw := `{"outcome":"clear","summary":"Checked the PR","evidence":["link"],"questions":[],"answer_ids":["comment_answer"],"safe_to_retry":false,"checkpoint":"` + checkpoint + `"}`
+			inv := Invocation{Preparation: true}
+			got, original, err := inv.decodeAntigravityReply(raw)
+			if err != nil || string(original) != raw || got.Outcome != "clear" || got.SafeToRetry ||
+				!slices.Equal(got.AnswerIDs, []string{"comment_answer"}) || !slices.Equal(got.Evidence, []string{"link"}) {
+				t.Fatal("lost preparation reply or original evidence", err)
+			}
+			if size > 256 {
+				checkpoint = ""
+			}
+			if got.Checkpoint != checkpoint || got.Validate() != nil {
+				t.Fatal("unexpected worker checkpoint")
+			}
+		})
+	}
+}
+
+func TestOversizedCheckpointDoesNotRelaxOtherReplyChecks(t *testing.T) {
+	long := strings.Repeat("界", 86) // 258 UTF-8 bytes.
+	inv := Invocation{Preparation: true}
+	for _, tc := range []struct {
+		name string
+		inv  Invocation
+		r    Reply
+	}{
+		{"execution", Invocation{Coding: true}, Reply{Outcome: "paused", Summary: "paused", Checkpoint: long}},
+		{"coding", Invocation{Coding: true, Preparation: true}, Reply{Outcome: "clear", Summary: "ok", Checkpoint: long}},
+		{"other text", Invocation{}, Reply{Outcome: "clear", Summary: "ok", Checkpoint: long}},
+		{"paused", inv, Reply{Outcome: "paused", Summary: "paused", Checkpoint: long}},
+		{"blocked", inv, Reply{Outcome: "blocked", Summary: "blocked", Checkpoint: long}},
+		{"invalid text", inv, Reply{Outcome: "clear", Summary: "ok", Checkpoint: long + "\x00"}},
+		{"missing summary", inv, Reply{Outcome: "clear", Checkpoint: long}},
+		{"bad evidence", inv, Reply{Outcome: "clear", Summary: "ok", Evidence: []string{""}, Checkpoint: long}},
+	} {
+		if err := tc.inv.validateReply(&tc.r); err == nil {
+			t.Errorf("%s accepted an invalid reply", tc.name)
+		}
+	}
+}
+
 func TestAntigravityUnexpectedPermissionOrTextToolFailsWithoutInteractiveApproval(t *testing.T) {
 	for _, permission := range []bool{false, true} {
 		t.Run(fmt.Sprint(permission), func(t *testing.T) {
