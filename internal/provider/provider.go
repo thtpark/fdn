@@ -69,6 +69,7 @@ type ResponsibilityFollowUp struct {
 }
 
 type Reply struct {
+	ReadTools          []string                `json:"read_tools,omitempty"`
 	FollowUp           *ResponsibilityFollowUp `json:"follow_up,omitempty"`
 	Triage             *TaskTriageChoice       `json:"triage,omitempty"`
 	Outcome            string                  `json:"outcome"`
@@ -99,6 +100,20 @@ func (r Reply) RequestsResponse() bool {
 const maxCheckpointBytes = 256
 
 func (r Reply) Validate() error {
+	if r.ReadTools != nil {
+		// A selection names observations only. The worker resolves the assignment's
+		// grants separately and evaluates the resulting evidence in a new call.
+		if err := domain.ValidateResponsibilityTools(r.ReadTools); err != nil {
+			return domain.Fail(domain.Provider, "invalid responsibility tool selection")
+		}
+		if r.Outcome != "reviewed" || r.FollowUp != nil || r.Triage != nil || r.Decision != "" ||
+			len(r.Messages)+len(r.Evidence)+len(r.Questions)+len(r.AnswerIDs) != 0 ||
+			r.Description != nil || r.AcceptanceCriteria != nil || r.SafeToRetry || r.Checkpoint != "" ||
+			r.MessageRead || r.RequestDecision != "" || r.ResponseRequested != nil || r.Action != nil ||
+			r.Recovery != nil || r.PublicReport != nil || r.Preferences != nil {
+			return domain.Fail(domain.Provider, "a responsibility tool selection requires reviewed with only a summary and read_tools")
+		}
+	}
 	if r.FollowUp != nil {
 		f := r.FollowUp
 		if r.Outcome != "reviewed" || r.Decision != "" || r.Triage != nil || (f.TaskID == "") == (f.Draft == nil) {
@@ -231,10 +246,16 @@ func (r Reply) Validate() error {
 	return domain.CheckText(r.Checkpoint, "opaque checkpoint", maxCheckpointBytes, false)
 }
 
-// A clear preparation review has no execution to resume. Some models put
-// prose in this optional field. Leave the private provider output intact
-// and omit only that unused, oversized value from the worker's reply.
 func (inv Invocation) validateReply(r *Reply) error {
+	if r.ReadTools != nil {
+		phase, conversation := promptPhaseMeta(inv.Prompt)
+		if phase != "responsibility" || inv.Coding || inv.Preparation || conversation {
+			return domain.Fail(domain.Provider, "read_tools requires a responsibility text check")
+		}
+	}
+	// A clear preparation review has no execution to resume. Some models put
+	// prose in this optional field. Leave the private provider output intact
+	// and omit only that unused, oversized value from the worker's reply.
 	if inv.Preparation && !inv.Coding && r.Outcome == "clear" && len(r.Checkpoint) > maxCheckpointBytes {
 		if err := domain.CheckText(r.Checkpoint, "unused checkpoint", 256<<10, false); err != nil {
 			return err

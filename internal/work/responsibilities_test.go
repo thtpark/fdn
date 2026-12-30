@@ -24,7 +24,23 @@ import (
 	"github.com/thtpark/fdn/internal/testidentity"
 )
 
-func TestResponsibilityWorkerEvaluatesInSlotAndReplaysLostDraftReceipt(t *testing.T) {
+type checkFixture struct {
+	store          *foundation.Store
+	clock          *atomic.Int64
+	now            func() time.Time
+	founder, owner domain.Agent
+	project        domain.Project
+	input          domain.ResponsibilityRequest
+	item           domain.Responsibility
+	conf           config.Worker
+	state          *local.State
+	client         *api.Client
+	loseAck        bool
+}
+
+func newCheckFixture(t *testing.T, trigger string, names ...string) *checkFixture {
+	t.Helper()
+	f := &checkFixture{}
 	ctx := context.Background()
 	root := t.TempDir()
 	store, err := foundation.OpenWithFiles(ctx, filepath.Join(root, "server", "foundation.sqlite"),
@@ -32,7 +48,7 @@ func TestResponsibilityWorkerEvaluatesInSlotAndReplaysLostDraftReceipt(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(func() { store.Close() })
 	var clock atomic.Int64
 	clock.Store(time.Now().Unix())
 	now := func() time.Time { return time.Unix(clock.Load(), 0) }
@@ -49,7 +65,7 @@ func TestResponsibilityWorkerEvaluatesInSlotAndReplaysLostDraftReceipt(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := domain.ResponsibilityRequest{Command: domain.Command{OperationID: "watch-responsibility"}, Title: "Watch delayed orders", Instructions: "Check for delayed orders. Flag a delay over 24 hours.", ProjectID: project.ID, OwnerID: owner.ID, IntervalMinutes: 30, Trigger: "project"}
+	input := domain.ResponsibilityRequest{Command: domain.Command{OperationID: "watch-responsibility"}, Title: "Watch delayed orders", Instructions: "Check for delayed orders. Flag a delay over 24 hours.", ProjectID: project.ID, OwnerID: owner.ID, IntervalMinutes: 30, Trigger: trigger, Tools: names}
 	item, err := store.SetResponsibility(ctx, founder.ID, input)
 	if err != nil {
 		t.Fatal(err)
@@ -58,19 +74,19 @@ func TestResponsibilityWorkerEvaluatesInSlotAndReplaysLostDraftReceipt(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	t.Cleanup(func() { srv.Close() })
 	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
 		srv.Handler().ServeHTTP(w, r)
 	}))
-	defer httpServer.Close()
+	t.Cleanup(httpServer.Close)
 	conf := config.DefaultWorker(filepath.Join(root, owner.ID))
 	conf.Mode, conf.Provider, conf.Model = owner.Mode, "codex", "fixture-model"
 	state, err := local.Open(ctx, conf.StateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer state.Close()
+	t.Cleanup(func() { state.Close() })
 	if _, err := state.RefreshInventory(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -82,16 +98,27 @@ func TestResponsibilityWorkerEvaluatesInSlotAndReplaysLostDraftReceipt(t *testin
 		t.Fatal(err)
 	}
 	tr := testidentity.Transport(httpServer.Client().Transport, owner.ID)
-	loseAck := false
 	client := &api.Client{BaseURL: httpServer.URL, Credential: config.Credential{AgentID: owner.ID}, HTTP: &http.Client{Transport: pushRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		response, err := tr.RoundTrip(r)
-		if err == nil && loseAck && r.URL.Path == api.Path("responsibilities", item.ID, "report") && response.StatusCode == http.StatusOK {
-			loseAck = false
+		if err == nil && f.loseAck && r.URL.Path == api.Path("responsibilities", item.ID, "report") && response.StatusCode == http.StatusOK {
+			f.loseAck = false
 			response.Body.Close()
 			return nil, io.ErrUnexpectedEOF
 		}
 		return response, err
 	})}}
+	f.store, f.clock, f.now = store, &clock, now
+	f.founder, f.owner, f.project = founder, owner, project
+	f.input, f.item, f.conf, f.state, f.client = input, item, conf, state, client
+	return f
+}
+
+func TestResponsibilityWorkerEvaluatesInSlotAndReplaysLostDraftReceipt(t *testing.T) {
+	ctx := context.Background()
+	f := newCheckFixture(t, "project")
+	store, clock, now := f.store, f.clock, f.now
+	founder, owner, project := f.founder, f.owner, f.project
+	input, item, conf, state, client := f.input, f.item, f.conf, f.state, f.client
 	calls := 0
 	engine := New(conf, "", client, state, scriptedWorkExecutor{reply: func(inv provider.Invocation) (provider.Reply, error) {
 		calls++
@@ -144,8 +171,8 @@ func TestResponsibilityWorkerEvaluatesInSlotAndReplaysLostDraftReceipt(t *testin
 		t.Fatal("project event did not advance the next check", read())
 	}
 	clock.Add(60)
-	loseAck = true
-	if _, err := engine.Step(ctx, false); err == nil || domain.AsFault(err).Code != domain.Unavailable || loseAck {
+	f.loseAck = true
+	if _, err := engine.Step(ctx, false); err == nil || domain.AsFault(err).Code != domain.Unavailable || f.loseAck {
 		t.Fatal("expected lost report acknowledgement", err)
 	}
 	if status, err := engine.Step(ctx, false); err != nil || status.State != "reconciled" {

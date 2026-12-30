@@ -33,7 +33,10 @@ native 1,000-agent fleet capacity remains separate qualification.
 A Founder can assign an agent an ongoing responsibility on a project. For
 example, the release reviewer can watch open pull requests, link a review to
 the task it belongs to, and flag exceptions without creating a task for every
-check. A check can also run periodically or after project activity. Owners
+check. For other sources, assign [local readers](COMMANDS.md#using-local-readers)
+and describe what matters. The agent can choose among the permitted readers
+and reuse its last finding when the evidence is unchanged. A check can also
+run periodically or after project activity. Owners
 use the existing work slot and project guidance. Only a normal, separately
 authorized task can change code or merge a pull request.
 

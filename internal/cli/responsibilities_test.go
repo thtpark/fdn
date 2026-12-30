@@ -92,3 +92,36 @@ func TestResponsibilityCLIAndEmbeddedFounderReuseExactProposal(t *testing.T) {
 		t.Fatal("unexpected extra proposal or revision fetch", writes, reads)
 	}
 }
+
+func TestResponsibilityToolProfilesLocalConfigOnly(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	file := filepath.Join(root, "config", "agent.json")
+	if out, code := invoke(t, "agent", []string{"--config", file, "config", "init", "--state", filepath.Join(root, "state")}, nil); code != 0 {
+		t.Fatal(out.Error)
+	}
+	args := []string{"--config", file, "config", "set", "--input", "-"}
+	profile := config.ResponsibilityTool{
+		Name: "inventory", ProjectID: "project_example", OwnerID: "agent_example",
+		Executable: "/usr/local/bin/check-inventory", Arguments: []string{"--pending"},
+	}
+	patch := map[string]any{"responsibility_tools": []config.ResponsibilityTool{profile}}
+	check := func(input any, count int, wantSuccess bool) {
+		t.Helper()
+		if out, code := invoke(t, "agent", args, input); (code == 0) != wantSuccess {
+			t.Fatal(input, code, out.Error)
+		}
+		c, err := config.LoadWorker(file)
+		if err != nil || len(c.ResponsibilityTools) != count || (count > 0 && c.ResponsibilityTools[0].Name != profile.Name) {
+			t.Fatal("incorrect local tool profiles", c.ResponsibilityTools, err)
+		}
+	}
+	check(patch, 1, true)
+	check(map[string]any{"poll_seconds": 60}, 1, true)
+	check(map[string]any{"responsibility_tools": []config.ResponsibilityTool{profile, profile}}, 1, false)
+	check(map[string]any{"responsibility_tools": []config.ResponsibilityTool{}}, 0, true)
+	body, _ := json.Marshal(patch)
+	if _, err := (&Embedded{}).Mutate(t.Context(), args[2:], body, "set-tools", 0); err == nil || domain.AsFault(err).Code != domain.Denied {
+		t.Fatal("remote profile editing must stay outside the embedded write capability", err)
+	}
+}

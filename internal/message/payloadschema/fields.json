@@ -4588,6 +4588,10 @@
       "id": 4,
       "name": "title"
     },
+    "Tools": {
+      "id": 19,
+      "name": "tools"
+    },
     "Trigger": {
       "id": 6,
       "name": "trigger"
@@ -4703,6 +4707,10 @@
     "Title": {
       "id": 6,
       "name": "title"
+    },
+    "Tools": {
+      "id": 13,
+      "name": "tools"
     },
     "Trigger": {
       "id": 8,

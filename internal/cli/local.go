@@ -34,16 +34,17 @@ func (a *app) localCommand(ctx context.Context, r *resources, group string, args
 		}
 		if args[0] == "set" {
 			var patch struct {
-				PollSeconds              *int              `json:"poll_seconds"`
-				InvocationTimeoutSeconds *int              `json:"invocation_timeout_seconds"`
-				InvocationStallSeconds   *int              `json:"invocation_stall_seconds"`
-				PlanningModel            *string           `json:"planning_model"`
-				ResearchIntervalHours    *int              `json:"research_interval_hours"`
-				AutomaticProviderUpdates *bool             `json:"automatic_provider_updates"`
-				AllowWorkspaceTools      *bool             `json:"allow_workspace_tools"`
-				ProviderPaths            map[string]string `json:"provider_paths"`
-				Screens                  *[]config.Screen  `json:"screens"`
-				SSH                      *config.SSH       `json:"ssh"`
+				PollSeconds              *int                         `json:"poll_seconds"`
+				InvocationTimeoutSeconds *int                         `json:"invocation_timeout_seconds"`
+				InvocationStallSeconds   *int                         `json:"invocation_stall_seconds"`
+				PlanningModel            *string                      `json:"planning_model"`
+				ResearchIntervalHours    *int                         `json:"research_interval_hours"`
+				AutomaticProviderUpdates *bool                        `json:"automatic_provider_updates"`
+				AllowWorkspaceTools      *bool                        `json:"allow_workspace_tools"`
+				ProviderPaths            map[string]string            `json:"provider_paths"`
+				ResponsibilityTools      *[]config.ResponsibilityTool `json:"responsibility_tools"`
+				Screens                  *[]config.Screen             `json:"screens"`
+				SSH                      *config.SSH                  `json:"ssh"`
 			}
 			if err := a.input(args[1:], &patch); err != nil {
 				return nil, err
@@ -80,6 +81,9 @@ func (a *app) localCommand(ctx context.Context, r *resources, group string, args
 			}
 			if patch.ProviderPaths != nil {
 				c.ProviderPaths = patch.ProviderPaths
+			}
+			if patch.ResponsibilityTools != nil {
+				c.ResponsibilityTools = *patch.ResponsibilityTools
 			}
 			if patch.Screens != nil {
 				c.Screens = *patch.Screens
