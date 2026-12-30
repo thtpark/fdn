@@ -443,3 +443,56 @@ func TestProviderCatalogContract(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskCoordinationContract(t *testing.T) {
+	for _, field := range []string{
+		"Policy_Go_TaskCoordination coordination = 53;",
+		"List_String pending_dependencies = 54;",
+		"Signed coordination_since = 55;",
+		"Signed escalated_at = 56;",
+		"Signed dependency_revision = 57;",
+		"Policy_Go_TaskCoordination coordination = 36;",
+		"Policy_Go_TaskCoordination coordination = 23;",
+		"message Policy_Go_TaskCoordination {",
+		"message Policy_Go_ListQuery {",
+	} {
+		if !strings.Contains(taskContract, field) {
+			t.Fatal("missing task operation field", field)
+		}
+	}
+	if strings.Contains(payloadContract, "Go_TaskCoordination") || strings.Contains(payloadContract, "pending_dependencies =") {
+		t.Fatal("coordination leaked into the base session contract")
+	}
+
+	// A missing policy and an explicit empty policy represent distinct edits.
+	// A dependency may already be satisfied, so the pending set is independent.
+	for _, policy := range []*domain.TaskCoordination{
+		nil, {}, {DependsOn: []string{}},
+		{OwnerID: "agent_owner", DependsOn: []string{"task_order", "task_pack"}, EscalateAfterMinutes: 30, EscalateTo: "agent_lead"},
+	} {
+		roundTrip(t, domain.TaskRequest{Coordination: policy})
+		roundTrip(t, domain.TaskChange{Kind: "coordinate", Coordination: policy})
+		task := domain.Task{Coordination: policy, AssigneeID: "agent_worker", PendingDependencies: []string{"task_pack"}, CoordinationSince: 1800000000, EscalatedAt: 1800001800, DependencyRevision: 3}
+		roundTrip(t, domain.ReportOutcome{Task: task})
+		roundTrip(t, domain.Page[domain.Task]{Items: []domain.Task{task}})
+	}
+	roundTrip(t, domain.ListQuery{OwnerID: "agent_owner", DependsOn: "task_order"})
+}
+
+func TestTaskCoordinationFitsFullTaskPage(t *testing.T) {
+	// Each waiting task carries both the configured and the pending IDs.
+	// Check the full task page against the unchanged S2 decode limits.
+	policy := &domain.TaskCoordination{OwnerID: "agent_owner", EscalateAfterMinutes: 60, EscalateTo: "agent_lead"}
+	for range domain.MaxTaskDependencies {
+		policy.DependsOn = append(policy.DependsOn, domain.NewID("task"))
+	}
+	page := domain.Page[domain.Task]{NextCursor: "next"}
+	for range 200 {
+		page.Items = append(page.Items, domain.Task{
+			ID: domain.NewID("task"), ProjectID: "project_delivery", Status: domain.Todo,
+			AssigneeID: "agent_assignee", Coordination: policy, PendingDependencies: policy.DependsOn,
+			CoordinationSince: 1800000000, DependencyRevision: 3,
+		})
+	}
+	roundTrip(t, page)
+}

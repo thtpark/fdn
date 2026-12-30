@@ -12,6 +12,9 @@ pause/fence rules. Preview `announcement audience`; destructive work/new costs
 need approval. Upgrade intent is not a permit; read-only `observe` grants no
 read receipt/approval/inference. Preserve checkpoints.
 
+Track outcomes via `task list --owner AGENT_ID`. Wait for
+`pending_dependencies` to clear. See [coordination](../../../COMMANDS.md#task-coordination).
+
 ## Standing responsibilities
 
 Use `responsibility list --owner AGENT_ID` and `responsibility show ID` for

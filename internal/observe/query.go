@@ -17,6 +17,7 @@ type Query struct {
 	Project         string `json:"project,omitempty"`
 	Assignee        string `json:"assignee,omitempty"`
 	Owner           string `json:"owner,omitempty"`
+	DependsOn       string `json:"depends_on,omitempty"`
 	Status          string `json:"status,omitempty"`
 	Cursor          string `json:"cursor,omitempty"`
 	Archived        bool   `json:"archived,omitempty"`
@@ -40,7 +41,7 @@ func (q Query) Validate() error {
 	if (q.Kind == "responsibility" && !domain.ValidOperation(q.ID)) || (q.Kind == "responsibilities" && q.Limit > 100) {
 		return domain.Fail(domain.Invalid, "invalid responsibility ID or page size")
 	}
-	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Owner, q.Peer, q.Product, q.Start, q.End} {
+	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Owner, q.DependsOn, q.Peer, q.Product, q.Start, q.End} {
 		if len(value) > 512 || strings.ContainsAny(value, "\x00\r\n") || strings.HasPrefix(value, "-") {
 			return domain.Fail(domain.Invalid, "invalid observer query target")
 		}

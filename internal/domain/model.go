@@ -324,6 +324,12 @@ type Task struct {
 	NextAttemptAt        int64            `json:"next_attempt_at,omitempty"`
 	UnsafeRetry          bool             `json:"unsafe_retry"`
 	Result               *Result          `json:"result,omitempty"`
+
+	Coordination        *TaskCoordination `json:"coordination,omitempty"`
+	PendingDependencies []string          `json:"pending_dependencies,omitempty"`
+	CoordinationSince   int64             `json:"coordination_since,omitempty"`
+	EscalatedAt         int64             `json:"escalated_at,omitempty"`
+	DependencyRevision  int64             `json:"dependency_revision,omitempty"`
 }
 
 // VerificationRequired identifies tasks whose acceptance needs a separate
@@ -508,6 +514,8 @@ type Page[T any] struct {
 }
 
 type ListQuery struct {
+	OwnerID         string `json:"owner_id,omitempty"`
+	DependsOn       string `json:"depends_on,omitempty"`
 	ProjectID       string `json:"project_id,omitempty"`
 	AssigneeID      string `json:"assignee_id,omitempty"`
 	Status          Status `json:"status,omitempty"`

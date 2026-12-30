@@ -420,7 +420,7 @@ func (s *Server) routes() {
 			}
 		}
 		q := r.URL.Query()
-		return s.Store.Tasks(r.Context(), a.ID, domain.ListQuery{ProjectID: q.Get("project"), AssigneeID: q.Get("assignee"), Status: domain.Status(q.Get("status")), IncludeArchived: archived, Limit: limit, Cursor: q.Get("cursor")})
+		return s.Store.Tasks(r.Context(), a.ID, domain.ListQuery{ProjectID: q.Get("project"), AssigneeID: q.Get("assignee"), OwnerID: q.Get("owner"), DependsOn: q.Get("depends_on"), Status: domain.Status(q.Get("status")), IncludeArchived: archived, Limit: limit, Cursor: q.Get("cursor")})
 	})
 	read(s, "GET /v1/task-summary", func(r *operationRequest, a domain.Agent) (domain.TaskSummary, error) {
 		archived := false

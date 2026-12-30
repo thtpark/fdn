@@ -412,6 +412,12 @@ func Contracts() (base, rollout string, err error) {
 		reflect.TypeFor[uint64](), reflect.TypeFor[[]byte]()}
 	var extra []reflect.Type
 	for _, t := range Types {
+		switch t {
+		case reflect.TypeFor[domain.TaskCoordination](), reflect.TypeFor[domain.Page[domain.TaskCoordination]]():
+			// Task coordination is nested exclusively in the task extension.
+			// Do not register its standalone page, map and list in the base.
+			continue
+		}
 		if rolloutRoot(t) {
 			extra = append(extra, t)
 		} else {
@@ -435,11 +441,23 @@ func Contracts() (base, rollout string, err error) {
 	})
 	// These fields are versioned with their respective operations. Keep the
 	// base descriptor byte-identical so installed maintenance receivers can join.
+	core.MessageType = slices.DeleteFunc(core.MessageType, func(m *descriptorpb.DescriptorProto) bool {
+		return m.GetName() == "Go_TaskCoordination"
+	})
 	for _, m := range core.MessageType {
 		switch m.GetName() {
 		case "Go_Task", "Go_TaskChange", "Go_TaskRequest", "Go_Project", "Go_GrantRequest":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
-				return f.GetName() == "skip_verification" || f.GetName() == "management_key" || f.GetName() == "management_subject" || f.GetName() == "management_evidence" || f.GetName() == "verification_only" || f.GetName() == "verifiers"
+				switch f.GetName() {
+				case "skip_verification", "management_key", "management_subject", "management_evidence", "verification_only", "verifiers",
+					"coordination", "pending_dependencies", "coordination_since", "escalated_at", "dependency_revision":
+					return true
+				}
+				return false
+			})
+		case "Go_ListQuery":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "owner_id" || f.GetName() == "depends_on"
 			})
 		case "Go_Responsibility", "Go_ResponsibilityRequest":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
@@ -497,11 +515,21 @@ func renderContract(file *descriptorpb.FileDescriptorProto, dependency string) s
 // returned by ownership, listing and report. The extension imports common
 // message types. Old peers cannot send these calls under a legacy name.
 func TaskContract() (string, error) {
-	file, err := contractFile([]reflect.Type{reflect.TypeFor[domain.Project](), reflect.TypeFor[domain.GrantRequest](), reflect.TypeFor[domain.TaskRequest](), reflect.TypeFor[domain.TaskChange](), reflect.TypeFor[domain.Page[domain.Task]](), reflect.TypeFor[domain.ReportOutcome]()})
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.Project](), reflect.TypeFor[domain.GrantRequest](),
+		reflect.TypeFor[domain.TaskRequest](), reflect.TypeFor[domain.TaskChange](),
+		reflect.TypeFor[domain.ListQuery](), reflect.TypeFor[domain.Page[domain.Task]](),
+		reflect.TypeFor[domain.ReportOutcome](),
+	})
 	if err != nil {
 		return "", err
 	}
-	names := map[string]bool{"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true, "Go_ProviderCatalogBinding": true, "Go_TaskRequest": true, "Go_TaskChange": true, "Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true, "Go_ReportOutcome": true}
+	names := map[string]bool{
+		"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true,
+		"Go_ProviderCatalogBinding": true, "Go_ReportOutcome": true, "Go_ListQuery": true,
+		"Go_TaskRequest": true, "Go_TaskChange": true, "Go_TaskCoordination": true,
+		"Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true,
+	}
 	return operationContract(file, names, "Policy_"), nil
 }
 

@@ -443,6 +443,8 @@ var Types = []reflect.Type{
 	reflect.TypeFor[domain.Page[domain.Task]](),
 	reflect.TypeFor[domain.TaskChange](),
 	reflect.TypeFor[domain.Page[domain.TaskChange]](),
+	reflect.TypeFor[domain.TaskCoordination](),
+	reflect.TypeFor[domain.Page[domain.TaskCoordination]](),
 	reflect.TypeFor[domain.TaskOccurrence](),
 	reflect.TypeFor[domain.Page[domain.TaskOccurrence]](),
 	reflect.TypeFor[domain.TaskOccurrenceRequest](),

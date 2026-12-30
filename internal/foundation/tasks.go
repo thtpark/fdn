@@ -40,6 +40,36 @@ func (s *Store) saveTask(ctx context.Context, tx *sql.Tx, t *domain.Task, actor,
 	if err := checkDiscussion(ctx, tx, *t, action); err != nil {
 		return err
 	}
+	var previous domain.Status
+	if t.Revision != 0 {
+		if err := tx.QueryRowContext(ctx, "SELECT status FROM tasks WHERE id=?", t.ID).Scan(&previous); err != nil {
+			return err
+		}
+	}
+	if err := s.refreshCoordination(ctx, tx, t, previous, action == "coordinate"); err != nil {
+		return err
+	}
+	if err := s.persistTask(ctx, tx, t, actor, action, reasons...); err != nil {
+		return err
+	}
+	if err := s.syncProjectRoomFileGrants(ctx, tx, t.ProjectID); err != nil {
+		return err
+	}
+	if action == "coordinate" || previous == "" && t.Coordination != nil {
+		if err := indexDependencies(ctx, tx, *t); err != nil {
+			return err
+		}
+	}
+	if previous != "" && (previous == domain.Done) != (t.Status == domain.Done) {
+		return s.refreshDependents(ctx, tx, *t, actor)
+	}
+	return nil
+}
+
+// Use saveTask for ordinary writes. Only derived wait state and escalation
+// receipts can be persisted directly, since they cannot change the graph,
+// status, discussion, project membership or file grants.
+func (s *Store) persistTask(ctx context.Context, tx *sql.Tx, t *domain.Task, actor, action string, reasons ...string) error {
 	t.Revision++
 	t.UpdatedAt = s.timestamp()
 	data, err := encode(t)
@@ -51,9 +81,6 @@ VALUES(?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET data=excluded.data, assignee_id=excluded.assignee_id, status=excluded.status, priority=excluded.priority, archived=excluded.archived`,
 		t.ID, data, t.ProjectID, t.AssigneeID, t.Status, t.Priority, t.ArchivedAt != 0)
 	if err != nil {
-		return err
-	}
-	if err := s.syncProjectRoomFileGrants(ctx, tx, t.ProjectID); err != nil {
 		return err
 	}
 	if err := s.history(ctx, tx, t.ID, actor, action, t, reasons...); err != nil {
@@ -103,6 +130,11 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			SpecGeneration: 1, CreatedBy: a.ID, CreatedAt: s.timestamp(), SkipVerification: req.SkipVerification,
 			Policy:      domain.ApprovalPolicy{RequiredActors: []string{}},
 			RetryPolicy: domain.RetryPolicy{MaxRetries: 3, BackoffSeconds: 30}}
+		if req.Coordination != nil {
+			if err := configureTask(ctx, tx, a, p, &t, req.Coordination); err != nil {
+				return t, err
+			}
+		}
 		if req.Source != nil {
 			if err := requireAuthority(a, p); err != nil {
 				return t, err
@@ -254,6 +286,7 @@ func (s *Store) validApproval(ctx context.Context, q queryer, p domain.Project, 
 func validateChange(req domain.TaskChange) error {
 	fields := map[string]string{
 		"edit":                 "title description acceptance_criteria priority importance attachment_ids input_file_ids publication_version_ids project_epoch",
+		"coordinate":           "coordination project_epoch",
 		"recurrence":           "recurrence",
 		"recurrence-reconcile": "reconcile",
 		"verification-policy":  "skip_verification",
@@ -352,6 +385,10 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 			}
 		}
 		switch req.Kind {
+		case "coordinate":
+			if err := configureTask(ctx, tx, a, p, &t, req.Coordination); err != nil {
+				return t, err
+			}
 		case "recurrence":
 			if !t.Repetitive || p.ID == domain.AdhocProjectID {
 				return t, domain.Fail(domain.Invalid, "only repetitive parent tasks accept a recurrence schedule")
@@ -536,6 +573,9 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				return t, err
 			}
 		case "approve":
+			if err := requireDependencies(ctx, tx, t); err != nil {
+				return t, err
+			}
 			if !eligibleApprover(a, p, t, false) {
 				return t, domain.Fail(domain.Denied, "actor does not satisfy current readiness authority/policy")
 			}
@@ -643,6 +683,9 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 		case "ask-founder":
 			return s.askFounder(ctx, tx, a, p, t, req)
 		case "clarity":
+			if err := requireDependencies(ctx, tx, t); err != nil {
+				return t, err
+			}
 			if a.ID != t.AssigneeID {
 				return t, domain.Fail(domain.Denied, "only the assigned worker can record understanding")
 			}
@@ -827,6 +870,14 @@ func (s *Store) Tasks(ctx context.Context, actor string, query domain.ListQuery)
 	if query.AssigneeID != "" {
 		sqlQuery += " AND assignee_id = ?"
 		args = append(args, query.AssigneeID)
+	}
+	if query.OwnerID != "" {
+		sqlQuery += " AND json_extract(data,'$.coordination.owner_id') = ?"
+		args = append(args, query.OwnerID)
+	}
+	if query.DependsOn != "" {
+		sqlQuery += " AND id IN (SELECT task_id FROM task_dependencies WHERE prerequisite_id = ?)"
+		args = append(args, query.DependsOn)
 	}
 	if query.Status != "" {
 		sqlQuery += " AND status = ?"

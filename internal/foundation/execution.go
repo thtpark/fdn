@@ -106,6 +106,9 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 			if t.ArchivedAt != 0 || p.Archived || t.Repetitive || t.ActiveRun != nil || (t.Status != domain.Todo && t.Status != domain.Paused) {
 				return domain.Run{}, domain.Fail(domain.Prerequisite, "task is not an executable stopped candidate")
 			}
+			if err := requireDependencies(ctx, tx, t); err != nil {
+				return domain.Run{}, err
+			}
 			valid, err := s.validApproval(ctx, tx, p, t, t.Readiness, false)
 			if err != nil {
 				return domain.Run{}, err

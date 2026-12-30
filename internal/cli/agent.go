@@ -493,6 +493,8 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		fs := flag.NewFlagSet("task list", flag.ContinueOnError)
 		project := fs.String("project", "", "project filter")
 		assignee := fs.String("assignee", "", "assignee filter")
+		owner := fs.String("owner", "", "outcome owner filter")
+		dependsOn := fs.String("depends-on", "", "direct prerequisite task filter")
 		status := fs.String("status", "", "status filter")
 		limit := fs.Int("limit", 50, "page size")
 		cursor := fs.String("cursor", "", "opaque cursor")
@@ -501,6 +503,12 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 			return nil, err
 		}
 		query := url.Values{"project": {*project}, "assignee": {*assignee}, "status": {*status}, "limit": {strconv.Itoa(*limit)}, "cursor": {*cursor}, "include_archived": {strconv.FormatBool(*archived)}}
+		if *owner != "" {
+			query.Set("owner", *owner)
+		}
+		if *dependsOn != "" {
+			query.Set("depends_on", *dependsOn)
+		}
 		return api.Call[domain.Page[domain.Task]](ctx, r.client, "GET", "/v1/tasks?"+query.Encode(), nil)
 	case "summary":
 		fs := flag.NewFlagSet("task summary", flag.ContinueOnError)

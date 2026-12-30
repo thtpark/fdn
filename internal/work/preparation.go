@@ -35,8 +35,10 @@ func contentHash(task domain.Task) string {
 		InputFiles                                              []domain.FileReference
 		PublicationPins                                         []domain.PublicationPin
 		Recurrence                                              *domain.RecurrenceRule
-		SkipVerification                                        bool `json:",omitempty"`
-	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence, task.SkipsVerification()})
+		SkipVerification                                        bool                     `json:",omitempty"`
+		Coordination                                            *domain.TaskCoordination `json:",omitempty"`
+		DependencyRevision                                      int64                    `json:",omitempty"`
+	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence, task.SkipsVerification(), task.Coordination, task.DependencyRevision})
 	return domain.Hash(string(data) + improvementContent(task))
 }
 
@@ -49,6 +51,9 @@ func (e *Engine) prepare(ctx context.Context, c config.Worker, task domain.Task,
 }
 
 func (e *Engine) prepareTask(ctx context.Context, c config.Worker, task domain.Task, manual, allowExecute bool) (bool, error) {
+	if err := dependencyHold(task); err != nil {
+		return false, err
+	}
 	launch, err := e.launch(ctx, "scope", &task)
 	if err != nil {
 		return false, err

@@ -143,6 +143,20 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Unreleased task coordination
+
+This change follows the 0.3.97 baseline. Take a verified pre-upgrade backup
+and retain its recovery key. Upgrade the server first. SQL18 indexes direct
+task dependencies and outcome owners without changing existing task JSON.
+SQL17 binaries cannot open SQL18. Rollback requires restoring the matching
+pre-upgrade state with its compatible binaries.
+
+Update the CLI, agent identity and service, and any embedded clients before
+using task coordination. The task and project operations require the matching
+`task_policy.proto` extension. Older peers can still connect and use the
+unchanged maintenance and rollout operations. Local SQL1 is unchanged.
+Existing tasks gain no owner, waits or notifications automatically.
+
 ## Upgrade to 0.3.97
 
 Upgrade Foundation from 0.3.96 using the standard server-first rollout (the

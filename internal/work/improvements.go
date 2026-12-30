@@ -59,21 +59,31 @@ func internalDeliveryProject(ctx context.Context, client *api.Client, projectID 
 // The server pages by ID. Collect every page before choosing by priority.
 // Otherwise earlier waiting tasks can permanently hide later reviews.
 func (e *Engine) delegateTasks(ctx context.Context, projectID string, status domain.Status) ([]domain.Task, error) {
-	base := "/v1/tasks?project=" + url.QueryEscape(projectID) + "&status=" + url.QueryEscape(string(status)) + "&limit=200"
 	var tasks []domain.Task
-	for path := base; ; {
-		page, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet, path, nil)
-		if err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, page.Items...)
-		if page.NextCursor == "" {
-			break
-		}
-		path = base + "&cursor=" + url.QueryEscape(page.NextCursor)
+	err := e.scanDelegateTasks(ctx, projectID, status, func(page []domain.Task) {
+		tasks = append(tasks, page...)
+	})
+	if err != nil {
+		return nil, err
 	}
 	sortTasksByPriority(tasks)
 	return tasks, nil
+}
+
+// Workload-only scans consume a page at a time without retaining task bodies.
+func (e *Engine) scanDelegateTasks(ctx context.Context, projectID string, status domain.Status, visit func([]domain.Task)) error {
+	base := "/v1/tasks?project=" + url.QueryEscape(projectID) + "&status=" + url.QueryEscape(string(status)) + "&limit=200"
+	for path := base; ; {
+		page, err := api.Call[domain.Page[domain.Task]](ctx, e.Client, http.MethodGet, path, nil)
+		if err != nil {
+			return err
+		}
+		visit(page.Items)
+		if page.NextCursor == "" {
+			return nil
+		}
+		path = base + "&cursor=" + url.QueryEscape(page.NextCursor)
+	}
 }
 
 // A recurring template can be prepared and approved, but only its scheduled
@@ -86,16 +96,31 @@ func currentReadiness(t domain.Task, project domain.Project) bool {
 	return t.Readiness != nil && t.Readiness.SpecGeneration == t.SpecGeneration && t.Readiness.ProjectEpoch == project.Epoch
 }
 
+// A prerequisite can reopen and be accepted again between checks, even
+// within the same second. Only dependency transitions invalidate an existing
+// review marker here, not ordinary worklogs or manual approval withdrawals.
+func delegateReadinessKey(t domain.Task, discussion, epoch int64) string {
+	key := fmt.Sprintf("%d:%d:%d", t.SpecGeneration, discussion, epoch)
+	if t.DependencyRevision != 0 {
+		key += fmt.Sprintf(":%d", t.DependencyRevision)
+	}
+	return key
+}
+
 func delegateReviewable(t domain.Task) bool {
-	return t.ManagementKey == "" && t.ArchivedAt == 0 && t.ActiveRun == nil && t.Waiting == nil && !t.UnsafeRetry &&
+	return len(t.PendingDependencies) == 0 && t.ManagementKey == "" && t.ArchivedAt == 0 && t.ActiveRun == nil && t.Waiting == nil && !t.UnsafeRetry &&
 		t.RetryApproval == nil && reviewableTemplate(t) &&
 		strings.TrimSpace(t.Description) != "" && strings.TrimSpace(t.AcceptanceCriteria) != ""
 }
 
 type delegateLoad struct {
-	queued  int
-	latest  int64
-	running bool
+	queued               int
+	latest               int64
+	running              bool
+	dependencyWaits      int
+	other                int
+	paused               int
+	awaitingVerification int
 }
 
 func (l delegateLoad) canPull(status *domain.AgentTextStatus) bool {
@@ -148,7 +173,7 @@ type backlogDeferral struct {
 	RevisitAt int64
 }
 
-func (e *Engine) reviewDelegateTask(ctx context.Context, c config.Worker, manual bool, p domain.Project, t domain.Task, candidates []domain.Agent) (bool, error) {
+func (e *Engine) reviewDelegateTask(ctx context.Context, c config.Worker, manual bool, p domain.Project, t domain.Task, candidates []domain.Agent, board delegateBoard) (bool, error) {
 	phase := "task-readiness"
 	if len(candidates) > 0 {
 		phase = "task-triage"
@@ -168,6 +193,7 @@ func (e *Engine) reviewDelegateTask(ctx context.Context, c config.Worker, manual
 		return false, nil
 	}
 	launch.CandidateAgents, launch.DelegateReviewVersion = candidates, 1
+	board.populate(&launch)
 	_, err = e.text(ctx, c, launch, manual)
 	var fenced textResponseFenced
 	if errors.As(err, &fenced) {
@@ -203,7 +229,7 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 		managed = append(managed, p)
 	}
 	var roster []domain.Agent
-	load := make(map[string]delegateLoad)
+	board := delegateBoard{load: make(map[string]delegateLoad), recent: make(map[string][]dependencyCandidate)}
 	var unassigned, readiness []domain.Task
 	byID := make(map[string]domain.Project)
 	for _, p := range managed {
@@ -212,6 +238,7 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 		if err != nil {
 			return false, "", err
 		}
+		board.observe(p, todos, domain.Todo)
 		for _, t := range todos {
 			if t.ProjectID != p.ID || t.Status != domain.Todo || !delegateReviewable(t) {
 				continue
@@ -223,12 +250,6 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 				continue
 			}
 			if currentReadiness(t, p) {
-				if !t.Repetitive {
-					l := load[t.AssigneeID]
-					l.queued++
-					l.latest = max(l.latest, t.UpdatedAt)
-					load[t.AssigneeID] = l
-				}
 				continue
 			}
 			if t.AssigneeID == me.ID || !domain.EligibleApprover(me, p, t, false) {
@@ -261,7 +282,7 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 					continue
 				}
 			}
-			key := fmt.Sprintf("%d:%d:%d", t.SpecGeneration, t.DiscussionGeneration, p.Epoch)
+			key := delegateReadinessKey(t, t.DiscussionGeneration, p.Epoch)
 			var previous string
 			if _, err := e.State.Get(ctx, "task-readiness:"+t.ID, &previous); err != nil {
 				return false, "", err
@@ -274,7 +295,7 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 	}
 	sortTasksByPriority(readiness)
 	for _, t := range readiness {
-		if acted, err := e.reviewDelegateTask(ctx, c, manual, byID[t.ProjectID], t, nil); err != nil || acted {
+		if acted, err := e.reviewDelegateTask(ctx, c, manual, byID[t.ProjectID], t, nil, board); err != nil || acted {
 			return acted, t.ID, err
 		}
 	}
@@ -291,6 +312,7 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 				if err != nil {
 					return false, "", err
 				}
+				board.observe(p, batch, status)
 				for _, t := range batch {
 					if t.ProjectID != p.ID || t.Status != status || !delegateReviewable(t) || t.Result != nil ||
 						t.LastRunID != "" || t.AssigneeID == me.ID {
@@ -318,32 +340,30 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 			if err != nil {
 				return false, "", err
 			}
-		}
-		if status == domain.Backlogged {
-			// Public activity can lag a claim. Do not queue work behind an
-			// active execution even when its last heartbeat still says idle.
+			// Only collect additional workload context if triage is needed.
+			// Treat running work separately from pauses even when a public
+			// heartbeat still reports the worker idle.
 			for _, p := range managed {
-				running, err := e.delegateTasks(ctx, p.ID, domain.Running)
-				if err != nil {
-					return false, "", err
-				}
-				for _, t := range running {
-					l := load[t.AssigneeID]
-					l.running = true
-					load[t.AssigneeID] = l
+				for _, lane := range []domain.Status{domain.Running, domain.Paused, domain.Completed} {
+					err := e.scanDelegateTasks(ctx, p.ID, lane, func(page []domain.Task) {
+						board.observe(p, page, lane)
+					})
+					if err != nil {
+						return false, "", err
+					}
 				}
 			}
 		}
 		sortTasksByPriority(queue)
 		for _, t := range queue {
 			p := byID[t.ProjectID]
-			candidates := triageWorkers(roster, me, p, t, load)
+			candidates := triageWorkers(roster, me, p, t, board.load)
 			if len(candidates) == 0 {
 				// Worker status changes need not produce a task update.
 				deferWorkUntil(ctx, e.Now().Add(time.Duration(domain.HealthReportSeconds+1)*time.Second))
 				continue
 			}
-			if acted, err := e.reviewDelegateTask(ctx, c, manual, p, t, candidates); err != nil || acted {
+			if acted, err := e.reviewDelegateTask(ctx, c, manual, p, t, candidates, board); err != nil || acted {
 				return acted, t.ID, err
 			}
 		}
@@ -357,7 +377,7 @@ func validateDelegateQuestion(launch Launch, reply provider.Reply) error {
 	}
 	triage := reply.Triage
 	draft := launch.Phase == "task-triage" && reply.Outcome == "reviewed" && triage != nil &&
-		triage.Decision == "defer" && triage.Priority == 0 && triage.Importance == 0 && triage.AssigneeID == "" && triage.Source == nil
+		triage.Decision == "defer" && len(triage.DependsOn) == 0 && triage.Priority == 0 && triage.Importance == 0 && triage.AssigneeID == "" && triage.Source == nil
 	readiness := launch.Phase == "task-readiness" && triage == nil && (reply.Outcome == "blocked" || reply.Outcome == "paused")
 	verification := launch.Phase == domain.VerificationRun && triage == nil && reply.Outcome == "paused" && reply.Decision == ""
 	if (launch.ExecutorAgent != nil && launch.ExecutorAgent.Founder) || (launch.Task != nil && launch.AgentID != "" && launch.AgentID == launch.Task.AssigneeID) ||
@@ -399,6 +419,18 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 		}
 		choice := reply.Triage
 		task := *launch.Task
+		if len(choice.DependsOn) > 0 {
+			policy, err := launch.deferOn(choice.DependsOn)
+			if err != nil {
+				return err
+			}
+			// Register the wait in one revision-checked change. A task can
+			// already be done by submit time, so never set a local deferral.
+			if _, err = change(task, journal.ID+".triage-wait", "coordinate", reply.Summary, func(r *domain.TaskChange) { r.Coordination = policy }); err != nil {
+				return err
+			}
+			return e.done(ctx, journal)
+		}
 		var err error
 		if (choice.Priority != 0 && choice.Priority != task.Priority) || (choice.Importance != 0 && choice.Importance != task.Importance) {
 			priority := choice.Priority
@@ -518,7 +550,7 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 			// Using a fresh task here could hide another author's racing reply.
 			discussion++
 		}
-		key := fmt.Sprintf("%d:%d:%d", launch.Task.SpecGeneration, discussion, launch.Project.Epoch)
+		key := delegateReadinessKey(*launch.Task, discussion, launch.Project.Epoch)
 		if err := e.State.Put(ctx, "task-readiness:"+launch.Task.ID, key); err != nil {
 			return err
 		}

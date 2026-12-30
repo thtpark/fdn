@@ -2594,6 +2594,10 @@
       "id": 6,
       "name": "cursor"
     },
+    "DependsOn": {
+      "id": 8,
+      "name": "depends_on"
+    },
     "IncludeArchived": {
       "id": 4,
       "name": "include_archived"
@@ -2601,6 +2605,10 @@
     "Limit": {
       "id": 5,
       "name": "limit"
+    },
+    "OwnerID": {
+      "id": 7,
+      "name": "owner_id"
     },
     "ProjectID": {
       "id": 1,
@@ -6796,6 +6804,14 @@
       "id": 28,
       "name": "clarity"
     },
+    "Coordination": {
+      "id": 53,
+      "name": "coordination"
+    },
+    "CoordinationSince": {
+      "id": 55,
+      "name": "coordination_since"
+    },
     "CreatedAt": {
       "id": 20,
       "name": "created_at"
@@ -6804,6 +6820,10 @@
       "id": 19,
       "name": "created_by"
     },
+    "DependencyRevision": {
+      "id": 57,
+      "name": "dependency_revision"
+    },
     "Description": {
       "id": 4,
       "name": "description"
@@ -6811,6 +6831,10 @@
     "DiscussionGeneration": {
       "id": 17,
       "name": "discussion_generation"
+    },
+    "EscalatedAt": {
+      "id": 56,
+      "name": "escalated_at"
     },
     "Failures": {
       "id": 33,
@@ -6863,6 +6887,10 @@
     "ParentID": {
       "id": 13,
       "name": "parent_id"
+    },
+    "PendingDependencies": {
+      "id": 54,
+      "name": "pending_dependencies"
     },
     "Policy": {
       "id": 23,
@@ -6998,6 +7026,10 @@
       "id": 27,
       "name": "catalog"
     },
+    "Coordination": {
+      "id": 36,
+      "name": "coordination"
+    },
     "Decision": {
       "id": 19,
       "name": "decision"
@@ -7113,6 +7145,24 @@
     "WorkspaceRef": {
       "id": 14,
       "name": "workspace_ref"
+    }
+  },
+  "TaskCoordination": {
+    "DependsOn": {
+      "id": 2,
+      "name": "depends_on"
+    },
+    "EscalateAfterMinutes": {
+      "id": 3,
+      "name": "escalate_after_minutes"
+    },
+    "EscalateTo": {
+      "id": 4,
+      "name": "escalate_to"
+    },
+    "OwnerID": {
+      "id": 1,
+      "name": "owner_id"
     }
   },
   "TaskOccurrence": {
@@ -7231,6 +7281,10 @@
     "AttachmentIDs": {
       "id": 11,
       "name": "attachment_ids"
+    },
+    "Coordination": {
+      "id": 23,
+      "name": "coordination"
     },
     "Description": {
       "id": 5,

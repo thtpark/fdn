@@ -19,6 +19,9 @@ func (s *Store) recoveryReady(ctx context.Context, tx *sql.Tx, actor domain.Agen
 		task.Status != domain.Paused || !task.UnsafeRetry || task.Waiting == nil || task.Waiting.Kind != "retry" {
 		return domain.Fail(domain.Prerequisite, "recovery requires stopped work with an unresolved retry fence")
 	}
+	if err := requireDependencies(ctx, tx, task); err != nil {
+		return err
+	}
 	approved, err := s.validApproval(ctx, tx, project, task, task.Readiness, false)
 	if err != nil {
 		return err
@@ -71,6 +74,9 @@ func (s *Store) authorizeRecoveryReview(ctx context.Context, tx *sql.Tx, actor d
 	if task.Status != domain.Paused || !task.UnsafeRetry || task.ActiveRun != nil || task.Waiting == nil ||
 		task.Waiting.Kind != "retry" || task.RetryApproval != nil || task.RecoveryAttempts >= domain.MaxTaskRecoveries {
 		return domain.Fail(domain.Prerequisite, "corrective review requires stopped uncertain work and available recovery budget")
+	}
+	if err := requireDependencies(ctx, tx, *task); err != nil {
+		return err
 	}
 	approved, err := s.validApproval(ctx, tx, project, *task, task.Readiness, false)
 	if err != nil {

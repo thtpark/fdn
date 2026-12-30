@@ -1248,12 +1248,76 @@ process arguments, credentials, transcripts or workspace paths. The private
 identity proxy narrowly forwards the exact control routes; it does not grant
 authority or forward caller-supplied identity headers.
 
+## Task coordination
+
+Use the task's acceptance criteria to define the outcome. Assign an owner to
+follow it across handoffs. Keep project-specific instructions in project notes
+or standing responsibilities. To hold dispatch until inventory and packing
+have both been accepted, save the following example as `dispatch.json`. Use
+real IDs from the same project and the current revision from `task show`.
+
+```json
+{
+  "expected_revision": 7,
+  "kind": "coordinate",
+  "reason": "Dispatch once inventory and packing are accepted",
+  "coordination": {
+    "owner_id": "agent_coordinator",
+    "depends_on": ["task_inventory", "task_packing"],
+    "escalate_after_minutes": 60,
+    "escalate_to": "agent_shift_lead"
+  }
+}
+```
+
+```sh
+agent-cli task change task_dispatch --input dispatch.json
+agent-cli task list --project project_warehouse --owner agent_coordinator
+agent-cli task list --depends-on task_inventory
+```
+
+The list filters combine with assignment and status. The `tasks` observer
+accepts `owner` and `depends_on` too. The latter finds direct dependents even
+after the prerequisite is satisfied. Check `pending_dependencies` for the
+IDs still blocking work.
+
+- Supply the same optional `coordination` object at creation. The creator
+  becomes owner when omitted. A proposer can add prerequisites to their own
+  draft at creation. Assigning someone else, setting an escalation or changing
+  an existing task requires the Founder or a project delegate. Ownership
+  follows task updates through reassignment and grants no additional powers.
+- A change replaces the policy. Omitting the owner retains the current owner
+  or defaults to the actor. Include prerequisites and escalation fields you
+  want to keep. An empty object clears the policy. Work with open project
+  tasks outside active runs. Adhoc records, management inspections and
+  repetitive parents are excluded.
+- Set up to 32 distinct direct prerequisites before execution and outside
+  recorded holds. Changing the list invalidates prior approval and clarity.
+  Cycles, other projects, templates and abandoned prerequisites are rejected.
+  If a prerequisite is later cancelled, review and replace the dependency.
+- Only `done` counts, including acceptance under a permitted skip-verification
+  policy. A result awaiting verification still blocks. Acceptance or withdrawal
+  updates the waiting task and wakes its observers. The task keeps its queue
+  status, assignment, outstanding questions and approval requirements. Work
+  already running keeps its original snapshot. Rework checks prerequisites again.
+- To escalate, supply both a delay of 1–525600 minutes and a current Founder
+  or project delegate. The first eligible project health sweep after the delay
+  sends one private notice. Changes to status, policy or pending prerequisites
+  start a fresh interval. Comments alone do not restart the clock. The notice
+  replaces the ordinary queue reminder for that wait and grants no authority.
+
+During triage a delegate sees workload counts for candidates across managed
+projects. A delegate may defer on specific offered task IDs in the same
+project using `{"decision":"defer","depends_on":["task_packing"]}` in
+`triage`. This records a durable wait. A free-text reason alone creates no
+dependency. A project can use the same mechanism for any sequence of outcomes.
+
 ## Tasks, approvals and run projections
 
 | Command | Arguments/input |
 | --- | --- |
-| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
-| `agent-cli task list` | `[--project ID --assignee ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
+| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional coordination/skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
+| `agent-cli task list` | `[--project ID --assignee ID --owner ID --depends-on TASK_ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
 | `agent-cli task summary` | `[--project ID --assignee ID --include-archived]`; read-only server counts across all matching tasks grouped by status and Kanban lane (`backlog`, `todo`, `in_progress`, `awaiting_verification`, `done`, `closed`, `total`, `by_status`), independent of page limits |
 | `agent-cli task show` | `TASK`; current protected/ordinary context |
 | `agent-cli task change` | `TASK --input FILE`; typed mutation kinds below, reason required |
@@ -1294,6 +1358,7 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 
 | Kind | Allowed decision fields / gate |
 | --- | --- |
+| `coordinate` | `coordination` replaces the outcome owner, prerequisites and optional escalation under current project authority. See [task coordination](#task-coordination). |
 | `edit` | title, description, acceptance_criteria, priority, importance, attachment_ids, input_file_ids, publication_version_ids; execution-affecting change invalidates old approval |
 | `recurrence` | recurrence object (`cadence` hourly/daily/weekly/monthly, `interval`, IANA `timezone`, `hour`, `minute`, `weekdays`/`month_day`, `first_eligible_at`, optional `until_at`/`effective_from_at`, `missed_policy` skip/catch-up, `max_catch_up` 1-32, `inherit_readiness`, `require_prior_terminal`, `paused`); project authority, repetitive parents only, invalidates readiness |
 | `recurrence-reconcile` | reconcile object (`effective_from_at`, optional `skip_period_keys`); project authority clears post-restore `reconcile_required` fence without rerunning pre-restore external periods |

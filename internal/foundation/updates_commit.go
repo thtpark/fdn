@@ -235,6 +235,9 @@ func projectParties(p domain.Project, parties updateParties) {
 
 func (r *updateRouter) taskParties(t domain.Task, parties updateParties) error {
 	parties.add(t.CreatedBy, t.AssigneeID)
+	if t.Coordination != nil {
+		parties.add(t.Coordination.OwnerID)
+	}
 	if t.ActiveRun != nil {
 		parties.add(t.ActiveRun.AgentID)
 	}
