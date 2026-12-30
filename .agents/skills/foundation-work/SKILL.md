@@ -30,7 +30,8 @@ effects and current PR authority. See [coverage](../../../COMMANDS.md#choose-a-p
    Founder/self defaults use `agent preferences AGENT --input FILE` or
    `preferred_model:{provider,model,reason}`; `agent model-options AGENT` returns
    fresh authenticated computer-bound choices (Task > agent > local defaults;
-   unavailable models delegate to provider). The existing installing user owns all
+   unavailable models delegate to provider). Never select Founder-only saved
+   Codex suggestions as authenticated choices. The existing installing user owns all
    worker state and keys; follow AGENTS.md same-user owner-only proxy and
    no-new-account rules. For all routine tool-enabled jobs, install needed tools
    autonomously and non-interactively within existing OS permissions via

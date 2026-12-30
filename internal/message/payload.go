@@ -26,6 +26,15 @@ var taskHash = domain.Hash(taskContract)
 // TaskSchemaSHA256 binds task operations without changing maintenance or rollout messages.
 func TaskSchemaSHA256() string { return taskHash }
 
+//go:embed provider_catalog.proto
+var catalogContract string
+
+var catalogHash = domain.Hash(catalogContract)
+
+// CatalogSchemaSHA256 binds provider-catalog and preference operations without
+// changing the frozen base S2 session contract.
+func CatalogSchemaSHA256() string { return catalogHash }
+
 //go:embed rollout.proto
 var rolloutContract string
 

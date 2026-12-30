@@ -9,6 +9,7 @@ import (
 
 func CollectCatalog(ctx context.Context, executor Executor, now func() time.Time) (domain.ProviderCatalogObservation, error) {
 	catalog := domain.ProviderCatalogObservation{Version: domain.ProviderCatalogVersion, Providers: []domain.ProviderModelCatalog{}}
+	remaining := domain.MaxProviderModels
 	for _, name := range domain.ProviderNames() {
 		if err := ctx.Err(); err != nil {
 			return catalog, err
@@ -32,10 +33,26 @@ func CollectCatalog(ctx context.Context, executor Executor, now func() time.Time
 					observation.ModelProblem = domain.Unavailable
 				} else if health.Authentication == "authenticated" {
 					observation.Models = append(observation.Models, health.Models...)
+					remaining -= len(observation.Models)
+				} else if name == "codex" && health.Authentication == "credentials-present-unverified" {
+					seen := make(map[string]bool)
+					for _, id := range health.Models {
+						if domain.ValidCodexSuggestion(id) && !seen[id] {
+							observation.SuggestedModels = append(observation.SuggestedModels, id)
+							seen[id] = true
+						}
+					}
 				}
 			}
 		}
 		catalog.Providers = append(catalog.Providers, observation)
+	}
+	// Suggestions must never displace authenticated providers from the report.
+	for i := range catalog.Providers {
+		if p := &catalog.Providers[i]; len(p.SuggestedModels) > max(remaining, 0) {
+			p.SuggestedModels = nil
+			p.ModelProblem = domain.Unavailable
+		}
 	}
 	catalog.ObservedAt = now().UTC().Unix()
 	return catalog, domain.ValidateProviderCatalog(catalog)

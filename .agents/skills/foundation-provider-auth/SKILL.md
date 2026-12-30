@@ -27,8 +27,12 @@ notice/control is durable context, not successful sign-in or permission to start
 login, inference, a session, or another worker.
 
 Foundation 0.3.42 publishes safe computer-generation-bound provider/model
-observations. App options exclude unverified credentials and signed-out/stale
-catalogs. Founder or self may change the agent's shared preferred defaults;
+observations. Signed-out and stale catalogs cannot supply choices. A saved
+Codex login may report separate `suggested_models` to Founder. These IDs
+prove neither access nor spending authorization. Only Founder may explicitly
+choose one of those models or the provider default from a fresh nonempty
+list with `catalog.allow_unverified_codex`. Never use these suggestions for
+automatic selection. Founder or self may change the agent's shared preferred defaults;
 task choices, mode and running calls remain unchanged. A model-choice message
 requests a decision, not authentication or execution approval.
 

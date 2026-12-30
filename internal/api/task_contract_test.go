@@ -21,6 +21,18 @@ func TestTaskPolicyOperationsFailClosedAndKeepMaintenance(t *testing.T) {
 			}
 		}
 	}
+	for _, pattern := range []string{"GET /v1/agents/{id}/model-options", "POST /v1/agents/{id}/model-options", "POST /v1/agents/{id}/preferences"} {
+		name := operationName(pattern)
+		base, ok := strings.CutSuffix(name, "."+message.CatalogSchemaSHA256())
+		if !ok {
+			t.Fatal(name)
+		}
+		for _, old := range []string{base, base + "." + domain.Hash("stale")} {
+			if err := ValidateOrdinaryMessage(message.Request{Operation: old, Payload: []byte{0xff}}); err == nil || domain.AsFault(err).Code != domain.Denied {
+				t.Fatal(old, err)
+			}
+		}
+	}
 	if operationName("GET /v1/upgrades/context") != "query.upgrades.context" || operationName("GET /v1/upgrades/rollouts/{id}") != "query.upgrades.rollouts.by_id."+message.RolloutSchemaSHA256() {
 		t.Fatal("existing receiver lost upgrade access")
 	}

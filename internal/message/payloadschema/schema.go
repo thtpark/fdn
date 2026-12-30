@@ -433,13 +433,21 @@ func Contracts() (base, rollout string, err error) {
 	extension.MessageType = slices.DeleteFunc(extension.MessageType, func(m *descriptorpb.DescriptorProto) bool {
 		return shared[m.GetName()]
 	})
-	// These fields are versioned with the task operations. Keep the base
-	// descriptor byte-identical so installed maintenance receivers can join.
+	// These fields are versioned with the task and catalog operations. Keep the
+	// base descriptor byte-identical so installed maintenance receivers can join.
 	for _, m := range core.MessageType {
 		switch m.GetName() {
 		case "Go_Task", "Go_TaskChange", "Go_TaskRequest", "Go_Project", "Go_GrantRequest":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
 				return f.GetName() == "skip_verification" || f.GetName() == "management_key" || f.GetName() == "management_subject" || f.GetName() == "management_evidence" || f.GetName() == "verification_only" || f.GetName() == "verifiers"
+			})
+		case "Go_ProviderCatalogBinding":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "allow_unverified_codex"
+			})
+		case "Go_ProviderModelCatalog":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "suggested_models"
 			})
 		}
 	}
@@ -489,7 +497,7 @@ func TaskContract() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	names := map[string]bool{"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true, "Go_TaskRequest": true, "Go_TaskChange": true, "Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true, "Go_ReportOutcome": true}
+	names := map[string]bool{"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true, "Go_ProviderCatalogBinding": true, "Go_TaskRequest": true, "Go_TaskChange": true, "Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true, "Go_ReportOutcome": true}
 	file.MessageType = slices.DeleteFunc(file.MessageType, func(m *descriptorpb.DescriptorProto) bool { return !names[m.GetName()] })
 	for _, m := range file.MessageType {
 		m.Name = proto.String("Policy_" + m.GetName())
@@ -497,6 +505,43 @@ func TaskContract() (string, error) {
 			name := strings.TrimPrefix(f.GetTypeName(), "."+Package+".")
 			if names[name] {
 				f.TypeName = proto.String("." + Package + ".Policy_" + name)
+			}
+		}
+	}
+	return strings.TrimSuffix(renderContract(file, "internal/message/payload.proto"), "\n"), nil
+}
+
+// CatalogContract describes the provider-catalog and preference payloads
+// carrying saved Codex suggestions and explicit Founder catalog bindings.
+// The extension imports common message types from the frozen base contract.
+func CatalogContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.ProviderCatalogRequest](),
+		reflect.TypeFor[domain.ComputerModelOptions](),
+		reflect.TypeFor[domain.AgentModelOptions](),
+		reflect.TypeFor[domain.AgentPreferencesRequest](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_ProviderCatalogBinding":     true,
+		"Go_ProviderModelCatalog":       true,
+		"List_Go_ProviderModelCatalog":  true,
+		"Go_ProviderCatalogObservation": true,
+		"Go_ProviderCatalogRequest":     true,
+		"Go_ComputerModelOptions":       true,
+		"List_Go_ComputerModelOptions":  true,
+		"Go_AgentModelOptions":          true,
+		"Go_AgentPreferencesRequest":    true,
+	}
+	file.MessageType = slices.DeleteFunc(file.MessageType, func(m *descriptorpb.DescriptorProto) bool { return !names[m.GetName()] })
+	for _, m := range file.MessageType {
+		m.Name = proto.String("Catalog_" + m.GetName())
+		for _, f := range m.Field {
+			name := strings.TrimPrefix(f.GetTypeName(), "."+Package+".")
+			if names[name] {
+				f.TypeName = proto.String("." + Package + ".Catalog_" + name)
 			}
 		}
 	}

@@ -93,14 +93,22 @@ func (s *Store) AgentModelOptions(ctx context.Context, actor, target string) (re
 			return result, domain.Fail(domain.Internal, "provider model catalog belongs to another computer")
 		}
 		report.Stale = result.ServerObservedAt-report.ReceivedAt > domain.ProviderCatalogFreshSeconds
+		if !reader.Founder {
+			for i := range report.Observation.Providers {
+				report.Observation.Providers[i].SuggestedModels = nil
+			}
+		}
 		result.Computers = append(result.Computers, report)
 	}
 	return result, nil
 }
 
-func (s *Store) validateModelChoice(ctx context.Context, q queryer, target string, binding domain.ProviderCatalogBinding, provider, model string) error {
+func (s *Store) validateModelChoice(ctx context.Context, q queryer, actor domain.Agent, target string, binding domain.ProviderCatalogBinding, provider, model string) error {
+	if binding.AllowUnverifiedCodex && !actor.Founder {
+		return domain.Fail(domain.Denied, "only Founder may opt into a saved unverified Codex login")
+	}
 	if !domain.ValidOperation(binding.BindingID) || binding.Generation <= 0 || provider == "" {
-		return domain.Fail(domain.Invalid, "authenticated model selection requires an exact enrolled computer and provider")
+		return domain.Fail(domain.Invalid, "model selection requires an exact enrolled computer and provider")
 	}
 	identity, err := get[domain.AgentIdentity](ctx, q, "agent_identities", binding.BindingID)
 	if err != nil {
@@ -113,8 +121,14 @@ func (s *Store) validateModelChoice(ctx context.Context, q queryer, target strin
 	if err != nil {
 		return err
 	}
-	if report.BindingID != binding.BindingID || report.Generation != binding.Generation ||
-		!report.Allows(provider, model, s.timestamp()) {
+	if report.BindingID != binding.BindingID || report.Generation != binding.Generation {
+		return domain.Fail(domain.Prerequisite, "the selected computer has no current model catalog")
+	}
+	if binding.AllowUnverifiedCodex {
+		if provider != "codex" || !report.SuggestsCodex(model, s.timestamp()) {
+			return domain.Fail(domain.Prerequisite, "the selected computer has no matching fresh saved Codex suggestion")
+		}
+	} else if !report.Allows(provider, model, s.timestamp()) {
 		return domain.Fail(domain.Prerequisite, "the selected provider/model has no fresh authenticated observation on that computer")
 	}
 	return nil

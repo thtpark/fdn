@@ -79,6 +79,8 @@ func operationName(pattern string) string {
 		"POST /v1/project-creation-grants", "POST /v1/projects/{id}/delegates",
 		"GET /v1/ownership", "GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/tasks", "POST /v1/tasks/{id}/change", "POST /v1/tasks/{id}/report":
 		return name + "." + message.TaskSchemaSHA256()
+	case "GET /v1/agents/{id}/model-options", "POST /v1/agents/{id}/model-options", "POST /v1/agents/{id}/preferences":
+		return name + "." + message.CatalogSchemaSHA256()
 	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}", "POST /v1/upgrades/rollouts/{id}/recover":
 		return name + "." + message.RolloutSchemaSHA256()
 	}

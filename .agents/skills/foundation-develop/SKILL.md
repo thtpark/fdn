@@ -26,7 +26,9 @@ the enrollment CA or an arbitrary URL. New/existing tool and consumer/adoption
 scenarios must verify actual bytes and interfaces, not metadata alone.
 
 From 0.3.42, keep authenticated model catalogs bound to the current computer/key
-generation, with server-clock freshness and unchanged replay. Default writes
+generation, with server-clock freshness and unchanged replay. Test saved
+Codex suggestions separately. Require a Founder opt-in for bound choices
+and exclude suggestions from authenticated options and worker prompts. Default writes
 allow Founder or self, never another ordinary actor or a task-pin override.
 Antigravity uses the official standalone CLI/ACP, verified native assets and
 fixed tool-isolated profiles. Qualify parser bounds, protected human login,
