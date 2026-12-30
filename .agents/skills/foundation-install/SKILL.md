@@ -5,6 +5,15 @@ description: "Use when installing Foundation, agents, new internal tools or adop
 
 # Install or upgrade Foundation
 
+For 0.3.96, check the [transition from 0.3.95](../../../DEPLOYMENT.md#upgrade-to-0396).
+The currently running server controls admission. New server-only
+rollouts on 0.3.96 are independent of agent state. Retain the original
+status and recovery key and verify server and worker receipts separately.
+
+For 0.3.94, follow the [server and receiver upgrade](../../../DEPLOYMENT.md#upgrade-to-0394)
+before using automatic worker updates. Server SQL17 adds indexes. SQL16
+binaries cannot open SQL17. Retain the encrypted pre-migration rollback and key.
+
 For 0.3.86, read [Responsibilities upgrade](../../../DEPLOYMENT.md#responsibilities-upgrade)
 before activation. SQL16 and the new native payload require coordinated
 preparation of all paired services before the server switches.
@@ -41,6 +50,17 @@ verification. Never renew its permit, repeat backup/stop or adopt another or
 uncertain job. Generic tool `prepared` is payload staging before admission and
 still requires fresh unexpired authority. Older helpers need an explicitly
 authorized verified published-helper bootstrap, not a bypass or state edit.
+
+For compatible official receivers, follow the
+[space checks](../../../DEPLOYMENT.md#disk-space-before-native-shutdown)
+and [worker retention policy](../../../DEPLOYMENT.md#retain-one-official-worker-rollback).
+Workers from 0.3.93 keep one verified official rollback by default. Set
+`prune_official_worker_backups` to `false` in the protected policy before
+a fresh plan to keep all. Preserve the current rollback and off-host key
+until the replacement is verified. Inspect leftover evidence separately.
+Compatible workers can reclaim older verified rollbacks and cold Go and
+npm cache files when a capacity check fails before shutdown. Never assume
+the sole rollback can be spent to create space for its replacement.
 
 The paired receiver's 0.3.55+ protected `prune_obsolete_backups` option
 automatically retires proved obsolete archives before a fresh upgrade. Follow
@@ -120,6 +140,27 @@ commands.
    `upgrade check`, `upgrade plan --input TARGETS --output PLAN`, `upgrade apply
    --input PLAN` and `upgrade status --input PLAN` after an operator bootstraps
    upgrade-capable binaries and each protected native policy/CA/receiver.
+   With a compatible 0.3.91 server, CLI and identity proxy, a manual Founder
+   may add `--rollout-window 4h` to one Foundation-routed apply. Keep the plan
+   and recovery key. Use read-only status after a disconnect. Never replay
+   apply or extend an earlier permit.
+   With 0.3.94 or newer on the server, approving device and supervised
+   receivers, check `autonomous_workers_supported` before offering
+   `--automatic-workers`. Plan only the Foundation server and use
+   `--rollout-window 4h --automatic-workers` on apply. This authorizes
+   eligible AI workers, including later enrollees, to request that exact
+   verified release beyond the server start window while Founder authority
+   stays current. Retain the plan and key. Check `upgrade status --input PLAN`
+   for server verification and `upgrade fleet` for worker counts. The
+   Founder's local installation remains a separate step.
+   A compatible Founder can add `--follow-server` to a server-first plan
+   with enrolled AI workers. After server verification, check the original
+   plan for each worker's independent installation and verification.
+   For delegated 0.3.92+ upgrades, check the overall result after the
+   receivers verify services and encrypted backups. Supervise both native
+   receiver types through activation. An older idle companion can require
+   one supervised restart after confirming it is safe. Follow the
+   [rollout guidance](../../../DEPLOYMENT.md#upgrade-to-0392).
    From 0.3.39, exact minimal role/target/platform entries use Foundation-routed
    inspect/challenge/status without per-target SSH or cloud login; an explicit
    `--via-foundation` overrides older operator target files. Native policies
@@ -165,7 +206,8 @@ commands.
    `/var/lib/fdn-files`, 0711). Provision it outside private state with traversable
    ancestors, sandbox write access and an exact native `backup_paths` entry
    before cutover. No private HOME/state permissions may be weakened.
-   Current server SQL16 adds responsibilities after SQL15 recurring tasks,
+   Current server SQL17 adds maintenance and execution indexes after SQL16
+   responsibilities, SQL15 recurring tasks,
    SQL14 credit ledgers, SQL13 Messenger and SQL12 internal software.
    SQL11 adds private sharing selection while retaining SQL10
    file storage, SQL9 publications/file metadata and

@@ -66,6 +66,16 @@ func TestHeldVerificationVisibleWithoutRetry(t *testing.T) {
 	if err != nil || len(reviews) != 1 || reviews[0].ID != ready.ID || len(holds) != 1 || holds[0].TaskID != held.ID {
 		t.Fatalf("reviews=%v holds=%v error=%v", reviews, holds, err)
 	}
+	f.project.Verifiers, f.project.Delegates = []string{f.me.ID}, nil
+	reviews, holds, err = f.engine.verificationCandidates(ctx, f.me)
+	if err != nil || len(reviews) != 1 || reviews[0].ID != ready.ID || len(holds) != 1 || holds[0].TaskID != held.ID {
+		t.Fatalf("verification-only reviews=%v holds=%v error=%v", reviews, holds, err)
+	}
+	f.project.Verifiers = nil
+	reviews, holds, err = f.engine.verificationCandidates(ctx, f.me)
+	if err != nil || len(reviews) != 0 || len(holds) != 0 {
+		t.Fatalf("revoked reviews=%v holds=%v error=%v", reviews, holds, err)
+	}
 }
 
 func TestVerificationPromptRequiresPRFollowThrough(t *testing.T) {

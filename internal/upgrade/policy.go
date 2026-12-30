@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/user"
@@ -16,27 +17,28 @@ import (
 )
 
 type Policy struct {
-	EnableInternalSoftware    bool     `json:"enable_internal_software,omitempty"`
-	InternalProductID         string   `json:"internal_product_id,omitempty"`
-	DistributionPublicKeyFile string   `json:"distribution_public_key_file,omitempty"`
-	Role                      string   `json:"role"`
-	Name                      string   `json:"name"`
-	InstanceID                string   `json:"instance_id"`
-	TargetID                  string   `json:"target_id"`
-	CAFile                    string   `json:"ca_file"`
-	StateDir                  string   `json:"state_dir"`
-	Method                    string   `json:"method"`
-	Prefix                    string   `json:"prefix,omitempty"`
-	BinaryDir                 string   `json:"binary_dir"`
-	User                      string   `json:"user"`
-	Home                      string   `json:"home"`
-	ConfigFile                string   `json:"config_file"`
-	IdentityConfig            string   `json:"identity_config,omitempty"`
-	ServiceOptions            string   `json:"service_options,omitempty"`
-	BackupPaths               []string `json:"backup_paths"`
-	PruneObsoleteBackups      bool     `json:"prune_obsolete_backups,omitempty"`
-	AllowNativeRestart        bool     `json:"allow_native_restart,omitempty"`
-	RestartTargets            []Target `json:"restart_targets,omitempty"`
+	EnableInternalSoftware     bool     `json:"enable_internal_software,omitempty"`
+	InternalProductID          string   `json:"internal_product_id,omitempty"`
+	DistributionPublicKeyFile  string   `json:"distribution_public_key_file,omitempty"`
+	Role                       string   `json:"role"`
+	Name                       string   `json:"name"`
+	InstanceID                 string   `json:"instance_id"`
+	TargetID                   string   `json:"target_id"`
+	CAFile                     string   `json:"ca_file"`
+	StateDir                   string   `json:"state_dir"`
+	Method                     string   `json:"method"`
+	Prefix                     string   `json:"prefix,omitempty"`
+	BinaryDir                  string   `json:"binary_dir"`
+	User                       string   `json:"user"`
+	Home                       string   `json:"home"`
+	ConfigFile                 string   `json:"config_file"`
+	IdentityConfig             string   `json:"identity_config,omitempty"`
+	ServiceOptions             string   `json:"service_options,omitempty"`
+	BackupPaths                []string `json:"backup_paths"`
+	PruneOfficialWorkerBackups *bool    `json:"prune_official_worker_backups,omitempty"`
+	PruneObsoleteBackups       bool     `json:"prune_obsolete_backups,omitempty"`
+	AllowNativeRestart         bool     `json:"allow_native_restart,omitempty"`
+	RestartTargets             []Target `json:"restart_targets,omitempty"`
 }
 
 var nativeName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
@@ -64,7 +66,34 @@ func protected(path string, owner uint32) error {
 	}
 }
 
+// A worker keeps its latest proven official rollback by default. A protected
+// explicit false opts out. Omitted and true retain their existing encoding.
+func (p Policy) retireWorkerRollbacks() bool {
+	return p.Role == "agent" && (p.PruneOfficialWorkerBackups == nil || *p.PruneOfficialWorkerBackups)
+}
+
+// Before 0.3.93, explicit false and omission had the same encoding. An old
+// installer can therefore leave that fingerprint on an opted-out worker.
+// Accept it only to observe a completed installation, never to apply a
+// permit, recover a partial job or retire an archive.
+func (n *Native) verifiedPolicyMatches(job nativeJob) bool {
+	c := job.Permit.Proposal.Challenge
+	if c.PolicySHA256 == n.policyHash() {
+		return true
+	}
+	p := n.Policy
+	if job.State != "verified" || p.PruneOfficialWorkerBackups == nil || *p.PruneOfficialWorkerBackups {
+		return false
+	}
+	order, err := CompareVersion(c.CurrentVersion, "0.3.93")
+	p.PruneOfficialWorkerBackups = nil
+	return err == nil && order < 0 && c.PolicySHA256 == nativePolicyHash(p)
+}
+
 func (p Policy) Validate() error {
+	if p.PruneOfficialWorkerBackups != nil && *p.PruneOfficialWorkerBackups && p.Role != "agent" {
+		return domain.Fail(domain.Invalid, "official worker backup retention requires an agent updater")
+	}
 	if p.PruneObsoleteBackups && !p.EnableInternalSoftware {
 		return domain.Fail(domain.Invalid, "obsolete backup retirement requires the paired internal software updater")
 	}
@@ -134,8 +163,19 @@ func ReadPolicy(path string) (Policy, error) {
 	if err := protected(path, uint32(os.Geteuid())); err != nil {
 		return policy, err
 	}
-	if err := config.Read(path, &policy); err != nil {
+	// Distinguish an omitted setting from malformed input. Decoding null
+	// directly into *bool would accidentally enable archive removal.
+	input := struct {
+		*Policy
+		Retention json.RawMessage `json:"prune_official_worker_backups"`
+	}{Policy: &policy}
+	if err := config.Read(path, &input); err != nil {
 		return policy, err
+	}
+	if input.Retention != nil {
+		if err := json.Unmarshal(input.Retention, &policy.PruneOfficialWorkerBackups); err != nil || policy.PruneOfficialWorkerBackups == nil {
+			return policy, domain.Fail(domain.Invalid, "official worker backup retention must be true or false")
+		}
 	}
 	if err := policy.Validate(); err != nil {
 		return policy, err

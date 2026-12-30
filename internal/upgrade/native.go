@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -30,13 +31,18 @@ import (
 )
 
 type Native struct {
-	Policy        Policy
-	Runner        process.Runner
-	Catalog       Catalog
-	Now           func() time.Time
-	Lease         func(context.Context, domain.UpgradeLeaseRequest) (domain.UpgradeLease, error)
-	CheckServices func(context.Context) error
-	Mailbox       func(context.Context, domain.MessageWorkerCommand) (domain.MessageWorkerReply, error)
+	challengeUntil int64
+	workerClaim    domain.UpgradeAuthorizationRequest
+	claimedRelease domain.UpgradeRelease
+	freeBytes      func(string) (int64, error)
+	cleanCaches    func(context.Context, uint64, func() error, func() bool) error
+	Policy         Policy
+	Runner         process.Runner
+	Catalog        Catalog
+	Now            func() time.Time
+	Lease          func(context.Context, domain.UpgradeLeaseRequest) (domain.UpgradeLease, error)
+	CheckServices  func(context.Context) error
+	Mailbox        func(context.Context, domain.MessageWorkerCommand) (domain.MessageWorkerReply, error)
 }
 
 type nativeJob struct {
@@ -60,6 +66,7 @@ func NewNative(policy Policy) *Native {
 	native.Lease = native.fetchLease
 	native.CheckServices = native.checkServices
 	native.Mailbox = native.messageMailbox
+	native.cleanCaches = native.reclaimWorkerCaches
 	return native
 }
 
@@ -68,7 +75,26 @@ func (n *Native) ProcessSourceChanged(ctx context.Context, version, commit strin
 	if err != nil {
 		return false, err
 	}
-	return installedVersion != version || installedCommit != commit, nil
+	if n.Policy.Role == "agent" {
+		// The agent CLI is the inventory authority, but the supervisor starts
+		// agent-service. Never yield on a partially replaced package.
+		var service struct{ Version, Commit string }
+		if err := n.jsonCommand(ctx, filepath.Join(n.Policy.BinaryDir, "agent-service"), []string{"--version"}, true, &service); err != nil {
+			return false, err
+		}
+		if service.Version != installedVersion || service.Commit != installedCommit {
+			return false, domain.Fail(domain.Conflict, "installed CLI and supervised agent service do not yet match")
+		}
+	}
+	order, err := CompareVersion(installedVersion, version)
+	if err != nil {
+		return false, err
+	}
+	if order == 0 && installedCommit != commit {
+		return false, domain.Fail(domain.Conflict, "same receiver version has a different immutable source")
+	}
+	// An operator may have staged a newer receiver ahead of activation.
+	return order > 0, nil
 }
 
 func (n *Native) checkServices(ctx context.Context) error {
@@ -268,7 +294,7 @@ func (n *Native) fetchLease(ctx context.Context, request domain.UpgradeLeaseRequ
 	return lease, message.UnmarshalPayload(data, &lease)
 }
 
-func (n *Native) startLease(ctx context.Context, permit domain.UpgradePermit, ca []byte) error {
+func (n *Native) startLease(ctx context.Context, permit domain.UpgradePermit, ca []byte, directory string, plan *coldBackupPlan) error {
 	request := domain.UpgradeLeaseRequest{PermitSHA256: domain.Hash(permit.Signature), Nonce: domain.NewToken()}
 	if n.Lease == nil {
 		return domain.Fail(domain.Prerequisite, "native updater cannot start without a fresh server authority lease")
@@ -280,10 +306,22 @@ func (n *Native) startLease(ctx context.Context, permit domain.UpgradePermit, ca
 	if err != nil {
 		return err
 	}
+	// Recheck space after the round trip. Include the final filesystem
+	// queries in the freshness bound, even if a mount is slow to respond.
+	if err := n.checkBackupSpace(directory, plan); err != nil {
+		return err
+	}
+	if err := leaseCtx.Err(); err != nil {
+		return err
+	}
 	if time.Since(start) >= 20*time.Second {
 		return domain.Fail(domain.Unavailable, "native start-lease request exceeded its monotonic freshness bound")
 	}
-	return VerifyLease(lease, request, ca, n.Now())
+	now := n.Now()
+	if err := verifyPermit(permit, ca, now, false); err != nil {
+		return err
+	}
+	return VerifyLease(lease, request, ca, now)
 }
 func (n *Native) jsonCommand(ctx context.Context, binary string, arguments []string, asUser bool, target any) error {
 	output := process.NewBuffer(domain.MaxBody)
@@ -444,10 +482,29 @@ func (n *Native) idle(ctx context.Context) (string, error) {
 }
 
 func (n *Native) idleState(ctx context.Context) (string, bool, error) {
+	return n.observeWorker(ctx, observeForInstall)
+}
+
+// Retention runs after the last verified rollout receiver may have been
+// restored to AI. A live task does not use the protected rollback directory.
+func (n *Native) retentionFence(ctx context.Context) (string, bool, error) {
+	return n.observeWorker(ctx, observeForRetention)
+}
+
+type workerObservation int
+
+const (
+	observeForInstall workerObservation = iota
+	observeForRetention
+	observeForClaim
+)
+
+func (n *Native) observeWorker(ctx context.Context, purpose workerObservation) (string, bool, error) {
 	if n.Policy.Role == "foundation" {
 		return "", true, nil
 	}
 	var result struct {
+		Running bool              `json:"daemon_running"`
 		Pending []json.RawMessage `json:"pending_invocations"`
 		Fence   json.RawMessage   `json:"session_fence"`
 		Work    struct {
@@ -462,10 +519,16 @@ func (n *Native) idleState(ctx context.Context) (string, bool, error) {
 	if result.Pending == nil || result.Work.PendingReports == nil {
 		return "", false, domain.Fail(domain.Unavailable, "native work status omitted required pending-invocation/report observations")
 	}
-	if len(result.Pending) != 0 || *result.Work.PendingReports != 0 {
+	// The runner must be available to observe the temporary pause. Never
+	// claim on behalf of a stopped worker with stale AI configuration.
+	if purpose == observeForClaim && (!result.Running || result.Work.Mode != "ai" || len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
+		return "", false, nil
+	}
+	requirePause := purpose == observeForInstall
+	if requirePause && (len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
 		return "", false, domain.Fail(domain.Prerequisite, "worker must be paused with no pending invocation/report; existing fences are preserved, never cleared")
 	}
-	if result.Work.Mode != "manual" {
+	if result.Work.Mode != "manual" && (requirePause || result.Work.Mode != "ai") {
 		return "", false, errors.Join(domain.Fail(domain.Prerequisite, "worker has not yet observed the authoritative Founder pause"), pauseObservationPending)
 	}
 	var fence struct {
@@ -707,8 +770,12 @@ func (n *Native) hasFilesystemFileStore(state string) (bool, error) {
 	return false, nil
 }
 
-func (n *Native) backup(ctx context.Context, directory, recipient string) (string, error) {
+func (n *Native) backup(ctx context.Context, directory, recipient string, plan *coldBackupPlan) (string, error) {
 	paths, err := n.backupPaths()
+	if err != nil {
+		return "", err
+	}
+	args, err := n.backupArgs(paths, plan)
 	if err != nil {
 		return "", err
 	}
@@ -721,12 +788,19 @@ func (n *Native) backup(ctx context.Context, directory, recipient string) (strin
 		return "", err
 	}
 	hash := sha256.New()
-	writer, err := age.Encrypt(io.MultiWriter(file, hash), public)
-	if err != nil {
-		file.Close()
-		return "", err
+	free := n.freeBytes
+	if free == nil {
+		free = diskFree
 	}
-	args := append([]string{"-czf", "-", "--"}, paths...)
+	guard := &backupSpaceWriter{dst: io.MultiWriter(file, hash), dir: directory, free: free}
+	if plan != nil {
+		guard.reserve = plan.reserve
+	}
+	writer, err := age.Encrypt(guard, public)
+	if err != nil {
+		return "", backupHeaderFailure(directory, file, err)
+	}
+
 	evidence, evidenceErr := newBackupEvidenceRunner(directory, n.Runner, n.Now)
 	if evidenceErr == nil {
 		recorded := *n
@@ -734,14 +808,15 @@ func (n *Native) backup(ctx context.Context, directory, recipient string) (strin
 		err = recorded.command(ctx, "/usr/bin/tar", args, false, writer)
 	}
 	err = errors.Join(err, evidenceErr)
-	err = errors.Join(err, writer.Close(), file.Sync(), file.Close())
+	closeErr := errors.Join(writer.Close(), file.Sync(), file.Close())
+	err = errors.Join(err, closeErr)
 	result := backupStreamResult{State: "complete"}
 	if err != nil {
 		result.State, result.Error = "failed", err.Error()
 	}
 	err = errors.Join(err, config.Write(filepath.Join(directory, "backup-result.json"), result))
 	if err != nil {
-		return "", backupEvidenceError(err)
+		return "", backupFailure(directory, evidence, err, closeErr)
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
@@ -821,17 +896,35 @@ func (n *Native) verify(ctx context.Context, job nativeJob) (domain.UpgradeNativ
 		if fence != job.Fence {
 			return reply, domain.Fail(domain.Conflict, "upgrade changed the retained session fence")
 		}
+		var result map[string]any
+		if err := n.jsonCommand(ctx, filepath.Join(n.Policy.BinaryDir, "agent-cli"),
+			[]string{"--config", n.Policy.ConfigFile, "doctor"}, true, &result); err != nil {
+			return reply, err
+		}
 		reply.ResumeSafe = safe
-	} else {
-		reply.ResumeSafe = true
+		return reply, nil
 	}
-	binary := "agent-cli"
-	args := []string{"--config", n.Policy.ConfigFile, "doctor"}
-	if n.Policy.Role == "foundation" {
-		binary = "fdn-service"
+	var result struct {
+		Database string `json:"database"`
+		TLS      string `json:"tls_key_pair"`
+		Schema   int    `json:"schema_version"`
 	}
-	var result map[string]any
-	return reply, n.jsonCommand(ctx, filepath.Join(n.Policy.BinaryDir, binary), args, true, &result)
+	args := []string{"--config", n.Policy.ConfigFile, "--timeout", "300", "doctor"}
+	if err := n.jsonCommand(ctx, filepath.Join(n.Policy.BinaryDir, "fdn-service"), args, true, &result); err != nil {
+		return reply, err
+	}
+	if result.Database != "ok" || result.TLS != "ok" || result.Schema != domain.SchemaVersion {
+		return reply, domain.Fail(domain.Conflict, "Foundation doctor did not confirm the expected database, TLS and schema")
+	}
+	// A slow database check must not mask a restart during verification.
+	if err := n.CheckServices(ctx); err != nil {
+		return reply, err
+	}
+	if err := ctx.Err(); err != nil {
+		return reply, err
+	}
+	reply.ResumeSafe = true
+	return reply, nil
 }
 
 func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest) (domain.UpgradeNativeReply, error) {
@@ -853,6 +946,7 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 			return reply, err
 		}
 		return domain.UpgradeNativeReply{State: "observed", Version: version, Commit: commit,
+			Code: n.rollbackInventory(version, commit, generation),
 			Challenge: &domain.UpgradeChallenge{InstanceID: p.InstanceID, TargetID: p.TargetID, Role: p.Role,
 				Generation: generation, CurrentVersion: version, CurrentCommit: commit, PolicySHA256: n.policyHash()}}, nil
 	}
@@ -871,7 +965,7 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		if err := config.Read(jobPath, &job); err != nil {
 			return reply, err
 		}
-		if job.Permit.Proposal.Challenge.PolicySHA256 != n.policyHash() {
+		if !n.verifiedPolicyMatches(job) {
 			return reply, domain.Fail(domain.Conflict, "native policy changed; retained receipt is not authority for the new configuration")
 		}
 		reply, err := n.verify(ctx, job)
@@ -963,8 +1057,13 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		return reply, err
 	}
 	admitted := readErr == nil && job.State == "prepared"
+	var installPin *rolloutKeeper
 	if admitted {
-		if err := n.verifyColdBackup(directory, job.Backup); err != nil {
+		if request.Action == "apply" && p.retireWorkerRollbacks() {
+			installPin = new(rolloutKeeper)
+			defer installPin.close()
+		}
+		if err := n.verifyForInstall(ctx, directory, job, ca, installPin); err != nil {
 			return reply, err
 		}
 	}
@@ -993,20 +1092,33 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		if release.Platform != runtime.GOOS+"-"+runtime.GOARCH {
 			return reply, domain.Fail(domain.Invalid, "release platform differs from the native computer")
 		}
+		if err := n.ensureUpgradeSpace(ctx, permit, func() error {
+			return n.checkStagingSpace(directory, release.BundleBytes)
+		}); err != nil {
+			return reply, err
+		}
 		if err := n.Catalog.Download(ctx, release, filepath.Join(directory, "release.zip")); err != nil {
 			return reply, err
 		}
 		if _, err := ExtractBundle(filepath.Join(directory, "release.zip"), filepath.Join(directory, "bundle"), release); err != nil {
 			return reply, err
 		}
+		plan, err := n.planColdBackup(ctx)
+		if err != nil {
+			return reply, err
+		}
+		if err := n.ensureUpgradeSpace(ctx, permit, func() error {
+			return n.checkBackupSpace(directory, plan)
+		}); err != nil {
+			return reply, err
+		}
+		// A large inventory may take minutes. Reconfirm local work state
+		// after the scan, immediately before requesting admission.
 		fence, err := n.waitIdle(ctx)
 		if err != nil {
 			return reply, err
 		}
-		if _, err := n.backupPaths(); err != nil {
-			return reply, err
-		}
-		if err := n.startLease(ctx, permit, ca); err != nil {
+		if err := n.startLease(ctx, permit, ca, directory, plan); err != nil {
 			return reply, err
 		}
 		job = nativeJob{Permit: permit, State: "stopping", Fence: fence}
@@ -1025,9 +1137,14 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 				workLock.Close()
 			}
 		}()
-		job.Backup, err = n.backup(ctx, directory, permit.Proposal.BackupRecipient)
+		job.Backup, err = n.backup(ctx, directory, permit.Proposal.BackupRecipient, plan)
 		if err != nil {
-			return reply, err
+			closeErr := workLock.Close()
+			workLock = nil
+			if closeErr != nil {
+				return reply, errors.Join(err, closeErr)
+			}
+			return reply, n.recoverBackupSpace(ctx, directory, job, err)
 		}
 		job.State = "prepared"
 		if err := config.Write(jobPath, job); err != nil {
@@ -1083,12 +1200,40 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		return reply, err
 	}
 	job.State = "verified"
+	reply, err = n.verifyActivation(ctx, job)
+	if err != nil {
+		return reply, err
+	}
+	if err := config.Write(jobPath, job); err != nil {
+		return reply, err
+	}
+	if p.Role == "agent" && reply.ResumeSafe {
+		if err := n.retireVerifiedRollbacks(ctx, directory, job, installPin, nil); err != nil {
+			log.Print("Verified worker upgrade, rollback cleanup incomplete. Inspect retained backup records.")
+		}
+	}
+	return reply, nil
+}
+
+func (n *Native) verifyActivation(ctx context.Context, job nativeJob) (domain.UpgradeNativeReply, error) {
+	if n.Policy.Role == "foundation" {
+		// systemd may report active before the service has initialized its
+		// file store. Starting doctor then can contend for the same lock.
+		if err := n.waitServerReady(ctx); err != nil {
+			return domain.UpgradeNativeReply{}, err
+		}
+		// Allow one full doctor run plus process and source checks. Never
+		// extend the caller's deadline or repeat a failed integrity check.
+		verifyCtx, cancel := context.WithTimeout(ctx, 330*time.Second)
+		defer cancel()
+		return n.verify(verifyCtx, job)
+	}
 	verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	for {
-		reply, err = n.verify(verifyCtx, job)
+		reply, err := n.verify(verifyCtx, job)
 		if err == nil {
-			break
+			return reply, nil
 		}
 		code := domain.AsFault(err).Code
 		if verifyCtx.Err() != nil || (code != domain.Unavailable && code != domain.Prerequisite) {
@@ -1100,7 +1245,39 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		case <-time.After(time.Second):
 		}
 	}
-	return reply, config.Write(jobPath, job)
+}
+
+func (n *Native) waitServerReady(ctx context.Context) error {
+	if n.Mailbox == nil {
+		return domain.Fail(domain.Prerequisite, "Foundation maintenance receiver is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// The peer-checked maintenance listener opens only after startup.
+		// Listing preflights never claims, acknowledges or executes one.
+		probe, stop := context.WithTimeout(ctx, 10*time.Second)
+		response, err := n.Mailbox(probe, domain.MessageWorkerCommand{Preflight: true})
+		stop()
+		if err == nil && response.Error != nil {
+			err = response.Error
+		}
+		if err == nil {
+			return ctx.Err()
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) &&
+			!errors.Is(err, context.DeadlineExceeded) && domain.AsFault(err).Code != domain.Unavailable {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(domain.Fail(domain.Unavailable, "Foundation maintenance listener did not become ready"), ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func fileHash(path string) (string, error) {

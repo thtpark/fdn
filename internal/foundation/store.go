@@ -98,7 +98,7 @@ type FileStoreOptions struct {
 }
 
 func serverSchemas() []string {
-	return []string{schema, autonomousSchema, identitySecuritySchema, updatesSchema, messageRequestsSchema, notesSchema, devicesSchema, observationSchema, publicationsSchema, fileStoreSchema, sharingSchema, deliverySchema, messengerSchema, usageSchema, recurrenceRetentionSchema, responsibilitySchema}
+	return []string{schema, autonomousSchema, identitySecuritySchema, updatesSchema, messageRequestsSchema, notesSchema, devicesSchema, observationSchema, publicationsSchema, fileStoreSchema, sharingSchema, deliverySchema, messengerSchema, usageSchema, recurrenceRetentionSchema, responsibilitySchema, upgradeIndexesSchema}
 }
 
 func OpenWithFiles(ctx context.Context, path string, options FileStoreOptions) (*Store, error) {
@@ -290,7 +290,7 @@ func transact[T any](ctx context.Context, s *Store, actor, action, op string, re
 				return zero, err
 			}
 		}
-		return replayResult[T](ctx, tx, actor, previous)
+		return replayResult[T](ctx, tx, actor, previous, s.timestamp())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, err

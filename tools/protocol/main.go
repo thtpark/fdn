@@ -156,18 +156,24 @@ func run(update, check bool) error {
 		fmt.Println("Field ledger updated; rerun go run ./tools/protocol to compile the new mapping.")
 		return nil
 	}
-	contract, err := payloadschema.Contract()
+	base, rollout, err := payloadschema.Contracts()
 	if err != nil {
 		return err
 	}
-	path := "internal/message/payload.proto"
-	if check {
-		existing, err := os.ReadFile(path)
-		if err != nil || string(existing) != contract {
-			return fmt.Errorf("%s is stale", path)
-		}
-	} else {
-		if err := os.WriteFile(path, []byte(contract), 0644); err != nil {
+	tasks, err := payloadschema.TaskContract()
+	if err != nil {
+		return err
+	}
+	const taskPath = "internal/message/task_policy.proto"
+	const basePath = "internal/message/payload.proto"
+	const rolloutPath = "internal/message/rollout.proto"
+	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout, taskPath: tasks} {
+		if check {
+			existing, err := os.ReadFile(path)
+			if err != nil || string(existing) != contract {
+				return fmt.Errorf("%s is stale", path)
+			}
+		} else if err := os.WriteFile(path, []byte(contract), 0644); err != nil {
 			return err
 		}
 	}
@@ -199,7 +205,7 @@ func run(update, check bool) error {
 	if err := command.Run(); err != nil {
 		return err
 	}
-	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), path)
+	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), basePath, rolloutPath, taskPath)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if err := command.Run(); err != nil {
 		return err

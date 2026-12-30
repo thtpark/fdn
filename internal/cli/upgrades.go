@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -28,7 +29,13 @@ func (a *app) upgradeCommand(ctx context.Context, r *resources, args []string) (
 
 func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, catalog upgrade.Catalog, runner process.Runner) (any, error) {
 	if len(args) == 0 {
-		return nil, domain.Fail(domain.Invalid, "upgrade requires check, plan, apply or status")
+		return nil, domain.Fail(domain.Invalid, "upgrade requires check, plan, apply, status or fleet")
+	}
+	if args[0] == "fleet" {
+		if len(args) != 1 {
+			return nil, domain.Fail(domain.Invalid, "upgrade fleet takes no arguments")
+		}
+		return upgradeFleet(ctx, r.client)
 	}
 	if args[0] == "status" {
 		fs := flag.NewFlagSet("upgrade status", flag.ContinueOnError)
@@ -54,7 +61,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		}
 		client := r.client
 		validated := false
-		ensureFounder := func() error {
+		ensureClient := func() error {
 			if client == nil {
 				var err error
 				client, err = api.NewLocalClient(r.config)
@@ -62,6 +69,12 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 					return err
 				}
 				client.Credential = credential
+			}
+			return nil
+		}
+		ensureFounder := func() error {
+			if err := ensureClient(); err != nil {
+				return err
 			}
 			if !validated {
 				founder, err := api.Call[domain.Agent](ctx, client, "GET", "/v1/me", nil)
@@ -81,6 +94,15 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 					client.Close()
 				}
 			}()
+		}
+		if plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" || plan.FollowServer || plan.AutomaticWorkers || plan.WorkerReleases != nil || strings.HasPrefix(plan.State, "rollout-") {
+			if *operator {
+				return nil, domain.Fail(domain.Denied, "a delegated rollout is tracked only through its Foundation record")
+			}
+			if err := ensureClient(); err != nil {
+				return nil, err
+			}
+			return rolloutStatus(ctx, client, plan)
 		}
 		if plan.Version == 2 && (plan.State == "planning" || plan.State == "planned") && !*operator {
 			observations := []domain.UpgradePreflight{}
@@ -131,15 +153,35 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		return map[string]any{"plan_state": plan.State, "native_results": results,
 			"authority": "native observations and retained plan only; inspection never grants installation or retry authority"}, nil
 	}
-	authority, err := api.Call[domain.UpgradeContext](ctx, r.client, "GET", "/v1/upgrades/context", nil)
-	if err != nil {
-		if domain.AsFault(err).Code == domain.NotFound {
-			return nil, domain.Fail(domain.Prerequisite, "Foundation does not yet support Founder upgrades; install an upgrade-capable release and provision native policies once through an authorized operator")
-		}
-		return nil, err
-	}
 	fs := flag.NewFlagSet("upgrade "+args[0], flag.ContinueOnError)
 	input := fs.String("input", "", "private operator targets or retained upgrade plan")
+	var window rolloutWindow
+	var recoverFrom string
+	var followServer, automaticWorkers bool
+	if args[0] == "apply" {
+		fs.Var(&window, "rollout-window", "delegate this exact sequence to Foundation for 15m through 24h")
+		fs.BoolFunc("automatic-workers", "approve the server and matching packages for autonomous workers", func(value string) error {
+			if automaticWorkers || value != "true" {
+				return domain.Fail(domain.Invalid, "specify --automatic-workers once without a value")
+			}
+			automaticWorkers = true
+			return nil
+		})
+		fs.BoolFunc("follow-server", "let the approved AI workers update independently after Foundation verifies", func(value string) error {
+			if followServer || value != "true" {
+				return domain.Fail(domain.Invalid, "specify --follow-server once without a value")
+			}
+			followServer = true
+			return nil
+		})
+		fs.Func("recover-from", "private prior plan whose first worker failed before receiving a start lease", func(path string) error {
+			if recoverFrom != "" || path == "" || path == "-" {
+				return domain.Fail(domain.Invalid, "specify one retained recovery plan")
+			}
+			recoverFrom = path
+			return nil
+		})
+	}
 	output := ""
 	if args[0] == "plan" {
 		fs.StringVar(&output, "output", "", "new private immutable-source plan")
@@ -158,7 +200,20 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	if err := parse(fs, args[1:]); err != nil {
 		return nil, err
 	}
+	if recoverFrom != "" && window == 0 {
+		return nil, domain.Fail(domain.Invalid, "--recover-from requires --rollout-window on a fresh worker plan")
+	}
+	if followServer && (window == 0 || recoverFrom != "") {
+		return nil, domain.Fail(domain.Invalid, "--follow-server requires --rollout-window and cannot use --recover-from")
+	}
+	if automaticWorkers && (window == 0 || followServer || recoverFrom != "") {
+		return nil, domain.Fail(domain.Invalid, "--automatic-workers requires --rollout-window and cannot use --follow-server or --recover-from")
+	}
 	if args[0] == "check" {
+		authority, err := upgradeAuthority(ctx, r.client, *input == "", false)
+		if err != nil {
+			return nil, err
+		}
 		release, err := catalog.Latest(ctx, platform)
 		if err != nil {
 			return nil, err
@@ -182,42 +237,21 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 			if len(targets.Targets) == 0 || len(targets.Targets) > 32 {
 				return nil, domain.Fail(domain.Invalid, "software inventory requires 1-32 exact Foundation-routed or explicit operator targets")
 			}
-			candidates := map[string]domain.UpgradeRelease{platform: release}
-			for i, target := range targets.Targets {
-				if viaFoundation {
-					target.ViaFoundation = true
+			if viaFoundation {
+				for i := range targets.Targets {
+					targets.Targets[i].ViaFoundation = true
 				}
-				candidate, ok := candidates[target.Platform]
-				if !ok {
-					candidate, err = catalog.Latest(ctx, target.Platform)
-					if err != nil {
-						return nil, err
-					}
-					candidates[target.Platform] = candidate
-				}
-				reply, err := a.callUpgradeNative(ctx, r.client, authority.InstanceID, target,
-					domain.UpgradeNativeRequest{Action: "inspect", ID: a.operation + "." + strconv.Itoa(i)}, runner, nil)
-				if err != nil {
-					return nil, err
-				}
-				if reply.Challenge == nil || reply.Challenge.InstanceID != authority.InstanceID || reply.Challenge.TargetID != target.TargetID ||
-					reply.Challenge.Role != target.Role || reply.State != "observed" {
-					return nil, domain.Fail(domain.Denied, "native software inventory belongs to another configured target")
-				}
-				order, err := upgrade.CompareVersion(reply.Version, candidate.Version)
-				if err != nil {
-					return nil, err
-				}
-				if order == 0 && reply.Commit != candidate.Commit {
-					return nil, domain.Fail(domain.Conflict, "native inventory has the same VERSION but different immutable source")
-				}
-				results = append(results, map[string]any{"target_id": target.TargetID, "role": target.Role,
-					"version": reply.Version, "commit": reply.Commit, "latest": candidate, "upgrade_available": order < 0})
+			}
+			results, err = a.upgradeInventory(ctx, r.client, authority.InstanceID, targets.Targets, release, catalog, runner)
+			if err != nil {
+				return nil, err
 			}
 		}
 		return map[string]any{"latest": release, "foundation_version": authority.Version,
 			"foundation_commit": authority.Commit, "foundation_upgrade_available": comparison < 0,
-			"local_version": domain.Version, "local_commit": domain.Commit,
+			"follow_server_supported":      upgrade.SupportsFollowServer(authority.Version),
+			"autonomous_workers_supported": upgrade.SupportsFollowServer(authority.Version),
+			"local_version":                domain.Version, "local_commit": domain.Commit,
 			"targets":                 results,
 			"local_development_build": domain.Version == "dev" || strings.HasSuffix(domain.Version, "-dev")}, nil
 	}
@@ -227,12 +261,6 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	inputPath, err := filepath.Abs(*input)
 	if err != nil {
 		return nil, err
-	}
-	founder := ""
-	for _, agent := range authority.Agents {
-		if agent.Founder && agent.Active && !agent.Banned {
-			founder = agent.ID
-		}
 	}
 	if args[0] == "plan" {
 		if output == "" {
@@ -249,6 +277,10 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		if len(targets.Targets) == 0 || len(targets.Targets) > 32 {
 			return nil, domain.Fail(domain.Invalid, "one explicit rollout contains 1-32 native targets")
 		}
+		authority, err := upgradeAuthority(ctx, r.client, len(targets.Targets) == 1 && targets.Targets[0].Role == "foundation", false)
+		if err != nil {
+			return nil, err
+		}
 		foundationRoute := false
 		for i := range targets.Targets {
 			if viaFoundation {
@@ -263,7 +295,7 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 			return nil, domain.Fail(domain.Conflict, "upgrade plan output already exists or cannot be inspected; it was not overwritten")
 		}
 		plan := upgrade.Plan{Version: 1, ID: domain.NewID("upgrade"), InstanceID: authority.InstanceID,
-			FounderID: founder, State: "planned", RecoveryKey: path + ".agekey", Items: []upgrade.PlanItem{}}
+			FounderID: upgradeFounder(authority), State: "planned", RecoveryKey: path + ".agekey", Items: []upgrade.PlanItem{}}
 		recipient, err := backup.Keygen(plan.RecoveryKey)
 		if err != nil {
 			return nil, err
@@ -330,21 +362,55 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	if err := config.Read(inputPath, &plan); err != nil {
 		return nil, err
 	}
+	serverOnly := len(plan.Items) == 1 && plan.Items[0].Target.Role == "foundation"
+	if automaticWorkers && !serverOnly {
+		return nil, domain.Fail(domain.Invalid, "--automatic-workers requires only the Foundation server in the plan")
+	}
+	authority, err := upgradeAuthority(ctx, r.client, serverOnly, automaticWorkers)
+	if err != nil {
+		return nil, err
+	}
+	if (followServer || automaticWorkers) && !upgrade.SupportsFollowServer(authority.Version) {
+		return nil, domain.Fail(domain.Prerequisite, "automatic worker updates require Foundation 0.3.94 or newer")
+	}
 	if (plan.Version != 1 && plan.Version != 2) || !domain.ValidOperation(plan.ID) || plan.InstanceID != authority.InstanceID ||
-		plan.FounderID != founder || len(plan.Items) == 0 || len(plan.Items) > 32 {
+		plan.FounderID != upgradeFounder(authority) || len(plan.Items) == 0 || len(plan.Items) > 32 {
 		return nil, domain.Fail(domain.Denied, "upgrade plan does not belong to this current Founder/Foundation")
 	}
-	if plan.State != "planned" {
+	if plan.State != "planned" || plan.RolloutWindowSeconds != 0 || plan.RecoveryRolloutID != "" || plan.FollowServer || plan.AutomaticWorkers || plan.WorkerReleases != nil {
 		return nil, domain.Fail(domain.Conflict, "upgrade plan was already submitted; use upgrade status after uncertainty, never rerun installation")
 	}
-	if _, err := secure.Read(plan.RecoveryKey, domain.MaxBody); err != nil {
-		return nil, domain.Fail(domain.Prerequisite, "retained off-host recovery key is required before upgrading")
+	if window != 0 && (plan.FounderID != r.client.Credential.AgentID || plan.RecoveryKey != inputPath+".agekey") {
+		return nil, domain.Fail(domain.Denied, "use the original Founder's private routed plan and its matching recovery key")
+	}
+	if err := verifyUpgradeRecoveryKey(plan); err != nil {
+		return nil, err
 	}
 	lock, err := secure.Acquire(filepath.Join(r.config.StateDir, "upgrade.lock"))
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Close()
+	// Serialize both apply paths with planning and check for a submission
+	// that finished while this process was validating its first snapshot.
+	if plan.Version == 2 {
+		planLock, err := secure.Acquire(inputPath + ".lock")
+		if err != nil {
+			return nil, err
+		}
+		defer planLock.Close()
+		var retained upgrade.Plan
+		if err := config.Read(inputPath, &retained); err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(retained, plan) {
+			return nil, domain.Fail(domain.Conflict, "upgrade plan changed during validation, inspect upgrade status")
+		}
+	}
+	if window != 0 {
+		plan.FollowServer, plan.AutomaticWorkers = followServer, automaticWorkers
+		return submitRollout(ctx, r.client, authority, catalog, inputPath, plan, window, recoverFrom)
+	}
 	maintenance := domain.UpgradeMaintenanceRequest{Command: domain.Command{OperationID: plan.ID + ".maintenance"}, ID: plan.ID}
 	for _, item := range plan.Items {
 		maintenance.Proposals = append(maintenance.Proposals, item.Proposal)
@@ -389,6 +455,24 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 	plan.State = "queued"
 	return map[string]any{"plan": plan, "executed": false,
 		"note": "durable private requests queued; targets decide and report actual completion/failure. Queued is not installed. Inspect each message thread; only unchanged temporary pauses may restore prior AI intent after the entire exact rollout is verified."}, config.Write(inputPath, plan)
+}
+
+// The key stays on the Founder host. Check every recipient before the first
+// maintenance request, including legacy plans without a plan-level recipient.
+func verifyUpgradeRecoveryKey(plan upgrade.Plan) error {
+	recipient, err := backup.PublicRecipient(plan.RecoveryKey)
+	if err != nil {
+		return domain.Fail(domain.Prerequisite, "a valid retained off-host age recovery key is required before upgrading")
+	}
+	if (plan.Version == 2 || plan.BackupRecipient != "") && recipient != plan.BackupRecipient {
+		return domain.Fail(domain.Conflict, "the retained recovery key does not match this upgrade plan")
+	}
+	for _, item := range plan.Items {
+		if recipient != item.Proposal.BackupRecipient {
+			return domain.Fail(domain.Conflict, "the retained recovery key must match every planned backup recipient")
+		}
+	}
+	return nil
 }
 
 func (a *app) upgradeHelper(ctx context.Context, args []string) (any, error) {

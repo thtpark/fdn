@@ -60,7 +60,7 @@ var AgentCommands = []string{
 	"workspace bind", "workspace list", "workspace timeout", "workspace enable", "workspace disable", "screen list", "screen launch",
 	"provider status", "provider install", "provider update", "provider login", "provider link", "provider exec", "local-model init", "local-model status", "preferences show", "preferences set",
 	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "work retention", "cleanup", "service plan", "service install", "service status",
-	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status",
+	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status", "upgrade fleet",
 	"upgrade-lease", "message-worker", "software-mailbox",
 	"share show", "share sessions", "share publish", "share terminal", "share select", "share approve", "share revoke", "share request", "share open", "share stream", "share input", "share release-input", "share help",
 	"share status",
@@ -146,8 +146,12 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "workspace timeout REF --expected-seconds OLD --seconds NEW (1-86400). Local owner only. Requires an idle worker and an enabled, unchanged workspace. See workspace list for the current limit."
 			case "work recovery-inspect":
 				usage = "work recovery-inspect --input FILE; exact invoking recovery only. Input: task_id, source_run_id, paths and optional expected_absent (1-8 total local paths; relative paths use the bound workspace). Read files/directories or verify expected output absence and retain a private source-bound inspection receipt, including explicit failed checks. Repeat the same operation/input after uncertainty. Does not repeat execution, clear fences or grant authority."
+			case "project delegate":
+				usage = "project delegate PROJECT --input FILE with agent_id and revoke. Founder can use verification_only:true to manage backup reviewers without invalidating readiness."
+			case "task create":
+				usage = "task create --input FILE with project_id, title, description and acceptance_criteria. Eligible recurring tasks default to skip_verification:true. Ordinary tasks require verification by default."
 			case "task change":
-				usage = "task change ID --input FILE; narrow kind, reason, current revision and required generations. requeue-verification requires explicit expected_revision, spec_generation, result_generation, project_epoch, latest stopped verification run_id and external_effects_inspected:true. It permits independent review again without accepting the result or reopening execution. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
+				usage = "task change ID --input FILE; narrow kind, reason, current revision and required generations. verification-policy sets skip_verification before execution. requeue-verification requires explicit expected_revision, spec_generation, result_generation, project_epoch, latest stopped verification run_id and external_effects_inspected:true. It permits independent review again without accepting the result or reopening execution. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
 			case "task recurrence":
 				usage = "task recurrence TASK_ID; read-only recurrence status, next eligible period, due period, last generated child, schedule/policy revisions and exact blocked reason"
 			case "task occurrences":
@@ -227,9 +231,11 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "upgrade plan":
 				usage = "upgrade plan --input TARGETS --output PLAN [--via-foundation]; Founder-only target-owned challenges, exact published source and off-host recovery key; minimal targets need no operator SSH; pending plan2 resumes only with the same operation/targets/output/key, no service stop or installation"
 			case "upgrade apply":
-				usage = "upgrade apply --input PLAN; authorize and queue exact private recipient-owned maintenance request messages; no direct remote installation; queued is not executed, targets decide and report in message threads; preserve pause, OS policy and work fences"
+				usage = "upgrade apply --input PLAN [--rollout-window 4h [--automatic-workers|--follow-server|--recover-from OLDPLAN]]. A 15m to 24h window delegates the planned installations. With --automatic-workers, plan only Foundation. After server verification, eligible AI workers including future enrollees can claim this release while approval remains current. Use --follow-server for selected workers within the window, or --recover-from for an eligible failure before a start lease."
+			case "upgrade fleet":
+				usage = "upgrade fleet. Founder-only read of worker update counts from one Foundation snapshot. Use upgrade status --input PLAN to inspect the original server approval."
 			case "upgrade status":
-				usage = "upgrade status --input PLAN [--via-foundation|--operator]; read retained pending preflight without dispatch, otherwise request target-owned status; explicit retained operator recovery remains available while Foundation is offline; never repeats installation or changes route automatically"
+				usage = "upgrade status --input PLAN [--via-foundation|--operator]. Read the Foundation rollout after submission or lost acknowledgement. Other plans report retained preflight or native status. Operator recovery requires a retained operator route. No installation or retry."
 			case "upgrade-helper":
 				usage = "upgrade-helper --policy FILE; separately provisioned native OS updater, bounded protobuf stdin/stdout only; requires pinned Foundation-signed authorization and fixed local policy, not an ordinary agent message or generic root command"
 			case "upgrade-lease":

@@ -30,6 +30,13 @@ boundary intact while services are stopped for a cold backup. Backup-root
 deduplication follows protected canonical-path validation and preserves all
 mandatory coverage, including configuration and CA files outside HOME.
 
+Test staging and archive shortages separately, including a loss of space
+during the start lease. Exercise real tar exclusions, compressed and
+incompressible samples, a failed stream hidden by a process exit, and
+buffered errors on close. A fresh successful installation and matching
+archive evidence are prerequisites for official worker retention. Test
+altered receipts, disabled retention and replay without touching live data.
+
 ```sh
 go mod download
 go test ./...
@@ -183,7 +190,7 @@ intake, delegate triage/readiness and priority ordering without maintenance
 limits, exact Git source/integration, build output shapes, signing,
 adoption/consumer compatibility, server-first rollout, backup/uncertain replay
 and unchanged modes/identities. Typed DTO changes require current native ledger
-generation. Server SQL16 is ordered after immutable SQL15; local SQL1 and
+generation. Server SQL17 is ordered after immutable SQL16. Local SQL1 and
 API/native versions remain separate.
 
 Provider/model defaults use the existing agent JSON record and independent
@@ -293,14 +300,20 @@ the owner generation and uninterrupted owner lifetime must still match. Return
 the actual server response, never a manufactured empty page. Other admitted
 calls drain on the retired transport; never replay a mutation or inference.
 Expiry without a validated successor, owner loss, revocation, caller cancellation
-and unexpected transport failure still terminate affected calls. A real feed
-interruption stops coding with a specific authority-channel report and retains
-its existing unsafe-retry fence. Settled,
-unapplied tool-disabled failures use atomic source-scoped `text-failed` journals
-and a maximum of three transient attempts with retained 5/10-second backoff.
-Do not treat unproved cleanup, old uncertainty, applied decisions or coding
-execution as safe text retries. Test unrelated file/message catch-up after pause
-and preserve original evidence and exhausted budgets across restart.
+and unexpected transport failure still terminate affected calls.
+
+A claimed execution, verification or recovery that has already started may
+survive a temporary transport outage. Keep the invocation limits and local
+mode and workspace checks. Invalidate revoked work and recheck ownership,
+project authority and approval on reconnect even if the cursor is unchanged.
+Save the exact result before network accounting. A stale report cannot
+complete a newer task, and a lost acknowledgement must not repeat inference.
+Other authority subscriptions fail closed. Settled, unapplied tool-disabled
+failures use atomic source-scoped `text-failed` journals and a maximum of
+three transient attempts with retained 5/10-second backoff. Do not treat
+unproved cleanup, old uncertainty, applied decisions or coding execution as
+safe text retries. Test unrelated file/message catch-up after pause and
+preserve original evidence and exhausted budgets across restart.
 
 Coding invocations retain the exact loaded worker configuration through the
 local `FDN_WORKER_CONFIG` tool environment. Never inherit another binding,
@@ -378,6 +391,13 @@ observations, not a sign-in command's exit status. Project delegates receive
 scoped server-created health messages, not general access to another agent or
 unrelated private message diagnostics. Redact private journals/raw errors/paths.
 
+Test the oldest pending reply across idle, blocked, busy and restart
+boundaries. Repeated observations must yield a single urgent alert for
+that delivery. Check exact disposition for both room and direct requests,
+concurrent service incidents, distinct new work and protected controls.
+Verify that ordinary task holds allow independent work and that the
+scheduler skips exhausted recovery calls before fetching their context.
+
 Focused CLI regressions cover typed bodyless GET routes, strict arity, existing
 enrollment and error envelopes, unknown/stale observations without a healthy
 fallback, offline help and command discovery. Run them with embedded guidance
@@ -430,7 +450,7 @@ resources untouched. An `operator-required` result is not a successful reset.
 Server, local-worker and guidance formats have separate responsibilities.
 `PRAGMA user_version` tracks each SQLite schema. The current API/schema contract
 version is **2**; native message protocol is **2**, server SQLite migration is
-**16**, local SQLite remains **1**, and the locked payload schema is verified
+**17**, local SQLite remains **1**, and the locked payload schema is verified
 with `go run ./tools/protocol --check`. Existing SQL5 is the server-state floor;
 SQL5 databases upgrade transactionally, while a SQL5 binary cannot open a SQL6
 database and a SQL6 binary cannot open SQL7. SQL6 adds notes, SQL7 adds Founder
@@ -441,7 +461,11 @@ filesystem content store and durable exact-UID ACL reconciliation; SQL11 adds
 private unified-sharing selection; SQL12 adds internal software/Git/builds;
 SQL13 adds Messenger rooms; SQL14 adds credit usage ledgers; SQL15 adds
 recurring `task_occurrences` and retention indexes. SQL16 adds responsibilities
-and deduplicated task links. Run the responsibility suites across store, native
+and deduplicated task links. SQL17 indexes target preflights, maintenance
+reservations, executing upgrades, active Founders and unleased permit hashes.
+Preserve SQL16 state and exercise both fresh and migrated databases.
+SQL16 binaries cannot open SQL17.
+Run the responsibility suites across store, native
 message, worker, CLI and client layers. Use simulated providers and fixture
 GitHub metadata. No live API or inference account is required.
 SQL9 migration/backup rehydration must verify durable bytes before BLOB retirement.
@@ -565,6 +589,11 @@ a successful same-head sibling PR cannot authorize publication. Packaging runs o
 for merged PRs into `release`, on the exact merge commit. Version changes must
 produce new immutable releases.
 
+Both unit jobs exercise the 1,000-worker lifecycle at normal speed and the
+100-worker case under race detection. The stress job repeats all 1,000 workers
+under race detection with a separate deadline. These tests simulate native
+receipts and measure server work. They do not time real backup or installation.
+
 The release jobs build all four binaries (`agent-cli`, `agent-service`,
 `agent-identity`, `fdn-service`) twice, compare hashes, create native archives
 and Linux Debian role packages, verify Debian executable/guide extraction and
@@ -583,7 +612,7 @@ bundles verified artifacts and never rebuilds. The upgrade channel uses GitHub's
 independently served asset digest, then every checksum in the contained manifest;
 it has no fallback to expiring Actions artifacts or unsigned arbitrary URLs.
 
-`agent-cli upgrade check/plan/apply/status` separates release discovery, exact
+`agent-cli upgrade check/plan/apply/status/fleet` separates release discovery, exact
 source approval and native OS effects. The API authenticates Founder and signs
 bounded permits; each native helper needs separately administrator-provisioned
 policy and the pinned Foundation CA. Minimal targets route read-only
@@ -616,6 +645,48 @@ because a release asset exists.
 Preserve current authority/generation/project epochs, task approval/spending/
 pause/session fences, exact prepared decisions and non-forcing insistence.
 Keep immediate central safety/authority state and narrow auth/diagnostic controls.
+
+Test delegated upgrade approval as one transaction, including a failed
+signature and a lost POST response. Exercise server restarts, an offline
+Founder, a sequence longer than 15 minutes, stale approvals, expired or
+overlapping steps and exact read-only replay. Advance only on native evidence.
+Check that certificate renewal preserves the mode decision while a new
+same-mode request supersedes it. Keep the common receiver payload contract
+stable and verify the operation-specific rollout schema separately.
+Exercise a restart during final verification, lost replies, stale sources,
+changed encrypted bytes, missing receivers and independent session fences.
+Verify a single blocked notice and preservation of every install receipt.
+Test recovery with a fresh approval before the first lease and reject it
+after a lease, mode change or overlapping approval. Check both supervised
+receivers between steps with an intact outbox and a staged newer process.
+
+For follow-server approvals, check that no worker receives a fresh challenge
+before the activated server verifies. Exercise simultaneous installations,
+out-of-order completion, one blocked worker alongside a successful peer,
+expiry, restart and single-worker recovery using the parent plan. Exercise
+storage pressure with isolated fixtures. Assert changes in measured free
+space, preservation of the current rollback and rejection of active work,
+ambiguous archives, stale permits, symlinks and changed cache markers.
+Check both the shared archive read and the fresh read after a lost reply.
+
+For `--automatic-workers`, test one server plan and a distinct official
+package for each platform at the exact same version and commit. Ensure a
+lost approval response leaves the original key, ID, manifests and read-only
+status intact. A server-only check or apply should read `/v1/upgrades/server`
+without a registry fetch. Verify that `upgrade fleet` counts one snapshot
+from `/v1/upgrades/fleet` without per-worker preflights.
+
+Exercise `/v1/upgrades/current/{platform}` and `/v1/upgrades/claim` before
+and after server verification, after the server start deadline, with a later
+enrollee, after a Founder authority change and after a server source change.
+Exercise server approval, dispatch and verification with busy or offline
+workers and open sessions. No worker may hold a new server-only rollout or
+be paused by it. Only automatic rollouts publish worker offers. Preserve
+earlier approved scopes. Each later worker claim checks and pauses only its
+own target. Test simultaneous claims, duplicate operations, lost replies,
+blocked workers and expired permits. Inspect private requests and final
+native proofs independently. Keep the existing native protobuf contract and
+SQL settings records.
 
 Current temporary maintenance batches bind prior AI intent to exact permits,
 rollout messages and typed native source/backup results. Only unchanged pauses

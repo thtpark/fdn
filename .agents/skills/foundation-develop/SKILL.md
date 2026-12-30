@@ -88,7 +88,7 @@ native cancellation and no-inference authentication/model probes locally.
    adapters must prove non-prompting coding approval and tool-disabled text calls.
 5. Add ordered compatibility-tested migrations, never rewrite shipped schemas
    or reset state. Application/schema contract is 2, native message protocol 2,
-   server SQL migration 16, local SQL 1. SQL5 preserves private message bytes,
+   server SQL migration 17, local SQL 1. SQL17 indexes maintenance and queued verification by worker. SQL5 preserves private message bytes,
    insertion order, receipts and scoped updates while admitting the exact
    Foundation maintenance mailbox, never an enrolled synthetic agent.
    SQL5 is the existing server-state floor; older and future unsupported
@@ -206,6 +206,11 @@ native cancellation and no-inference authentication/model probes locally.
    Preserve current authority, recipient autonomy/reasons, linked non-forcing
    insistence and immediate central safety controls. Test queued, not installed,
    upgrade submission plus separately supervised native target receivers.
+   Exercise delegated approval through an offline Founder, server restart,
+   fresh per-worker challenge, overlapping batch, changed mode decision and
+   expired start. Test final source and archive verification, durable
+   timeout, distinct mode revisions and pre-lease recovery with a fresh
+   approval. Keep the shared receiver protocol compatible.
    Test Founder-only `upgrade check/plan/apply/status`, administrator-pinned
    native policies, Foundation-routed typed read-only preflight and optional
    explicit operator recovery. Keep Founder-device/target generations and

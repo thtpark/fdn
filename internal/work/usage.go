@@ -134,7 +134,12 @@ func (e *Engine) recordInvocationUsage(
 		}
 		return
 	}
-	e.flushUsageReports(ctx)
+	// The coding result still has to reach the private journal. A slow or
+	// offline Foundation must not exhaust its save deadline sending usage.
+	// flushReports sends accounting after the task receipt is durable.
+	if !domain.CodingRun(j.Kind) {
+		e.flushUsageReports(ctx)
+	}
 }
 
 func (e *Engine) enqueueUsageReport(ctx context.Context, req domain.UsageReportRequest) error {
@@ -163,6 +168,8 @@ func (e *Engine) flushUsageReports(ctx context.Context) {
 	if err != nil || !found || len(pending) == 0 {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	agentID := e.Client.Credential.AgentID
 	if agentID == "" {
 		me, meErr := api.Call[domain.Agent](ctx, e.Client, "GET", "/v1/me", nil)

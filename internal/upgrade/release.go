@@ -61,7 +61,7 @@ func ValidateRelease(release domain.UpgradeRelease) error {
 	}
 	if !sourceCommit.MatchString(release.Commit) || !domain.ValidHash(release.BundleSHA256) ||
 		release.BundleBytes <= 0 || release.BundleBytes > MaxBundleBytes ||
-		(release.Platform != "linux-amd64" && release.Platform != "linux-arm64" && release.Platform != "darwin-arm64") {
+		!domain.ValidUpgradePlatform(release.Platform) {
 		return domain.Fail(domain.Invalid, "invalid bounded release source/platform/checksum")
 	}
 	expected := "https://github.com/" + Repository + "/releases/download/v" + release.Version +

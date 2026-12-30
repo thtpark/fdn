@@ -35,7 +35,8 @@ func contentHash(task domain.Task) string {
 		InputFiles                                              []domain.FileReference
 		PublicationPins                                         []domain.PublicationPin
 		Recurrence                                              *domain.RecurrenceRule
-	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence})
+		SkipVerification                                        bool `json:",omitempty"`
+	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence, task.SkipsVerification()})
 	return domain.Hash(string(data) + improvementContent(task))
 }
 
@@ -59,22 +60,35 @@ func (e *Engine) prepareTask(ctx context.Context, c config.Worker, task domain.T
 	if project.Archived {
 		return false, domain.Fail(domain.Prerequisite, "project is archived")
 	}
+	if task.ManagementKey != "" {
+		if task.Status == domain.Paused && task.Waiting == nil {
+			return false, domain.Fail(domain.Prerequisite, "inspection was explicitly paused")
+		}
+		if acted, err := e.staleInspection(ctx, task, project); acted || err != nil {
+			return acted, err
+		}
+		if task.Readiness == nil {
+			return false, domain.Fail(domain.Prerequisite, "management readiness was withdrawn")
+		}
+	}
 	// A comment may already need a reply even if the assignee has not yet
 	// filed a wait. Skip preparation and leave attention processing available.
+	// A wait on one task belongs in the scan's blocker list. Publishing it
+	// immediately would report an agent-wide outage while we scan other work.
 	if domain.HasOpenQuestions(launch.Discussion) {
-		return false, errors.Join(domain.Fail(domain.Prerequisite, "awaiting a reply in the task discussion"), e.waitingActivity(ctx, "clarification"))
+		return false, domain.Fail(domain.Prerequisite, "awaiting a reply in the task discussion")
 	}
 	ready := task.Readiness != nil && task.Readiness.SpecGeneration == task.SpecGeneration && task.Readiness.ProjectEpoch == project.Epoch
 	if task.Waiting != nil {
 		switch task.Waiting.Kind {
 		case "clarification":
 			if !hasAnswers(task, launch.Discussion) {
-				return false, errors.Join(domain.Fail(domain.Prerequisite, "awaiting replies from the requested respondents"), e.waitingActivity(ctx, "clarification"))
+				return false, domain.Fail(domain.Prerequisite, "awaiting replies from the requested respondents")
 			}
 		case "retry":
 			if task.NextAttemptAt > e.Now().Unix() {
 				deferWorkUntil(ctx, time.Unix(task.NextAttemptAt, 0))
-				return false, errors.Join(domain.Fail(domain.Prerequisite, "retry backoff has not elapsed"), e.blockHealth(ctx, "retry-wait"))
+				return false, domain.Fail(domain.Prerequisite, "retry backoff has not elapsed")
 			}
 			if task.UnsafeRetry && (task.RetryApproval == nil || task.RetryApproval.SpecGeneration != task.SpecGeneration || task.RetryApproval.ProjectEpoch != project.Epoch || task.RetryApproval.RunID != task.LastRunID || task.RetryApproval.Attempt != task.Attempts+1) {
 				if err := e.waitingActivity(ctx, "retry"); err != nil {
@@ -132,7 +146,7 @@ func (e *Engine) prepareTask(ctx context.Context, c config.Worker, task domain.T
 		if changed {
 			return true, e.State.Put(ctx, "preparation:"+task.ID, prep)
 		}
-		return false, errors.Join(domain.Fail(domain.Prerequisite, "current specification awaits authorized readiness sign-off"), e.blockHealth(ctx, "approval-required"))
+		return false, domain.Fail(domain.Prerequisite, "current specification awaits authorized readiness sign-off")
 	}
 	if prep.LastReview == reviewKey(task, prep.Stage) {
 		return false, domain.Fail(domain.Prerequisite, "preparation is waiting for meaningful new discussion")
@@ -642,17 +656,10 @@ func (e *Engine) requestSignoff(ctx context.Context, task domain.Task, project d
 	// Only suppress a routine Founder notification where delegateStep can
 	// review the task. A service notice alone cannot trigger an AI approval.
 	if hasFounder && len(delegates) > 0 && len(task.Policy.RequiredActors) == 0 &&
-		project.ID != domain.AdhocProjectID && task.Status == domain.Todo && !task.Repetitive &&
-		task.ActiveRun == nil && task.Waiting == nil && task.Readiness == nil && task.ArchivedAt == 0 &&
-		task.AssigneeID != "" && strings.TrimSpace(task.Description) != "" && strings.TrimSpace(task.AcceptanceCriteria) != "" {
-		internal, err := internalDeliveryProject(ctx, e.Client, project.ID)
-		if err != nil {
-			return false, err
-		}
-		if internal {
-			recipients = delegates
-			delegatesOnly = true
-		}
+		project.ID != domain.AdhocProjectID && task.Status == domain.Todo && delegateReviewable(task) &&
+		task.AssigneeID != "" && !currentReadiness(task, project) {
+		recipients = delegates
+		delegatesOnly = true
 	}
 	if len(recipients) == 0 {
 		return false, domain.Fail(domain.Prerequisite, "no current project authority satisfies the named/independent readiness policy")

@@ -18,7 +18,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 	items := []domain.Task{}
 	var holds []Blocker
 	for _, project := range projects {
-		if project.Archived || (!me.Founder && !slices.Contains(project.Delegates, me.ID)) {
+		if project.Archived || (!me.Founder && !slices.Contains(project.Delegates, me.ID) && !slices.Contains(project.Verifiers, me.ID)) {
 			continue
 		}
 		cursor := ""
@@ -77,13 +77,17 @@ func (e *Engine) verify(ctx context.Context, c config.Worker, me domain.Agent, t
 	return e.coding(ctx, c, task, launch, manual)
 }
 
-func (e *Engine) guardVerification(ctx context.Context, cancel context.CancelCauseFunc, launch Launch, run domain.Run) error {
-	return e.guardAuthority(ctx, cancel, &authoritySubscription{taskID: launch.Task.ID, projectID: launch.Task.ProjectID}, func(ctx context.Context) error {
+func (e *Engine) guardVerification(ctx context.Context, cancel context.CancelCauseFunc, launch Launch, execution *executionAuthority) error {
+	run := execution.run
+	return e.guardAuthority(ctx, cancel, &authoritySubscription{taskID: launch.Task.ID, projectID: launch.Task.ProjectID, execution: execution}, func(ctx context.Context) error {
 		task, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", launch.Task.ID), nil)
 		if err != nil {
 			return err
 		}
-		if task.ActiveRun == nil || task.ActiveRun.ID != run.ID || task.ActiveRun.StopRequested || task.Status != domain.Completed || task.SpecGeneration != launch.Task.SpecGeneration || task.ResultGeneration != launch.Task.ResultGeneration || task.DiscussionGeneration != launch.Task.DiscussionGeneration {
+		if !execution.owns(task, *launch.Task, e.Client.Credential.AgentID) || run.Kind != domain.VerificationRun ||
+			task.Status != domain.Completed || task.Result == nil || task.Result.SpecGeneration != task.SpecGeneration ||
+			task.ResultGeneration != launch.Task.ResultGeneration || task.ResultGeneration != run.ResultGeneration ||
+			task.DiscussionGeneration != launch.Task.DiscussionGeneration || task.DiscussionGeneration != run.DiscussionGeneration {
 			return domain.Fail(domain.Conflict, "verification ownership, specification, result or discussion changed")
 		}
 		project, err := api.Call[domain.Project](ctx, e.Client, http.MethodGet, api.Path("projects", task.ProjectID), nil)
@@ -94,7 +98,7 @@ func (e *Engine) guardVerification(ctx context.Context, cancel context.CancelCau
 		if err != nil {
 			return err
 		}
-		if me.ID != e.Client.Credential.AgentID || !me.Active || me.Banned || task.AssigneeID == me.ID || project.Archived || project.Epoch != launch.Project.Epoch || me.Revision != run.AgentRevision || !domain.EligibleApprover(me, project, task, true) || (!me.Founder && me.Mode != "ai") {
+		if me.ID != e.Client.Credential.AgentID || !me.Active || me.Banned || task.AssigneeID == me.ID || project.ID != launch.Project.ID || project.Archived || project.Epoch != launch.Project.Epoch || project.Epoch != run.ProjectEpoch || me.Revision != run.AgentRevision || !domain.EligibleApprover(me, project, task, true) || (!me.Founder && me.Mode != "ai") {
 			return domain.Fail(domain.Denied, "verification authority or Founder mode authorization changed")
 		}
 		return nil

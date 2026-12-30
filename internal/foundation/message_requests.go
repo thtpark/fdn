@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/upgrade"
@@ -192,6 +193,9 @@ func (s *Store) messageActionCurrent(ctx context.Context, tx *sql.Tx, m domain.M
 		(next != "completed" && action.Upgrade.ExpiresAt <= s.timestamp())) {
 		return domain.Fail(domain.Denied, "upgrade request authority expired or changed; no automatic renewal")
 	}
+	if action.Kind == "upgrade" && (next == "accepted" || next == "executing") {
+		return s.checkRolloutStart(ctx, tx, *action.Upgrade, s.timestamp(), m.ID)
+	}
 	return nil
 }
 
@@ -297,6 +301,20 @@ func (s *Store) reportMessageAction(ctx context.Context, tx *sql.Tx, actor, id s
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE messages SET data=?,state=? WHERE id=?", raw, m.State, m.ID); err != nil {
 		return m, err
+	}
+	// The fleet view tracks routine self-update progress. Only an exception
+	// should produce an inbox notification, through finishMaintenance.
+	if m.Origin == "service" && m.Request.Action.Upgrade != nil {
+		id, ok := strings.CutSuffix(m.Request.Action.Upgrade.Proposal.Challenge.ID, ".0")
+		if ok {
+			r, err := loadRollout(ctx, tx, id)
+			if err != nil {
+				return m, err
+			}
+			if r != nil && r.ChannelID != "" {
+				return m, s.completeMaintenance(ctx, tx, m)
+			}
+		}
 	}
 	reply := domain.Message{ID: domain.NewID("message"), SenderID: actor, RecipientID: m.SenderID,
 		Body: req.Reason, Origin: "service", Kind: "request-update", State: "pending", CreatedAt: s.timestamp(), Revision: 1,

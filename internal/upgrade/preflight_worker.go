@@ -3,10 +3,12 @@ package upgrade
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
@@ -15,6 +17,13 @@ import (
 type nativePreflightProgress struct {
 	Request domain.UpgradePreflight        `json:"request"`
 	Report  *domain.UpgradePreflightReport `json:"report,omitempty"`
+}
+
+// The receiver's single control loop checks the mailbox more often for a
+// bounded interval after an authenticated challenge. This is purely a wakeup
+// hint. Only the normal request, work-slot and lease checks can start a job.
+func (n *Native) AwaitingUpgrade() bool {
+	return n.challengeUntil > 0 && n.Now().Unix() < n.challengeUntil
 }
 
 func (n *Native) ControlStep(ctx context.Context) (bool, error) {
@@ -27,7 +36,7 @@ func (n *Native) ControlStep(ctx context.Context) (bool, error) {
 	if handled || err != nil {
 		return handled, err
 	}
-	handled, err = n.PreflightStep(ctx)
+	handled, err = n.preflightStep(ctx, n.retireAfterActivation, nil)
 	if handled || err != nil {
 		return handled, err
 	}
@@ -35,20 +44,27 @@ func (n *Native) ControlStep(ctx context.Context) (bool, error) {
 }
 
 func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
+	return n.preflightStep(ctx, nil, nil)
+}
+
+func (n *Native) preflightStep(ctx context.Context, afterAck func(context.Context, domain.UpgradePreflight, *rolloutKeeper) error, polled *domain.MessageWorkerReply) (bool, error) {
 	if n.Mailbox == nil {
 		return false, domain.Fail(domain.Prerequisite, "native preflight inbox is not configured")
 	}
 	path := filepath.Join(n.Policy.StateDir, "preflight-inflight.json")
 	var progress nativePreflightProgress
 	if err := config.Read(path, &progress); os.IsNotExist(err) {
-		inbox, err := n.Mailbox(ctx, domain.MessageWorkerCommand{Preflight: true})
-		if err != nil {
-			return false, err
+		if polled == nil {
+			inbox, err := n.Mailbox(ctx, domain.MessageWorkerCommand{Preflight: true})
+			if err != nil {
+				return false, err
+			}
+			polled = &inbox
 		}
-		if len(inbox.Preflights) == 0 {
+		if len(polled.Preflights) == 0 {
 			return false, nil
 		}
-		progress.Request = inbox.Preflights[0]
+		progress.Request = polled.Preflights[0]
 	} else if err != nil {
 		return false, err
 	}
@@ -69,6 +85,9 @@ func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
 		return domain.UpgradeNativeReply{State: "failed", Platform: platform,
 			Error: domain.AsFault(domain.Fail(code, PreflightFailureMessage))}
 	}
+	// A replayed report has no live pin. Only the same verification and ACK
+	// within this call can share a read of the encrypted rollback.
+	var keeper *rolloutKeeper
 	if progress.Report == nil {
 		var reply domain.UpgradeNativeReply
 		switch {
@@ -80,7 +99,23 @@ func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
 			reply = failed(domain.Conflict)
 		default:
 			var err error
-			reply, err = n.Handle(ctx, request.Native)
+			if strings.HasPrefix(request.OperationID, RolloutVerifyPrefix) {
+				if afterAck != nil && n.Policy.retireWorkerRollbacks() {
+					keeper = new(rolloutKeeper)
+					defer keeper.close()
+				}
+				reply, err = n.verifyRolloutWithKeeper(ctx, record, keeper)
+				if errors.Is(err, errAwaitReceiver) {
+					return true, err
+				}
+				// A receiver shutdown during this read has produced no report
+				// and no side effects. Leave the exact observation queued.
+				if ctx.Err() != nil {
+					return true, ctx.Err()
+				}
+			} else {
+				reply, err = n.Handle(ctx, request.Native)
+			}
 			reply.Platform = platform
 			if err != nil {
 				reply = failed(domain.AsFault(err).Code)
@@ -119,6 +154,20 @@ func (n *Native) PreflightStep(ctx context.Context) (bool, error) {
 		updated.CreatedAt != record.CreatedAt || updated.ExpiresAt != record.ExpiresAt ||
 		updated.Revision != record.Revision+1 || !reflect.DeepEqual(updated.Result, &progress.Report.Result) {
 		return true, domain.Fail(domain.Unavailable, "native preflight acknowledgement changed; retain the exact observation without repeating it")
+	}
+	if expected == "completed" && request.Native.Action == "challenge" && updated.Result.Challenge != nil {
+		n.challengeUntil = min(updated.Result.Challenge.ExpiresAt, record.ExpiresAt)
+	}
+	// Only the supervised receiver handles local retention. Wait for the
+	// exact verification acknowledgement before doing any cleanup, outside
+	// the rollout deadline. On shutdown retain the original delivery journal.
+	if afterAck != nil && expected == "completed" && strings.HasPrefix(request.OperationID, RolloutVerifyPrefix) {
+		if err := afterAck(ctx, *updated, keeper); err != nil {
+			if ctx.Err() != nil {
+				return true, ctx.Err()
+			}
+			log.Print("Activated worker rollback cleanup incomplete. Inspect retained backup records.")
+		}
 	}
 	if err := os.Remove(path); err != nil {
 		return true, err

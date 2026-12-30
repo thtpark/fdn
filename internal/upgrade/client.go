@@ -30,6 +30,13 @@ type Targets struct {
 	Targets []Target `json:"targets"`
 }
 
+// SupportsFollowServer applies to both the server accepting the plan and
+// the release that must resume it after activation.
+func SupportsFollowServer(version string) bool {
+	order, err := CompareVersion(version, "0.3.94")
+	return err == nil && order >= 0
+}
+
 type PlanItem struct {
 	Target      Target                     `json:"target"`
 	Proposal    domain.UpgradeProposal     `json:"proposal"`
@@ -40,16 +47,21 @@ type PlanItem struct {
 }
 
 type Plan struct {
-	Version         int        `json:"version"`
-	ID              string     `json:"id"`
-	InstanceID      string     `json:"instance_id"`
-	FounderID       string     `json:"founder_id"`
-	State           string     `json:"state"`
-	RecoveryKey     string     `json:"recovery_key"`
-	Items           []PlanItem `json:"items"`
-	OperationID     string     `json:"operation_id,omitempty"`
-	TargetsSHA256   string     `json:"targets_sha256,omitempty"`
-	BackupRecipient string     `json:"backup_recipient,omitempty"`
+	Version              int                     `json:"version"`
+	ID                   string                  `json:"id"`
+	InstanceID           string                  `json:"instance_id"`
+	FounderID            string                  `json:"founder_id"`
+	State                string                  `json:"state"`
+	RecoveryKey          string                  `json:"recovery_key"`
+	Items                []PlanItem              `json:"items"`
+	OperationID          string                  `json:"operation_id,omitempty"`
+	TargetsSHA256        string                  `json:"targets_sha256,omitempty"`
+	BackupRecipient      string                  `json:"backup_recipient,omitempty"`
+	RolloutWindowSeconds int64                   `json:"rollout_window_seconds,omitempty"`
+	RecoveryRolloutID    string                  `json:"recovery_rollout_id,omitempty"`
+	FollowServer         bool                    `json:"follow_server,omitempty"`
+	AutomaticWorkers     bool                    `json:"automatic_workers,omitempty"`
+	WorkerReleases       []domain.UpgradeRelease `json:"worker_releases,omitempty"`
 }
 
 var operatorHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$`)

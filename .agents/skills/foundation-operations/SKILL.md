@@ -61,6 +61,13 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    Defaults have their own revision and do not invalidate running work. Ordinary
    help delivery excludes the requester; a local Founder with no other recipient
    must inspect the retained local help request rather than send a self message.
+   For “Idle with tasks on hold”, inspect each task's wait, discussion and
+   latest run under current authority. Review stale holds with the existing
+   team check. Reconcile already merged PRs against the exact main history
+   and remaining acceptance checks. Escalate new decisions once and retain
+   unanswered questions. A change of activity cannot settle an overdue
+   delivery. Check the exact pending request and its retained action before
+   responding. A settled request alone does not establish a reply.
 2. Classify the blocker: transport/trust, login, current approval/specification,
    workspace permission/identity, occupied slot, retry/backoff, journal/outbox,
    maintenance or unproven interactive cleanup. Do not replace it with a default
@@ -219,6 +226,31 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
      install/verify and reply with actual results; Foundation completes before
      dependent agents. Inspect message show/thread for queued/accepted/refused/
      completed/failed states; delivery/acceptance never means installation.
+     An explicitly approved `--rollout-window` delegates a Foundation-routed
+     sequence to the server. Check the original plan with `upgrade status`
+     after a lost reply. Preserve blocked pauses for Founder reconciliation.
+     With `--automatic-workers`, the original plan covers only Foundation.
+     After final server verification, eligible idle AI workers request the
+     approved package themselves. This includes later enrollees while the
+     same server release and Founder authority remain current. The server
+     window bounds the server start. Each claim has its own short permit.
+     Inspect `upgrade status --input PLAN` for the server and `upgrade fleet`
+     for worker counts. Read the original private request for a blocked
+     worker. Preserve its receipts and pause. Never replay a failed claim.
+     With `--follow-server`, workers proceed independently after the server
+     verifies. Inspect each step while the group is running. For one worker
+     blocked by capacity before a lease, wait for verified peers and use
+     the original group plan for a fresh single-worker recovery.
+     For 0.3.92+ delegated upgrades, all installation receipts can be present
+     while final checks are still running. Wait for the overall outcome.
+     If the first worker failed before any start lease, follow the
+     [fresh approval procedure](../../../COMMANDS.md#recovering-a-worker-rollout)
+     with `--recover-from OLDPLAN`. Never retry an uncertain installation.
+     Check the original result for a pre-stop storage refusal. After a failed
+     backup, a running identity can mean the worker restored reporting only.
+     Verify the original job, partial archive and runner before a fresh plan.
+     Follow the [recovery guidance](../../../DEPLOYMENT.md#disk-space-before-native-shutdown).
+
      From 0.3.19, only an unchanged recorded temporary pause restores prior AI
      after all exact native source/backup results are verified. Preexisting
      manual intent, newer Founder decisions and independent fences are preserved.

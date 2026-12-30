@@ -114,6 +114,9 @@ func (s *Store) GrantCreation(ctx context.Context, actor string, req domain.Gran
 		if !a.Founder {
 			return nil, domain.Fail(domain.Denied, "only Founder grants project creation")
 		}
+		if req.VerificationOnly {
+			return nil, domain.Fail(domain.Invalid, "verification_only applies only to project delegates")
+		}
 		if _, err := activeIdentitySubject(ctx, tx, req.AgentID); err != nil {
 			return nil, err
 		}
@@ -137,22 +140,42 @@ func (s *Store) Delegate(ctx context.Context, actor, projectID string, req domai
 		if err != nil {
 			return p, err
 		}
+		if req.VerificationOnly && !a.Founder {
+			return p, domain.Fail(domain.Denied, "only Founder may add or remove a verification-only reviewer")
+		}
 		if (!req.Revoke && !a.Founder) || (req.Revoke && !authority(a, p)) {
 			return p, domain.Fail(domain.Denied, "grant requires Founder; revoke requires Founder or this project's delegate")
 		}
 		if err := expect(p.Revision, req.ExpectedRevision); err != nil {
 			return p, err
 		}
-		if _, err := activeIdentitySubject(ctx, tx, req.AgentID); err != nil {
+		if req.VerificationOnly && req.Revoke {
+			if _, err := get[domain.Agent](ctx, tx, "agents", req.AgentID); err != nil {
+				return p, err
+			}
+		} else if _, err := activeIdentitySubject(ctx, tx, req.AgentID); err != nil {
 			return p, err
 		}
-		if req.Revoke {
-			p.Delegates = slices.DeleteFunc(p.Delegates, func(id string) bool { return id == req.AgentID })
-		} else if !slices.Contains(p.Delegates, req.AgentID) {
-			p.Delegates = append(p.Delegates, req.AgentID)
-			slices.Sort(p.Delegates)
+		members := &p.Delegates
+		if req.VerificationOnly {
+			members = &p.Verifiers
+			if req.Revoke && slices.Contains(p.Verifiers, req.AgentID) && !slices.Contains(p.Delegates, req.AgentID) && req.AgentID != a.ID {
+				if err := s.stopProjectReview(ctx, tx, p.ID, req.AgentID, a.ID); err != nil {
+					return p, err
+				}
+			}
+		} else {
+			p.Epoch++
 		}
-		p.Epoch++
+		if req.Revoke {
+			*members = slices.DeleteFunc(*members, func(id string) bool { return id == req.AgentID })
+			if req.VerificationOnly && len(p.Verifiers) == 0 {
+				p.Verifiers = nil
+			}
+		} else if !slices.Contains(*members, req.AgentID) {
+			*members = append(*members, req.AgentID)
+			slices.Sort(*members)
+		}
 		p.Revision++
 		data, err := encode(p)
 		if err != nil {
@@ -161,14 +184,37 @@ func (s *Store) Delegate(ctx context.Context, actor, projectID string, req domai
 		if _, err := tx.ExecContext(ctx, "UPDATE projects SET data = ? WHERE id = ?", data, p.ID); err != nil {
 			return p, err
 		}
-		if err := s.syncProjectRoomFileGrants(ctx, tx, p.ID); err != nil {
-			return p, err
+		if !req.VerificationOnly {
+			if err := s.syncProjectRoomFileGrants(ctx, tx, p.ID); err != nil {
+				return p, err
+			}
 		}
 		if err := s.history(ctx, tx, p.ID, a.ID, "delegate", p); err != nil {
 			return p, err
 		}
 		return p, s.event(ctx, tx, "project", p.ID, "", p.ID)
 	})
+}
+
+// Fence the revoked actor's live review even if the Founder grants the role
+// again before its report arrives. Other runs and readiness keep their epoch.
+func (s *Store) stopProjectReview(ctx context.Context, tx *sql.Tx, projectID, reviewer, actor string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT data FROM tasks WHERE json_extract(data, '$.active_run.agent_id')=?
+AND project_id=? AND json_extract(data, '$.active_run.kind')=?`, reviewer, projectID, domain.VerificationRun)
+	if err != nil {
+		return err
+	}
+	tasks, err := scanJSON[domain.Task](rows)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		task.ActiveRun.StopRequested = true
+		if err := s.saveTask(ctx, tx, &task, actor, "verifier-revoked"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) Projects(ctx context.Context, actor string) ([]domain.Project, error) {

@@ -64,6 +64,9 @@ ON CONFLICT(id) DO UPDATE SET data=excluded.data, assignee_id=excluded.assignee_
 
 func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskRequest) (domain.Task, error) {
 	return mutate(ctx, s, actor, "task.create", req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Task, error) {
+		if req.ManagementKey != "" || req.ManagementSubject != "" || len(req.ManagementEvidence) > 0 {
+			return s.createManagement(ctx, tx, a, req)
+		}
 		var p domain.Project
 		var err error
 		if req.ProjectID == domain.AdhocProjectID {
@@ -80,6 +83,9 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 		if (req.Provider != "" || req.Model != "") && !authority(a, p) {
 			return domain.Task{}, domain.Fail(domain.Denied, "task provider/model preferences require current project authority")
 		}
+		if req.SkipVerification != nil && *req.SkipVerification && !authority(a, p) {
+			return domain.Task{}, domain.Fail(domain.Denied, "enabling skip_verification requires current project authority")
+		}
 		if req.Priority == 0 {
 			req.Priority = 2
 		}
@@ -94,7 +100,7 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			Description: req.Description, AcceptanceCriteria: req.AcceptanceCriteria, ParentID: req.ParentID,
 			RelatedTaskID: req.RelatedTaskID, Provider: req.Provider, Model: req.Model,
 			Repetitive: req.Repetitive, Status: domain.Draft, Priority: req.Priority, Importance: req.Importance,
-			SpecGeneration: 1, CreatedBy: a.ID, CreatedAt: s.timestamp(),
+			SpecGeneration: 1, CreatedBy: a.ID, CreatedAt: s.timestamp(), SkipVerification: req.SkipVerification,
 			Policy:      domain.ApprovalPolicy{RequiredActors: []string{}},
 			RetryPolicy: domain.RetryPolicy{MaxRetries: 3, BackoffSeconds: 30}}
 		if req.Source != nil {
@@ -133,6 +139,12 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			}
 			rule.Revision = 1
 			t.Recurrence = &rule
+		}
+		if req.SkipVerification != nil && *req.SkipVerification && t.VerificationRequired() {
+			return t, domain.Fail(domain.Denied, "this task requires separate verification")
+		}
+		if t.SkipVerification == nil {
+			t.SkipVerification = new(t.SkipsVerification())
 		}
 		if err := validateContent(t, p.ID == domain.AdhocProjectID || p.ID == domain.FoundationProjectID || t.Source != nil || internalDelivery); err != nil {
 			return t, err
@@ -241,18 +253,19 @@ func (s *Store) validApproval(ctx context.Context, q queryer, p domain.Project, 
 
 func validateChange(req domain.TaskChange) error {
 	fields := map[string]string{
-		"edit":                 "title description acceptance_criteria priority importance attachment_ids input_file_ids publication_version_ids",
+		"edit":                 "title description acceptance_criteria priority importance attachment_ids input_file_ids publication_version_ids project_epoch",
 		"recurrence":           "recurrence",
 		"recurrence-reconcile": "reconcile",
-		"status":               "status", "assign": "agent_id provider model catalog", "provider": "provider model catalog",
+		"verification-policy":  "skip_verification",
+		"status":               "status project_epoch", "assign": "agent_id provider model catalog project_epoch", "provider": "provider model catalog",
 		"workspace": "workspace_ref", "policy": "policy", "retry-policy": "retry_policy",
-		"approve": "spec_generation", "verify": "spec_generation result_generation decision",
+		"approve": "spec_generation project_epoch", "verify": "spec_generation result_generation decision",
 		"requeue-verification": "spec_generation result_generation project_epoch run_id external_effects_inspected",
 		"retry-approve":        "spec_generation run_id attempt", "recovery-review": "spec_generation run_id attempt", "withdraw": "",
-		"ask-founder": "spec_generation",
+		"ask-founder": "spec_generation project_epoch",
 		"clarity":     "spec_generation answer_ids", "waiting": "spec_generation waiting",
 		"revert": "history_sequence", "archive": "", "stop": "", "release": "run_id stopped_acknowledged",
-		"source": "source",
+		"source": "source project_epoch",
 	}
 	allowed, ok := fields[req.Kind]
 	if !ok {
@@ -300,10 +313,39 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 		if t.ArchivedAt != 0 || p.Archived {
 			return t, domain.Fail(domain.Prerequisite, "task or project is archived")
 		}
-		if p.ID == domain.AdhocProjectID && (t.CreatedBy != a.ID || t.AssigneeID != a.ID) && !authority(a, p) {
+		review := req.Kind == "verify" || req.Kind == "requeue-verification"
+		if p.ID == domain.AdhocProjectID && (t.CreatedBy != a.ID || t.AssigneeID != a.ID) && !authority(a, p) &&
+			!(review && eligibleApprover(a, p, t, true)) {
 			return t, domain.Fail(domain.Denied, "only an Adhoc task's creator/assignee or current project authority may change it")
 		}
-		administrative := slices.Contains([]string{"assign", "provider", "retry-approve", "recovery-review", "release", "source", "recurrence", "recurrence-reconcile"}, req.Kind)
+		// A delegated decision is bound to the exact project snapshot seen by
+		// the reviewer. Older clients omit this optional precondition.
+		if req.ProjectEpoch != 0 && req.Kind != "requeue-verification" {
+			if req.ProjectEpoch != p.Epoch {
+				return t, domain.Fail(domain.Conflict, "project changed during delegate review")
+			}
+			if !authority(a, p) || (!a.Founder && a.Mode != "ai") {
+				return t, domain.Fail(domain.Denied, "current project approval authority is required")
+			}
+		}
+		if t.ManagementKey != "" {
+			// The standing grant covers this fixed inspection only. A user
+			// cannot convert it into an approved implementation by editing it.
+			switch req.Kind {
+			case "clarity", "waiting", "stop", "release", "archive", "withdraw":
+			case "workspace":
+				if t.WorkspaceRef != "" && t.WorkspaceRef != req.WorkspaceRef {
+					return t, domain.Fail(domain.Denied, "management workspace is fixed")
+				}
+			case "status":
+				if req.Status != domain.CancelledStatus && req.Status != domain.Paused {
+					return t, domain.Fail(domain.Denied, "use a new decision for a new management scope")
+				}
+			default:
+				return t, domain.Fail(domain.Denied, "management inspections have fixed scope and cannot be repurposed")
+			}
+		}
+		administrative := slices.Contains([]string{"assign", "provider", "retry-approve", "recovery-review", "release", "source", "recurrence", "recurrence-reconcile", "verification-policy"}, req.Kind)
 		if administrative {
 			if err := requireAuthority(a, p); err != nil {
 				return t, err
@@ -340,6 +382,7 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				return t, err
 			}
 			t.Source, t.ResultSource, t.BuildID = req.Source, nil, ""
+			t.SkipVerification = new(false)
 			t.Policy.IndependentReadiness, t.Policy.IndependentVerification = true, true
 			invalidate(&t)
 		case "edit":
@@ -460,7 +503,25 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				}
 			}
 			t.Policy = *req.Policy
+			if t.VerificationRequired() {
+				t.SkipVerification = new(false)
+			}
 			invalidate(&t)
+		case "verification-policy":
+			if req.SkipVerification == nil {
+				return t, domain.Fail(domain.Invalid, "verification-policy requires skip_verification")
+			}
+			if !slices.Contains([]domain.Status{domain.Draft, domain.Backlogged, domain.Todo, domain.Paused}, t.Status) ||
+				t.ActiveRun != nil || t.LastRunID != "" || t.Attempts != 0 || t.Result != nil || t.ResultGeneration != 0 {
+				return t, domain.Fail(domain.Prerequisite, "verification policy must be set before execution")
+			}
+			if *req.SkipVerification && t.VerificationRequired() {
+				return t, domain.Fail(domain.Denied, "this task requires separate verification")
+			}
+			if t.SkipsVerification() != *req.SkipVerification {
+				invalidate(&t)
+			}
+			t.SkipVerification = req.SkipVerification
 		case "retry-policy":
 			if req.RetryPolicy == nil {
 				return t, domain.Fail(domain.Invalid, "retry policy is required")

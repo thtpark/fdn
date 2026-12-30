@@ -49,12 +49,15 @@ func roundTrip(t *testing.T, original any) {
 }
 
 func TestPayloadContractReproducible(t *testing.T) {
-	contract, err := payloadschema.Contract()
+	contract, rollout, err := payloadschema.Contracts()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if contract != payloadContract {
 		t.Fatal("payload.proto is stale; run go run ./tools/protocol")
+	}
+	if rollout != rolloutContract || RolloutSchemaSHA256() != domain.Hash(rollout) {
+		t.Fatal("rollout.proto or its operation fingerprint is stale; run go run ./tools/protocol")
 	}
 }
 
@@ -374,4 +377,18 @@ func TestPayloadUnsupportedAndLimits(t *testing.T) {
 	requireCode(t, UnmarshalPayload(list, &bools), domain.Invalid)
 	type unknownMapKey string
 	roundTrip(t, map[unknownMapKey]bool{"key": true})
+}
+
+func TestTaskPolicyContract(t *testing.T) {
+	s, err := payloadschema.TaskContract()
+	if err != nil || s != taskContract || domain.Hash(s) != TaskSchemaSHA256() {
+		t.Fatal("stale task policy extension", err)
+	}
+	for _, v := range []*bool{nil, new(bool), new(true)} {
+		task := domain.Task{SkipVerification: v}
+		roundTrip(t, task)
+		roundTrip(t, domain.TaskRequest{SkipVerification: v})
+		roundTrip(t, domain.TaskChange{SkipVerification: v})
+		roundTrip(t, domain.ReportOutcome{Task: task})
+	}
 }

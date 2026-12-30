@@ -143,6 +143,233 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.96
+
+Use the automatic server update in the Founder app or the
+[server-only plan](COMMANDS.md#let-workers-request-the-verified-release).
+The server **currently running** decides when it can start. A 0.3.94 or
+0.3.95 server still waits for active task and assistance sessions before
+installing its replacement. Keep its existing approval and recovery key.
+An expired, undispatched wait requires a fresh approval after checking
+the original status. Do not replay an uncertain submission.
+
+Once 0.3.96 is running, new server-only rollouts with or without automatic
+worker updates no longer wait for agents to be idle or online. Foundation
+starts its own signed installation, takes a cold backup and checks the
+running release. The installer does not change worker modes. Expect a brief
+service interruption. With automatic updates enabled, each AI worker updates
+after server verification, when it is idle and has reconciled outstanding
+reports. Check the server and workers separately.
+
+Workers gain offline execution when their own software reaches 0.3.96. Older
+workers can stop on disconnect. Started execution, verification and recovery
+runs with a local workspace can continue through a temporary outage within
+their original limits. A provider or tool that needs a network connection
+can still fail. New claims, approvals, hosted files and remote control need
+Foundation. The worker retains the exact result locally until it can report.
+Do not restart the worker or repeat an invocation just because the server
+has no new progress. Reconcile revoked or changed work before another
+attempt. No database migration or task protocol change from 0.3.95 is
+required.
+
+## Upgrade to 0.3.95
+
+Upgrade Foundation from 0.3.94 using the established server approval and
+automatic worker update flow. Update the local Founder CLI and identity
+service as well. Check each participant's running version before using
+project and task controls. Task and project operations require matching
+0.3.95 contracts. The previous maintenance handshake, preflight and update
+operations stay available so older receivers can update. There is no new
+database migration. Do not downgrade a live database containing new policy
+or management records to an older service.
+
+Review existing delegates and add verification-only coverage where needed.
+Existing recurring templates default to skipping separate review for future
+eligible occurrences. Set an explicit false value for schedules that must
+retain review. No existing completed result is automatically accepted.
+
+## Upgrade to 0.3.94
+
+Use the [existing delegated rollout](#upgrade-to-0392) for the transition
+from 0.3.93. Include the server and selected workers explicitly. Upgrade
+the local Founder CLI and identity service on the approving device and
+confirm that each independent receiver has loaded the new build.
+
+Server SQL17 indexes maintenance reservations, preflights by target, executing
+upgrades, active Founders and unleased permit hashes. Local SQL1, the native
+message protocol and the protobuf payloads stay unchanged. **SQL16 binaries
+cannot open SQL17.**
+Preserve the verified pre-upgrade encrypted rollback and its recovery key.
+A return to SQL16 requires a compatible pre-migration database.
+
+A manual Founder can [approve automatic worker updates](COMMANDS.md#let-workers-request-the-verified-release)
+with a single server target. Servers running 0.3.94 or 0.3.95 require fleet-wide quiescence during server
+cutover. While the server step is `waiting`, new task starts are held.
+Running tasks and sessions can finish with agent modes unchanged. The
+monitor checks every 15 seconds. The original server challenge has a
+maximum lifetime of 15 minutes and must retain 30 seconds for the start
+lease. Foundation never renews that challenge. An expired wait releases
+the hold and leaves the server step blocked for inspection.
+
+When the system is quiet, Foundation applies the temporary cutover pauses
+and issues the signed request. Once the new server verifies and releases
+the temporary pauses, each eligible AI worker can claim its own matching
+package while idle.
+The original server window bounds the server start. Worker discovery
+continues for this exact live release while the approving authority stays
+current, including for later enrollees. Keep the independent receivers
+running and retain the original Founder key for worker rollback archives.
+Use `upgrade status --input PLAN` for the server and `upgrade fleet` for
+worker counts. A completed server step alone cannot confirm worker success.
+
+## Independent worker updates
+
+Upgrade an older server with the existing delegated procedure. Once the
+server and Founder CLI support [following the server](COMMANDS.md#let-workers-follow-a-verified-server),
+the Founder can approve one server-first plan with `--follow-server`.
+Only the chosen AI workers can follow it. Each worker answers its own
+challenge after server verification, runs its own installer and resumes
+independently on success. Keep all target supervisors running. There is no
+requirement for a connected Founder to advance the remote installations.
+Keep the private plan and key on the approving device. A separate local
+Founder installation still needs that device.
+
+## Upgrade to 0.3.93
+
+Follow the [delegated procedure](#upgrade-to-0392) from 0.3.92. The server
+stays at SQL 16 and the native message contract is unchanged.
+
+Review [worker backup retention](#retain-one-official-worker-rollback)
+before upgrading. The default now keeps one verified official rollback on
+each agent, including local Founder agent installations. To retain all,
+set `prune_official_worker_backups` to `false` in the protected policy
+before planning. Keep enough space for the previous and new rollback
+together during installation.
+
+## Upgrade to 0.3.92
+
+Use the [delegated rollout procedure](#upgrade-to-0391) with an explicit
+`--rollout-window`. Upgrade Foundation first or include it as the first step.
+The new server handles final checks for delegated releases from 0.3.92 onward.
+The server database stays at SQL 16. Existing immediate and operator plans
+keep their original behavior.
+
+After the last installation result, Foundation sends all included receivers
+a read-only check in parallel. The source, services, signed receipt and
+encrypted archive must agree with the installation result. Each receiver
+reads its own archive locally. The check verifies the encrypted bytes
+against their recorded digest. A restore drill is separate. The Founder
+can disconnect after approval and read the final private notice later.
+A completed step alone does not mean the rollout has finished.
+
+- The checks have 15 minutes together, starting from the last installation
+  report. They can finish after the start window closes. A failed check,
+  changed authority or timeout leaves the workers paused for inspection.
+  A missing report never triggers another installation.
+- Supervise the independent `request-worker` and, where configured,
+  `software-worker` with restart on failure or always. Point the supervisor
+  at the managed executable path that follows activation. From this release
+  either receiver detects a newer installed build between operations.
+  An older idle companion receiver can need one supervised restart to
+  load this behavior. Check pending work and preserve all outboxes first.
+- For a blocked worker-only rollout, first read the original plan's status
+  and fix the cause. Only a failure of the first worker before Foundation
+  issued any start lease can qualify for [a fresh recovery approval](COMMANDS.md#recovering-a-worker-rollout).
+  Both approvals need compatible 0.3.92 or newer server support. Prior
+  failures without that evidence, interrupted installs and changed pauses
+  require separate Founder reconciliation. Never resubmit the old plan.
+
+## Upgrade to 0.3.91
+
+Server SQL remains at 16. Existing session version 2 and its base payload
+contract stay unchanged. For the first transition from 0.3.90, use the
+existing approved process to upgrade the server and verify it independently.
+Update the Founder's CLI and identity proxy before using the new commands.
+Existing workers can answer the same preflights and installation messages.
+The improved receipt recovery takes effect on each receiver once it runs
+the new executable. Verify independent supervision and the active build.
+
+For a multi-target rollout, check current work and storage, retain one
+verified rollback, then prepare a fresh Foundation-routed plan. Submit it
+once with an explicit approval window, for example
+`agent-cli upgrade apply --input /PRIVATE/plan.json --rollout-window 4h`.
+Foundation stores the exact approval and starts the first step atomically.
+Once accepted, the Founder can close the laptop. Every target must still
+reach Foundation and its release source. After a server upgrade the new
+service and its independent receiver must come back to report the result.
+
+- The server goes first when included. Foundation reserves the whole fleet
+  for that sequence. Worker-only sequences reserve all their listed targets.
+- Each next worker must confirm its source, identity, generation, platform
+  and policy again. Only the challenge ID, nonce and expiry can change.
+- The window bounds new starts. Expired authority, missing or unsafe
+  evidence and changed permissions stop advancement. An already executing
+  step remains reserved while its result is unknown.
+- Reconnect and run `agent-cli upgrade status --input /PRIVATE/plan.json`.
+  Read the last result before intervening. Preserve any private backup key,
+  inflight journal and receipt. A disconnected receiver can recheck a proven
+  installation and deliver its result. It never retries an interrupted
+  mutation. Uncertain local effects still require operator inspection.
+- Restoration requires every verified, resume-safe result and unchanged
+  authority and mode requests. Same-generation certificate renewal preserves
+  a pause. A new manual decision supersedes it, even in the same second.
+
+Existing submissions retain their original deadlines and recovery rules.
+This feature cannot adopt a failed batch or extend its permits.
+
+## Upgrade to 0.3.90
+
+From 0.3.89, server SQL stays at 16 and the native session protocol stays at 2.
+Upgrade the server first, then verify each worker before starting the next.
+Check free space and preserve the last verified rollback before this upgrade.
+The new safeguards apply to operations run by the updated receivers.
+Verify that each independently supervised receiver uses the new executable.
+
+- The receiver checks [disk space before shutdown](#disk-space-before-native-shutdown)
+  and protects the operating reserve while writing an encrypted backup.
+  On a confirmed space failure, an official worker can restart its identity
+  service to report the failure while keeping the runner stopped.
+- Server verification waits for startup, then checks the database, TLS,
+  schema and running services before recording success.
+- [Worker rollback retention](#retain-one-official-worker-rollback) requires
+  an explicit policy setting. It preserves uncertain archives and recovery keys.
+- [Managed provider storage](#managed-provider-storage) keeps the active
+  Codex or Copilot build and a tested fallback. Only automatically installed
+  builds with verified history qualify for cleanup.
+
+## Upgrade to 0.3.89
+
+From 0.3.88, server SQL stays at 16 and the native session payload contract
+is unchanged. Upgrade the server first for alert-lifetime handling, then
+upgrade workers for reply scheduling, task-hold isolation and effective
+coding time limits.
+
+- **Alert lifetimes**: the server tracks the oldest overdue direct or room
+  reply independently of worker activity in each existing per-agent health
+  setting, adopting legacy overdue records and settling only after a
+  verified nonpending disposition with one nonurgent `reply-request-settled`
+  update (read receipts alone do not settle it). Transient provider failures
+  require fresh observations across a five-minute quiet period before a
+  quiet recovery update, while new actionable failures supersede immediately.
+  Server health notices keep stable IDs and remain visible to clients
+  without triggering a new worker scan or login check.
+- **Reply scheduling and task holds**: workers alternate overdue eligible
+  replies with productive task scans while preserving urgent work,
+  quarantines and authorization checks. Task-specific holds stay separate
+  from worker availability. Local work status counts distinct held tasks.
+  Retained mentions and research reviews without a provider failure stage
+  stay fenced at their original source. Workers skip expensive preparation
+  for spent retry budgets and matching recovery results.
+- **Effective coding time limits**: coding runs record `coding_limits`
+  (effective first window, inactivity limit and hard ceiling in seconds) in
+  private journals and provider context, distinguishing active streaming
+  timeouts from silent stalls during recovery inspection.
+
+Existing runtime policy, database state, retry budgets, work approvals,
+recovery holds, account logins and deployment settings stay unchanged, and
+changing a timeout never authorizes a retry. For older versions, check the
+coordination requirements below first.
+
 ## Upgrade to 0.3.88
 
 From 0.3.87, server SQL stays at 16 and the native session payload contract
@@ -326,6 +553,97 @@ account (root for Debian); targets use the actual existing non-root service
 user/HOME. No worker account/group or key rotation is introduced. Changing a
 native policy invalidates its previously prepared challenge hash.
 
+#### Disk space before native shutdown
+
+Updated official and paired receivers check staging space before downloading
+the package. Before stopping services they inventory the validated backup
+roots, count hard-linked file data once and sample at most 32 MiB in memory
+to estimate gzip compression. Small sets use their full size. The forecast
+includes metadata, five percentage points of compression uncertainty, 10%
+for growth and 64 MiB of overhead. It creates no extra archive. Actual sizes
+can differ, especially when files change while the service is still running.
+
+The receiver budgets at least 1.5 GiB or twelve times the download for
+staging. After extraction it uses the space still available, with a 2 GiB
+operating reserve per filesystem. Debian installations allow 1 GiB for
+binaries and 128 MiB for package records. Official archive installations
+allow 1 GiB on the release volume and 256 MiB for temporary files. Paired
+archive installations check the signed expanded size on the release volume
+before extraction and activate that staged copy by switching a link.
+The backup writer rechecks remaining space at intervals of at most 8 MiB.
+The existing rollback stays in place throughout preparation.
+
+Workers omit only recognized compiler caches under the service HOME and
+selected generated subdirectories in the configured workspace, including
+`.build/go-cache`, `.build/clang-cache`, `node_modules/.vite` and `.next/cache`.
+General build trees, dependencies, Git checkouts, application and identity
+state, configurations and explicit backup roots stay covered. Pin any cache
+directory that must be preserved in `backup_paths`. Server backup coverage
+is unchanged.
+
+When an official worker receiver with space recovery installed detects a
+shortage, it first confirms the exact signed approval, current source,
+identity, original pause, idle work slot and clear session fence. Under the
+maintenance locks it can retire superseded official rollbacks oldest first
+on the affected filesystem. The same retention policy and digest checks
+apply. The verified rollback for the running build must stay intact.
+The helper leaves incomplete archives, unknown files and recovery keys alone.
+
+If space is still short, the worker can reclaim old content-addressed Go
+build outputs and npm download blobs in its service account's standard
+caches. Entries must match their content digest and have no recorded use
+or modification in the last 24 hours. The helper skips linked files, pinned
+roots, workspaces, provider installations, credentials and local Founder
+caches. It remeasures actual available space and stops when the budget fits.
+Reading status, installing paired software and server maintenance cannot
+trigger this worker cleanup. A receiver on 0.3.93 or earlier still needs
+enough space to install the first release containing this behavior.
+
+If capacity is insufficient before shutdown, inspect the required and
+available MiB in the failed request. Services stay in their prior states.
+If an official worker runs short during encryption or archiving, the live
+helper may restart only its original identity service to deliver the failure.
+This requires matching local records, original binaries and identity, stopped
+services, a clear unchanged session fence and exclusive application locks.
+It must prove the archive process finished or never started. The worker stays
+paused. Preserve partial archives and receipts and inspect the original status
+before any new plan. Never replay an interrupted installation. Paired jobs
+continue to use their separate pre-install recovery procedure.
+
+#### Retain one official worker rollback
+
+From 0.3.93, an omitted `prune_official_worker_backups` on an agent has
+the same retention behavior as `true`. Explicit `false` preserves all
+archives. The setting applies only to official agent upgrades. It does
+not cover the Foundation server or paired software. Use a fresh plan
+after changing policy. The Founder checks the private age key against
+the proposed recipient. Keep the key off the target and test recovery
+independently. The worker verifies encrypted bytes and signed provenance.
+
+The installer keeps the previous rollback until a new verified result
+is durable and the session fence is clear. For delegated upgrades, the
+activated receiver also checks retention after Foundation acknowledges
+the exact successful verification. This covers the first upgrade from
+an older installer. Reading status cannot start cleanup. The rollout
+receipt confirms the installation and the new backup. Cleanup can take
+longer and its failure never replays installation.
+
+During a single installation or verification and acknowledgement, the
+receiver can retain the open, fully hashed archive for the retention check.
+The activated receiver still reads the archive independently for its final
+proof. Both checks bind the same file, directory, trust and receipt. A
+restart or lost acknowledgement requires a fresh read before cleanup.
+This optimization never skips hashing an older
+archive before deletion.
+
+The new and older archives must match their recorded digests, job and
+challenge records, target, generation, policy and signed permits. Omitted
+and enabled retention are compatible for these historical comparisons.
+The receiver records a private retirement intent before unlinking each
+eligible archive. Uncertain records, incomplete backups, keys and receipts
+stay put. If cleanup is interrupted, inspect retained evidence. Never
+remove the sole usable recovery point to make space for its replacement.
+
 #### Retire obsolete paired-upgrade backups
 
 With an independently provisioned 0.3.55-or-newer paired internal receiver,
@@ -489,6 +807,14 @@ Busy/uncertain invocations/reports, changed identities/policy/source, missing
 native services and expired permits fail closed. No task retry, fence clearing,
 provider upgrade, cloud operation, financial permission or release publication
 is implied by a software update request.
+
+After a server installation, the official upgrade receiver waits up to five
+minutes for the private maintenance listener to answer a read-only preflight
+query. The listener opens after the server initializes its file store. The
+receiver then runs `fdn-service doctor` once with a five-minute limit and
+checks the running services before and after it. A missing database, TLS or
+schema confirmation leaves the install unverified. These checks neither
+renew an installation authorization nor extend a caller's shorter deadline.
 
 ### Independent native message receiver
 
@@ -767,8 +1093,9 @@ When the gateway configuration omits `max_duration` or sets it to zero,
 same join connection and normally rotates its device certificate before the
 24-hour limit. Closing the join connection every hour would interrupt active
 work. An explicit shorter limit still applies. Both routes retain the default
-one-minute idle timeout and 64 MiB limit per direction. Loss of the authority
-feed still stops affected work, including during a device rotation.
+one-minute idle timeout and 64 MiB limit per direction. A temporary network
+interruption can be tolerated by an already running execution. Loss of
+authority still stops affected work, including during a device rotation.
 
 ```sh
 # Explicit authorized root operation on Foundation, after reviewing ROOT_CONFIG:
@@ -1398,6 +1725,34 @@ share the local slot and require the human's terminal. Version/help probes are
 non-inference checks.
 Copilot's self-updater stays disabled in native and remote login launches; all
 version changes use Foundation's verified provider install/update path.
+
+### Managed provider storage
+
+With `automatic_provider_updates` enabled, an AI worker can retire one
+superseded Codex or Copilot build after a successful automatic update.
+The worker keeps the active build and checks the previous build's exact
+version and required command options before removing anything. It never
+switches back automatically.
+
+Each provider has an owner-only `automatic-builds.json` beside `active.json`.
+It records installation directory names, fingerprints and whether the
+worker installed each build automatically. A build must move from current
+to fallback in this record before a later update can remove it. Existing
+copies without this history and explicit installs remain protected. A
+directory name or modification time alone cannot authorize removal.
+
+Cleanup holds the work slot. Pending work or reports, maintenance or session
+fences, executable overrides, a changed installation, a detected link or
+process using the provider, or an inconclusive check can leave extra copies.
+Cleanup also skips workers with workspace bindings outside the scanned
+home and workspace roots, including disabled bindings.
+An interrupted cleanup may leave a private `.retiring-*` directory for
+operator inspection. Keep uncertain copies until their ownership and use
+are known. Cleanup leaves sign-ins, workspaces, provider caches and native
+upgrade backups alone. Explicit `provider install` and `provider update`
+do not run this cleanup.
+
+### Protected sign-in
 
 Before sign-in, inspect mode/current work and spending authority. Founder is the
 human-help coordinator; never expect a local human at a non-Founder worker.

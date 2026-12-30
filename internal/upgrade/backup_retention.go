@@ -110,7 +110,7 @@ func (b *SoftwareBridge) planBackupRetirement(ctx context.Context, current domai
 		}
 		if candidate.size == 0 {
 			verified = append(verified, candidate)
-		} else if plan.verifyArchive(ctx, &candidate) {
+		} else if verifyBackupArchive(ctx, plan.root, &candidate) {
 			plan.remove = append(plan.remove, candidate)
 		}
 	}
@@ -125,12 +125,12 @@ func (b *SoftwareBridge) planBackupRetirement(ctx context.Context, current domai
 			continue
 		}
 		if plan.keeper == nil {
-			if !plan.verifyArchive(ctx, &latest) {
+			if !verifyBackupArchive(ctx, plan.root, &latest) {
 				break // A missing or corrupt newest backup cannot justify deleting older full backups.
 			}
 			plan.keeper = &latest
 		}
-		if plan.verifyArchive(ctx, &candidate) {
+		if verifyBackupArchive(ctx, plan.root, &candidate) {
 			plan.remove = append(plan.remove, candidate)
 		}
 	}
@@ -225,8 +225,8 @@ func retiredPartialProof(ctx context.Context, root *os.Root, raw []byte, job sof
 	return digest, size
 }
 
-func (p *backupRetirementPlan) verifyArchive(ctx context.Context, candidate *backupCandidate) bool {
-	dir, err := openBackupJob(p.root, candidate.name)
+func verifyBackupArchive(ctx context.Context, root *os.Root, candidate *backupCandidate) bool {
+	dir, err := openBackupJob(root, candidate.name)
 	if err != nil {
 		return false
 	}
@@ -236,7 +236,7 @@ func (p *backupRetirementPlan) verifyArchive(ctx context.Context, candidate *bac
 		return false
 	}
 	defer file.Close()
-	info, err := privateBackupDirectory(p.root, ".")
+	info, err := privateBackupDirectory(root, ".")
 	if err != nil || uint64(info.Sys().(*syscall.Stat_t).Dev) != before.Device ||
 		candidate.size != 0 && candidate.size != before.Bytes {
 		return false

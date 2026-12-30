@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/thtpark/fdn/internal/config"
@@ -37,6 +38,8 @@ type backupEvidenceRunner struct {
 	runner    process.Runner
 	directory string
 	now       func() time.Time
+	command   backupCommandEvidence
+	runErr    error
 }
 
 func newBackupEvidenceRunner(directory string, runner process.Runner, now func() time.Time) (*backupEvidenceRunner, error) {
@@ -61,17 +64,28 @@ func (r *backupEvidenceRunner) Run(ctx context.Context, spec process.Spec) error
 	}
 	spec.Stderr = output
 	started := spec.Started
+	startRecorded := false
 	spec.Started = func(pid int) error {
 		evidence.PID = pid
 		if err := config.Write(filepath.Join(r.directory, "started.json"), evidence); err != nil {
 			return err
 		}
 		if started != nil {
-			return started(pid)
+			if err := started(pid); err != nil {
+				return err
+			}
 		}
+		startRecorded = true
 		return nil
 	}
+	stream := &tarOutputObserver{Writer: spec.Stdout}
+	if spec.Stdout != nil {
+		spec.Stdout = stream
+	}
 	runErr := r.runner.Run(ctx, spec)
+	if stream.failure != nil && !errors.Is(runErr, syscall.ENOSPC) {
+		runErr = errors.Join(runErr, stream.failure)
+	}
 	_, outputErr := output.Finish()
 	evidence.FinishedAt = r.now().Unix()
 	var cleanup *process.CleanupError
@@ -87,6 +101,11 @@ func (r *backupEvidenceRunner) Run(ctx context.Context, spec process.Spec) error
 	combined := errors.Join(runErr, outputErr)
 	if combined != nil {
 		evidence.Error = combined.Error()
+	}
+	// A full disk may prevent the final receipt from reaching disk. The
+	// synchronous caller still knows whether this command finished.
+	if startRecorded {
+		r.command, r.runErr = evidence, runErr
 	}
 	return errors.Join(combined, config.Write(filepath.Join(r.directory, "result.json"), evidence))
 }
