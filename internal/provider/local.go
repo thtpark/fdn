@@ -637,7 +637,11 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 			},
 		}
 	}
-	if phase == "responsibility" {
+	if phase == "responsibility" && !coding && !isConversation {
+		props["read_tools"] = map[string]any{
+			"type": "array", "minItems": 1, "maxItems": domain.MaxResponsibilityTools, "uniqueItems": true,
+			"items": map[string]any{"type": "string", "pattern": domain.ResponsibilityToolNamePattern},
+		}
 		props["follow_up"] = map[string]any{
 			"type": []string{"object", "null"}, "additionalProperties": false,
 			"properties": map[string]any{

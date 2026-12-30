@@ -21,9 +21,11 @@ import (
 // workspace, coding claim or mechanism to change the state of a linked task.
 type responsibilityContext struct {
 	domain.Responsibility
-	Signal      string `json:"signal"`
-	Observation string `json:"observation,omitempty"`
-	ObservedAt  int64  `json:"observed_at"`
+	Signal      string         `json:"signal"`
+	Observation string         `json:"observation,omitempty"`
+	ToolChoices []readerChoice `json:"tool_choices,omitempty"`
+	ToolResults []readerResult `json:"tool_results,omitempty"`
+	ObservedAt  int64          `json:"observed_at"`
 }
 
 // Select one oldest due check. The cooldown after a check gives other work a
@@ -96,6 +98,11 @@ func (e *Engine) checkResponsibilities(ctx context.Context, c config.Worker, act
 // repository can still need follow-up when its linked task changes state.
 func responsibilitySignal(r domain.Responsibility, project domain.Project, notes []domain.Note, external string) string {
 	tasks := slices.Clone(r.RecentTasks)
+	if r.Trigger == "tools" {
+		// A proposed draft or changes elsewhere on the board must not cause
+		// the same external condition to open another round of work.
+		tasks = nil
+	}
 	if r.Trigger == "github" {
 		tasks = slices.DeleteFunc(tasks, func(t domain.ResponsibilityTask) bool { return t.ID != r.LastTaskID })
 	}
@@ -117,7 +124,7 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 		r.NextCheckAt <= 0 || r.NextCheckAt > e.Now().Unix() {
 		return nil
 	}
-	if r.IntervalMinutes < 5 || r.IntervalMinutes > 10080 || !slices.Contains([]string{"github", "schedule", "project"}, r.Trigger) {
+	if r.IntervalMinutes < 5 || r.IntervalMinutes > 10080 || !slices.Contains([]string{"github", "schedule", "project", "tools"}, r.Trigger) {
 		return domain.Fail(domain.Invalid, "unsupported responsibility schedule")
 	}
 	project, err := api.Call[domain.Project](ctx, e.Client, http.MethodGet, api.Path("projects", r.ProjectID), nil)
@@ -160,6 +167,50 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 	if err := e.refreshNotes(ctx, &launch); err != nil {
 		return err
 	}
+	var results []readerResult
+	if r.Trigger == "tools" {
+		grants, resolveErr := resolveResponsibilityTools(c, r)
+		if resolveErr != nil {
+			return record("", "blocked", "A requested reader is unavailable. Check the owner's local tool permissions and project bindings.", "")
+		}
+		scope := readerScope(r, project, launch.SharedNotes, grants)
+		plan, err := e.readerPlan(ctx, r, scope)
+		if err != nil {
+			return err
+		}
+		if len(plan) == 0 {
+			if scope == r.Fingerprint && r.LastOutcome == "blocked" {
+				return record(scope, "blocked", r.LastSummary, "")
+			}
+			// Select readers in a separate journaled turn. A choice is local
+			// state only; the check stays due until actual evidence is read.
+			r.History, r.RecentTasks = nil, nil
+			rc := &responsibilityContext{Responsibility: r, Signal: scope, ObservedAt: e.Now().Unix()}
+			for _, grant := range grants {
+				rc.ToolChoices = append(rc.ToolChoices, readerChoice{Name: grant.Name, Description: grant.Description})
+			}
+			launch.Responsibility = rc
+			return e.reviewResponsibility(ctx, c, launch, manual, record)
+		}
+		results, err = e.readResponsibilityTools(ctx, r, project, grants, plan, manual)
+		if err != nil {
+			var failure readerFailure
+			if !errors.As(err, &failure) {
+				return err
+			}
+			return record("", "blocked", failure.Error(), "")
+		}
+		// Readers may take several seconds. Discard evidence if the
+		// guidance used to choose them changed during collection.
+		if err := e.refreshNotes(ctx, &launch); err != nil {
+			return err
+		}
+		if readerScope(r, project, launch.SharedNotes, grants) != scope {
+			return nil
+		}
+		encoded, _ := json.Marshal(results)
+		external = domain.Hash(scope + "/" + string(encoded))
+	}
 	signal := responsibilitySignal(r, project, launch.SharedNotes, external)
 	if r.Trigger == "github" && slices.Contains(project.Delegates, r.OwnerID) {
 		heads := observedHeads{Context: signal, Subjects: managementHeads(r.Repository, observation)}
@@ -169,11 +220,23 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 			return err
 		}
 	}
-	if r.Trigger != "schedule" && signal == r.Fingerprint && r.LastOutcome != "" {
+	if r.Trigger != "schedule" && signal == r.Fingerprint && r.LastOutcome != "" && !closedReaderFollowUp(r) {
 		return record(signal, r.LastOutcome, r.LastSummary, r.LastTaskID)
 	}
 	r.History = nil // last outcome, summary and task already capture the prior decision
-	launch.Responsibility = &responsibilityContext{Responsibility: r, Signal: signal, Observation: observation, ObservedAt: e.Now().Unix()}
+	launch.Responsibility = &responsibilityContext{Responsibility: r, Signal: signal, Observation: observation, ToolResults: results, ObservedAt: e.Now().Unix()}
+	return e.reviewResponsibility(ctx, c, launch, manual, record)
+}
+
+// Reassess a closed follow-up once, even if its underlying condition did
+// not change. Keep the fingerprint stable so the same draft cannot reopen.
+func closedReaderFollowUp(r domain.Responsibility) bool {
+	return r.Trigger == "tools" && r.LastTaskID != "" && slices.ContainsFunc(r.RecentTasks, func(t domain.ResponsibilityTask) bool {
+		return t.ID == r.LastTaskID && t.Status.Terminal()
+	})
+}
+
+func (e *Engine) reviewResponsibility(ctx context.Context, c config.Worker, launch Launch, manual bool, record func(string, string, string, string) error) error {
 	journal, err := e.text(ctx, c, launch, manual)
 	if err == nil || ctx.Err() != nil {
 		return err
@@ -204,11 +267,27 @@ func validateResponsibilityReply(launch Launch, reply provider.Reply) error {
 		len(reply.Questions) != 0 || len(reply.AnswerIDs) != 0 || domain.CheckText(reply.Summary, "responsibility summary", 4096, true) != nil {
 		return domain.Fail(domain.Provider, "a responsibility check may only report a concise finding and optional follow-up")
 	}
+	if len(r.ToolChoices) > 0 {
+		if r.Trigger != "tools" || len(r.ToolResults) != 0 || reply.FollowUp != nil ||
+			!(reply.Outcome == "blocked" && reply.ReadTools == nil ||
+				reply.Outcome == "reviewed" && validReaderSelection(r.Tools, reply.ReadTools)) {
+			return domain.Fail(domain.Provider, "choose only available readers or report a blocker before reviewing evidence")
+		}
+		return reply.Validate()
+	}
+	if reply.ReadTools != nil {
+		return domain.Fail(domain.Provider, "reader selection requires an explicit responsibility tool list")
+	}
+	if r.Trigger == "tools" && len(r.ToolResults) == 0 {
+		return domain.Fail(domain.Internal, "responsibility lost its observation")
+	}
 	if f := reply.FollowUp; f != nil {
 		if err := reply.Validate(); err != nil {
 			return err
 		}
-		if f.TaskID != "" && !slices.ContainsFunc(r.RecentTasks, func(t domain.ResponsibilityTask) bool { return t.ID == f.TaskID }) {
+		if f.TaskID != "" && !slices.ContainsFunc(r.RecentTasks, func(t domain.ResponsibilityTask) bool {
+			return t.ID == f.TaskID && (r.Trigger != "tools" || !t.Status.Terminal())
+		}) {
 			return domain.Fail(domain.Provider, "a responsibility may only reference a task in the supplied project snapshot")
 		}
 	}
@@ -217,6 +296,10 @@ func validateResponsibilityReply(launch Launch, reply provider.Reply) error {
 
 func (e *Engine) applyResponsibilityReply(ctx context.Context, journal string, launch Launch, reply provider.Reply) error {
 	r := launch.Responsibility
+	if reply.ReadTools != nil {
+		// Reconciliation can replay this write but never starts a process.
+		return e.State.Put(ctx, readerPlanKey(r.ID), savedReaderPlan{Scope: r.Signal, Names: reply.ReadTools})
+	}
 	req := domain.ResponsibilityReport{
 		Command:     domain.Command{OperationID: journal + ".responsibility", ExpectedRevision: r.Revision},
 		Fingerprint: r.Signal, Outcome: reply.Outcome, Summary: neutralMentions(reply.Summary),

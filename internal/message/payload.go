@@ -35,6 +35,14 @@ var catalogHash = domain.Hash(catalogContract)
 // changing the frozen base S2 session contract.
 func CatalogSchemaSHA256() string { return catalogHash }
 
+//go:embed responsibility_tools.proto
+var responsibilityContract string
+
+var responsibilityHash = domain.Hash(responsibilityContract)
+
+// ResponsibilitySchemaSHA256 binds only operations carrying responsibility definitions.
+func ResponsibilitySchemaSHA256() string { return responsibilityHash }
+
 //go:embed rollout.proto
 var rolloutContract string
 

@@ -308,14 +308,14 @@ Configuration patches accept only `poll_seconds` (1-3600),
 `planning_model` (optional safe model ID used for tool-disabled planning/message
 phases when no task model is pinned), `research_interval_hours` (12 or 24),
 `automatic_provider_updates`, `allow_workspace_tools`, `provider_paths`,
-`screens`, and `ssh`. Provider paths are absolute and only
+`responsibility_tools`, `screens`, and `ssh`. Provider paths are absolute and only
 name codex/copilot/antigravity. Transport/provider-path changes require service restart.
 Streaming provider calls extend their initial deadline while frames actively
 arrive (up to the invocation/workspace ceiling) and fail early if output stalls.
-From 0.3.22, `allow_workspace_tools` is a retained legacy configuration slot,
-not an extra local permission gate. Fresh defaults are true; old false values
-do not block automatic owned project directories. Explicit binding disables,
-inode/ownership checks and task/mode/uncertainty/OS/financial authority remain.
+`allow_workspace_tools` must be true for [responsibility readers](#using-local-readers).
+An empty reader list grants no access. As of 0.3.22, a false value still allows
+automatic owned project directories. Workspace binding, ownership, task, mode,
+OS and financial permissions continue to apply independently.
 
 From 0.3.31, `agent-cli` and `agent-service` select configuration in this order:
 explicit `--config`, local `FDN_WORKER_CONFIG`, then the normal HOME default.
@@ -1843,9 +1843,13 @@ are seconds. Paused assignments have no next check.
   Git object ID. The check uses the entire ID when detecting changes.
   It reads no PR bodies, comments or file contents. Other triggers omit
   `repository`.
+- `tools` checks the sources named in `tools` at the chosen interval. Use
+  [local readers](#using-local-readers) for a source such as a review inbox,
+  an order queue or a capacity report. Only this trigger accepts tool names.
 
-A changed signal can invoke the owner's text provider with tools disabled.
-Unchanged project or PR signals reuse the last finding. A check can be
+The controller gathers evidence. The owner's text provider evaluates it
+without direct command access. Unchanged project, PR or reader observations
+can reuse the last finding. A check can be
 `clear`, `attention` or `blocked`. Attention can link one same-project task
 or propose a draft. Repeated findings reuse open follow-up work. A draft
 needs ordinary assignment, readiness and verification. Keep summaries safe
@@ -1864,6 +1868,88 @@ Native clients use `GET /v1/responsibilities` with optional `project`, `owner`,
 `POST /v1/responsibilities/{id}/report`. Use a unique operation ID per
 intent and retain it for exact retries. Re-read after a revision conflict.
 Observer queries are `responsibilities` and `responsibility`.
+
+### Using local readers
+
+The local operator binds a name to a trusted read-only program for one
+owner and project. The Founder grants a subset of those names to an
+assignment. A reader can use any service or repository host. For example,
+use an existing inventory CLI or a small adapter that returns the current
+unresolved items. Foundation does not install readers or supply credentials.
+
+On the worker, replace the sample IDs and path with the actual values and
+apply the following patch with `agent-cli config set --input readers.json`.
+The array replaces all existing bindings on this computer. Keep other grants
+in the array or pass `[]` to revoke them all.
+
+```json
+{
+  "allow_workspace_tools": true,
+  "responsibility_tools": [
+    {
+      "project_id": "project_example",
+      "owner_id": "agent_shipping",
+      "name": "pending_orders",
+      "description": "Open orders and how long each has waited at the east warehouse",
+      "executable": "/usr/local/bin/order-report",
+      "arguments": ["--warehouse", "east", "--pending"]
+    }
+  ]
+}
+```
+
+As Founder, use `agent-cli responsibility set --input assignment.json`
+with the matching owner, project and name.
+
+```json
+{
+  "project_id": "project_example",
+  "owner_id": "agent_shipping",
+  "title": "Watch overdue orders",
+  "instructions": "Flag orders waiting longer than 24 hours. Link existing investigations. Use the order number in any new draft title. Report a blocker if the queue is incomplete.",
+  "trigger": "tools",
+  "tools": ["pending_orders"],
+  "interval_minutes": 15,
+  "expected_revision": 0
+}
+```
+
+Use one to four distinct names. Each starts with a lowercase ASCII letter
+and allows lowercase letters, digits, underscores and hyphens up to 64
+characters. With multiple names, the agent selects the smallest sufficient
+set from the descriptions before collecting evidence. With one name it can
+read immediately. Check `agent-cli responsibility show ID` for the latest
+result, linked work and next check. If a reader fails, check its permissions,
+credentials and output locally. A failed check discards partial results.
+
+For code review, a reader might return the repository, change ID, revision,
+unresolved feedback IDs and short, safe excerpts from the chosen host.
+Tell the owner which changes to follow and when to propose rework. A new
+comment can then change the observation even if the code has not changed.
+Responding, editing, approving and merging still require separate authority.
+
+**Reader contract**
+
+- Grant only locally trusted, read-only programs with narrowly scoped
+  source credentials. They run as the worker OS user without an OS sandbox.
+  Keep the executable and its dependencies outside writable project trees.
+  Never grant a shell, general interpreter, or a program that changes state.
+- Use a canonical absolute executable path outside worker state and workspaces.
+  The resolved file must be an executable regular file owned by the worker
+  or root, without set-ID or group/world write bits. The controller executes
+  it directly from `/` with fixed arguments and no standard input. It sets
+  `PATH=/usr/bin:/bin`, `CI=1` and `GIT_TERMINAL_PROMPT=0` and retains only
+  absolute `HOME` and `XDG_CONFIG_HOME` from the environment.
+- Keep credentials out of instructions, arguments, descriptions and output.
+  Each worker supports 64 bindings with up to 512 bytes of description,
+  64 arguments (4 KiB each, 32 KiB total) and 256 KiB of binding configuration.
+- Return a complete, stable UTF-8 snapshot of 1–8,192 bytes on standard
+  output within 20 seconds and exit zero. Use an explicit empty result such
+  as `[]` for a quiet source. Omit polling timestamps. Fail on incomplete
+  pagination. The model can see the output and the private invocation
+  journal retains it. Filter sensitive data at the source. The controller
+  never attaches raw output or standard error to the server report.
+
 
 ## Shared company, project and agent notes
 

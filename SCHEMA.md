@@ -1666,6 +1666,22 @@ a draft. The store records the association in the same transaction as the
 check. Replaying the same operation must never create a second task.
 A standing assignment grants no additional delegation or repository access.
 
+A `tools` assignment stores only a bounded list of reader names alongside
+the ordinary definition. Executables and arguments remain in the worker's
+local configuration. A new owner, trigger, set of names or instructions
+starts a fresh observation history and follow-up scope for this trigger.
+Existing tasks and the audit trail remain intact. SQL16 tables are unchanged.
+
+The private worker stores a selected list of names and a digest bound to
+the assignment, project epoch, notes and local bindings. Every check
+resolves the current grants. A selection reply cannot report a finding or
+invoke a process during replay. A successful check fingerprints the selected
+observations and scope. Repeated evidence reuses the finding unless a
+linked task closed. The next review can then reassess the same evidence
+without reopening the closed proposal. A matching open draft title keeps
+related findings together. Different subjects can have independent drafts.
+Use stable, specific titles and link existing work when known.
+
 ## Tasks and execution
 
 Ordinary fields are title, description, acceptance criteria, priority 1-4 and

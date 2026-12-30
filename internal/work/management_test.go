@@ -1,6 +1,7 @@
 package work
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -74,5 +75,19 @@ func TestManageProjectTurnAfterVerification(t *testing.T) {
 	}
 	if status, err := f.engine.Step(ctx, false); err != nil || status.TaskID != review.ID || status.State != "task" {
 		t.Fatal(status, err)
+	}
+}
+
+func TestResponsibilityVersionMismatchPreservesInspection(t *testing.T) {
+	f := newPushFixture(t)
+	item := domain.Task{ID: "task_review", Status: domain.Todo, ManagementKey: "responsibility_example." + domain.Hash("finding"), Readiness: &domain.Approval{ProjectEpoch: f.project.Epoch}}
+	f.engine.Client.HTTP.Transport = pushRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet {
+			t.Fatal("a failed observation caused a task change")
+		}
+		return f.response(nil, domain.Fail(domain.Denied, "unavailable operation"))
+	})
+	if retired, err := f.engine.staleInspection(t.Context(), item, f.project); retired || err == nil || domain.AsFault(err).Code != domain.Denied {
+		t.Fatal("inspection changed without proof of lost ownership", retired, err)
 	}
 }

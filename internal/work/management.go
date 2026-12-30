@@ -204,8 +204,26 @@ func (e *Engine) staleInspection(ctx context.Context, t domain.Task, p domain.Pr
 			stale = domain.HoldKey(p, source) != t.ManagementKey
 		} else {
 			r, err := api.Call[domain.Responsibility](ctx, e.Client, http.MethodGet, api.Path("responsibilities", id), nil)
-			if err != nil && domain.AsFault(err).Code != domain.Denied {
-				return false, err
+			if err != nil {
+				if domain.AsFault(err).Code != domain.Denied {
+					return false, err
+				}
+				// A mixed-version peer may reject the operation itself.
+				// Confirm loss of ownership before retiring this inspection.
+				for cursor := ""; ; {
+					query := url.Values{"owner": {e.Client.Credential.AgentID}, "project": {p.ID}, "cursor": {cursor}}
+					page, listErr := api.Call[domain.Page[domain.Responsibility]](ctx, e.Client, http.MethodGet, "/v1/responsibilities?"+query.Encode(), nil)
+					if listErr != nil {
+						return false, listErr
+					}
+					if slices.ContainsFunc(page.Items, func(item domain.Responsibility) bool { return item.ID == id }) {
+						return false, err
+					}
+					if page.NextCursor == "" {
+						break
+					}
+					cursor = page.NextCursor
+				}
 			}
 			stale = err != nil || domain.FollowUpKey(p, r, t.ManagementSubject) != t.ManagementKey
 			if !stale && t.ManagementSubject != "" {

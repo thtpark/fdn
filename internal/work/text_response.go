@@ -156,8 +156,8 @@ func validateTextPhase(launch Launch, reply provider.Reply) error {
 		if err := validateResponsibilityReply(launch, reply); err != nil {
 			return err
 		}
-	} else if reply.FollowUp != nil {
-		return domain.Fail(domain.Provider, "follow_up belongs only to a responsibility check")
+	} else if reply.FollowUp != nil || reply.ReadTools != nil {
+		return domain.Fail(domain.Provider, "follow_up and read_tools belong only to a responsibility check")
 	}
 	if (launch.Phase == "task-triage") != (reply.Triage != nil) {
 		return domain.Fail(domain.Provider, "task triage choices belong only to an exact task-triage source")

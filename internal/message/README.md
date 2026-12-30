@@ -51,6 +51,17 @@ and carries `suggested_models` and `allow_unverified_codex` for
 carries the updated `allow_unverified_codex` binding on task changes. Existing
 receivers keep the frozen base S2 handshake and maintenance operations.
 
+## Responsibility compatibility
+
+The generated `responsibility_tools.proto` imports the frozen base and
+versions the responsibility definition, write request, list and page.
+List, show, set and report all return the definition. Each native operation
+appends the SHA-256 of this extension to its name. Both the identity proxy
+and server reject legacy or mismatched operation names before decoding.
+Upgrade the client, identity proxy and server together for responsibility
+access. A server-first deployment keeps existing sessions and upgrade
+operations available while workers catch up.
+
 ## API and lifetime
 
 * `Call(ctx, Request)` multiplexes both directions. Calls run concurrently and
@@ -199,7 +210,8 @@ and then `go run ./tools/protocol`. Existing IDs are retained. Removed fields ar
 reserved and IDs are never recycled. Review the generated contract as a clean
 version change. Normal generation/check builds the pinned Go plugin locally in
 `tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`,
-`rollout.proto`, `task_policy.proto` and `provider_catalog.proto` together. It installs nothing globally and removes its work
+`rollout.proto`, `task_policy.proto`, `provider_catalog.proto` and
+`responsibility_tools.proto` together. It installs nothing globally and removes its work
 directory. When the environment requires project-local scratch space, set
 `TMPDIR`/`GOTMPDIR` to an existing, separate project-owned directory before
 invoking Go.

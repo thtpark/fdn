@@ -392,6 +392,15 @@ and prior modes. Rebuild embedded clients against the same contract.
 
 ## Responsibilities upgrade
 
+The `tools` trigger adds a separately versioned contract for listing,
+showing, setting and reporting responsibilities. The base S2 handshake,
+rollout operations and SQL schema stay unchanged. Upgrade the server,
+identity proxies, workers and clients using those operations to matching
+builds before assigning readers. Responsibility operations between mismatched
+versions are unavailable during the transition. Existing assignments keep
+their triggers. No reader is installed or enabled by upgrading. See
+[local reader configuration](COMMANDS.md#using-local-readers).
+
 0.3.86 adds SQL16 and changes the S2 payload fingerprint. Upgrading only
 the server first would disconnect 0.3.85 receivers before they can fetch
 their own permits. A standard queued `upgrade apply` alone cannot perform

@@ -29,6 +29,14 @@ func FollowUpKey(p Project, r Responsibility, subject string) string {
 		return ""
 	}
 	evidence := r.LastOutcome + "/" + r.LastTaskID
+	if r.Trigger == "tools" {
+		// A blocked observer may have no fingerprint. Bind its inspection to
+		// the original tool set even when another set fails the same way.
+		if subject != "" {
+			return ""
+		}
+		evidence += "/" + strings.Join(r.Tools, ",")
+	}
 	if subject != "" {
 		evidence = subject
 	} else {

@@ -468,6 +468,15 @@ SQL16 binaries cannot open SQL17.
 Run the responsibility suites across store, native
 message, worker, CLI and client layers. Use simulated providers and fixture
 GitHub metadata. No live API or inference account is required.
+
+For a `tools` responsibility, keep the controller in charge of observations.
+Only the selection turn may return `read_tools`. Tool results are untrusted
+input to a separate text review. Preserve provider isolation, exact owner
+and project bindings, the single work slot and journal replay. Test both
+single-reader and model-selected checks with local fixtures. Check grant
+revocation, failed and unchanged reads, new findings, and lost report
+acknowledgements. Regenerate the responsibility operation schema with
+`go run ./tools/protocol` and verify the frozen session contract.
 SQL9 migration/backup rehydration must verify durable bytes before BLOB retirement.
 Snapshots hold the process-shared writer lock and re-embed verified file bytes
 only in an isolated archive DB, preserving manifest2 recovery/quarantine.

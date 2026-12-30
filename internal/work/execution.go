@@ -195,6 +195,8 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if invokeErr == nil {
 		if validateErr := reply.Validate(); validateErr != nil {
 			invokeErr = provider.WithFailureStage(provider.StageReplyInvalid, validateErr)
+		} else if reply.ReadTools != nil {
+			invokeErr = provider.WithFailureStage(provider.StageReplyInvalid, domain.Fail(domain.Provider, "coding runs cannot select responsibility readers"))
 		}
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
