@@ -27,6 +27,12 @@ message Policy_Go_Project {
   List_String verifiers = 10;
 }
 
+message Policy_Go_ProviderCatalogBinding {
+  String binding_id = 1;
+  Signed generation = 2;
+  Bool allow_unverified_codex = 3;
+}
+
 message Policy_Go_ReportOutcome {
   Bool accepted = 1;
   Bool stale = 2;
@@ -116,7 +122,7 @@ message Policy_Go_TaskChange {
   Go_Waiting waiting = 24;
   Bool stopped_acknowledged = 25;
   List_String attachment_ids = 26;
-  Go_ProviderCatalogBinding catalog = 27;
+  Policy_Go_ProviderCatalogBinding catalog = 27;
   Go_TaskSource source = 28;
   List_String input_file_ids = 29;
   List_String publication_version_ids = 30;

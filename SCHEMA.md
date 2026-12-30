@@ -1644,8 +1644,10 @@ not renew an old authentication observation. App and
 structured controller preference proposals bind the actual computer generation
 and validate current eligibility and model membership transactionally. They
 change no task specification, authority epoch, mode, pending journal or budget.
-New catalog/binding DTOs change the locked native fingerprint and require
-compatible server, proxies, clients, workers and embedded runtime.
+The `suggested_models` and `allow_unverified_codex` fields travel on the
+versioned provider-catalog and task-policy schema extensions without changing
+the frozen base S2 session contract, so existing native receivers retain
+connectivity while peers agree on the exact extension digest before decoding.
 
 ## Standing responsibilities
 
