@@ -355,7 +355,9 @@ func (a *browserAttachment) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		requested := session.Sharing() && session.InputRequestedBy != ""
 		canRequest := session.Sharing() && a.permanent
 		if _, err := fmt.Fprintf(w, `{"input_allowed":%t,"input_requested":%t,"can_request_input":%t}`, allowed, requested, canRequest); err != nil {
-			a.finish(domain.Fail(domain.Unavailable, "sharing input status could not be delivered"))
+			if a.ctx.Err() == nil {
+				a.finish(domain.Fail(domain.Unavailable, "sharing input status could not be delivered"))
+			}
 		}
 		a.touch()
 		return
@@ -493,7 +495,13 @@ func (a *browserAttachment) relay(w http.ResponseWriter, r *http.Request) {
 		a.finish(result)
 		return
 	}
+	if a.ctx.Err() != nil {
+		return
+	}
 	if _, err := api.Call[domain.Session](a.ctx, a.client, "GET", api.Path("sessions", a.sessionID, "access"), nil); err != nil {
+		if a.ctx.Err() != nil {
+			return
+		}
 		a.finish(err)
 	}
 }
