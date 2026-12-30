@@ -2119,6 +2119,10 @@
     "Revoke": {
       "id": 4,
       "name": "revoke"
+    },
+    "VerificationOnly": {
+      "id": 5,
+      "name": "verification_only"
     }
   },
   "Health": {
@@ -3667,6 +3671,10 @@
     "Revision": {
       "id": 6,
       "name": "revision"
+    },
+    "Verifiers": {
+      "id": 10,
+      "name": "verifiers"
     }
   },
   "ProjectChange": {
@@ -3714,6 +3722,10 @@
     }
   },
   "ProviderCatalogBinding": {
+    "AllowUnverifiedCodex": {
+      "id": 3,
+      "name": "allow_unverified_codex"
+    },
     "BindingID": {
       "id": 1,
       "name": "binding_id"
@@ -3785,6 +3797,10 @@
     "Provider": {
       "id": 1,
       "name": "provider"
+    },
+    "SuggestedModels": {
+      "id": 8,
+      "name": "suggested_models"
     },
     "Version": {
       "id": 2,
@@ -6812,6 +6828,14 @@
       "id": 31,
       "name": "last_run_id"
     },
+    "ManagementKey": {
+      "id": 51,
+      "name": "management_key"
+    },
+    "ManagementSubject": {
+      "id": 52,
+      "name": "management_subject"
+    },
     "Model": {
       "id": 11,
       "name": "model"
@@ -6899,6 +6923,10 @@
     "Revision": {
       "id": 15,
       "name": "revision"
+    },
+    "SkipVerification": {
+      "id": 50,
+      "name": "skip_verification"
     },
     "Source": {
       "id": 40,
@@ -7045,6 +7073,10 @@
     "RunID": {
       "id": 20,
       "name": "run_id"
+    },
+    "SkipVerification": {
+      "id": 35,
+      "name": "skip_verification"
     },
     "Source": {
       "id": 28,
@@ -7208,6 +7240,18 @@
       "id": 16,
       "name": "input_file_ids"
     },
+    "ManagementEvidence": {
+      "id": 22,
+      "name": "management_evidence"
+    },
+    "ManagementKey": {
+      "id": 20,
+      "name": "management_key"
+    },
+    "ManagementSubject": {
+      "id": 21,
+      "name": "management_subject"
+    },
     "Model": {
       "id": 13,
       "name": "model"
@@ -7247,6 +7291,10 @@
     "Repetitive": {
       "id": 8,
       "name": "repetitive"
+    },
+    "SkipVerification": {
+      "id": 19,
+      "name": "skip_verification"
     },
     "Source": {
       "id": 14,
@@ -7835,6 +7883,96 @@
     "Version": {
       "id": 3,
       "name": "version"
+    }
+  },
+  "UpgradeRollout": {
+    "CreatedAt": {
+      "id": 6,
+      "name": "created_at"
+    },
+    "ExpiresAt": {
+      "id": 7,
+      "name": "expires_at"
+    },
+    "FounderID": {
+      "id": 2,
+      "name": "founder_id"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "Reason": {
+      "id": 4,
+      "name": "reason"
+    },
+    "State": {
+      "id": 3,
+      "name": "state"
+    },
+    "Steps": {
+      "id": 8,
+      "name": "steps"
+    },
+    "WindowSeconds": {
+      "id": 5,
+      "name": "window_seconds"
+    }
+  },
+  "UpgradeRolloutRequest": {
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "ID": {
+      "id": 3,
+      "name": "id"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "PreflightIDs": {
+      "id": 5,
+      "name": "preflight_ids"
+    },
+    "Proposals": {
+      "id": 4,
+      "name": "proposals"
+    },
+    "WindowSeconds": {
+      "id": 6,
+      "name": "window_seconds"
+    }
+  },
+  "UpgradeRolloutStep": {
+    "ChallengeID": {
+      "id": 4,
+      "name": "challenge_id"
+    },
+    "MessageID": {
+      "id": 5,
+      "name": "message_id"
+    },
+    "PermitSHA256": {
+      "id": 6,
+      "name": "permit_sha256"
+    },
+    "Proposal": {
+      "id": 1,
+      "name": "proposal"
+    },
+    "Reason": {
+      "id": 3,
+      "name": "reason"
+    },
+    "Result": {
+      "id": 7,
+      "name": "result"
+    },
+    "State": {
+      "id": 2,
+      "name": "state"
     }
   },
   "UsageEvent": {

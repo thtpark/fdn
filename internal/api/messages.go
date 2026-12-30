@@ -71,7 +71,20 @@ func operationName(pattern string) string {
 	path = strings.TrimPrefix(path, "/v1/")
 	path = strings.TrimPrefix(path, "/")
 	path = strings.ReplaceAll(path, "{id}", "by_id")
-	return prefix + strings.ReplaceAll(path, "/", ".")
+	name := prefix + strings.ReplaceAll(path, "/", ".")
+	// Extensions have their own versioned operations. A peer with a different
+	// extension rejects the operation before parsing its payload.
+	switch pattern {
+	case "GET /v1/projects", "GET /v1/projects/{id}", "POST /v1/projects", "POST /v1/projects/{id}/change",
+		"POST /v1/project-creation-grants", "POST /v1/projects/{id}/delegates",
+		"GET /v1/ownership", "GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/tasks", "POST /v1/tasks/{id}/change", "POST /v1/tasks/{id}/report":
+		return name + "." + message.TaskSchemaSHA256()
+	case "GET /v1/agents/{id}/model-options", "POST /v1/agents/{id}/model-options", "POST /v1/agents/{id}/preferences":
+		return name + "." + message.CatalogSchemaSHA256()
+	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}", "POST /v1/upgrades/rollouts/{id}/recover":
+		return name + "." + message.RolloutSchemaSHA256()
+	}
+	return name
 }
 
 func operationQueries(pattern string) map[string]bool {
@@ -319,6 +332,9 @@ func validateMessageRequest(request message.Request, spec *messageOperation) (*o
 		return nil, domain.Fail(domain.Invalid, "invalid operation target")
 	}
 	_, pattern, _ := strings.Cut(spec.pattern, " ")
+	if pattern == "/v1/upgrades/current/{id}" && !domain.ValidUpgradePlatform(request.Target) {
+		return nil, domain.Fail(domain.Invalid, "unsupported worker platform")
+	}
 	if strings.Contains(pattern, "{id}") != (request.Target != "") {
 		return nil, domain.Fail(domain.Invalid, "operation target does not match its contract")
 	}

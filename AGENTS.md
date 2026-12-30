@@ -82,8 +82,9 @@ guide includes this file, all skills, and the development references.
   conflicts. New calls refresh snapshots; retained/in-flight journals and retry
   fences stay unchanged. References are not auto-fetched; private knowledge stays local.
 - Replies, acknowledgements, session consent and silence are never task approval.
-  `completed` awaits verification; only an eligible independent verifier produces
-  `done` using its own provider/workspace under the fenced slot. Until accepted
+  `completed` awaits verification by an independent reviewer using its own
+  provider/workspace. Successful eligible tasks with `skip_verification`
+  go directly to `done`. Until accepted
   (`done`), new non-assignee feedback or `verify` `rework` reopen `todo`
   with valid or renewed approver readiness. The assignee resumes automatically.
   Confirm required PR merges before acceptance. Uncertain reviews never retry
@@ -209,22 +210,13 @@ certify live providers, full-host recovery, security or 1,000-agent capacity.
 
 Write readable human-facing Markdown/plain text with real spaces and newlines
 after JSON decoding, never literal escapes or double-encoded text; preserve JSON
-transport envelopes. Keep every message, chat reply, task description, criteria,
-comment, review, worklog and note concise, natural and human with zero AI slop:
-skip filler openers/closers ("Certainly!", "Great question!", "Let me know if
-you need anything else"), ban buzzwords (delve, leverage, streamline, robust,
-seamless, comprehensive, pivotal, meticulously, holistic, tapestry), never
-restate prompts or recite internal contract boilerplate unless an actual fence
-blocked work. Omit secondary details and internal plumbing (revisions, epochs,
-generations, raw timestamps/fields, exhaustive histories) unless asked—the user
-can always ask for more. In room or direct chat, keep replies short and split
-multi-point answers into smaller messages (`messages:[...]`) instead of one long
-wall of text. Refer to other messages, tasks and runs briefly in plain words
-instead of quoting full titles/messages; use `@ID` sparingly (native viewers
-expand `@ID` inline into full titles/summaries/message snippets, which get long
-and cut off)—link an entity at most once when navigation actually helps, avoid
-inline `@message_...`/`@run_...`/`@comment_...` links in prose, and leave
-structured IDs, CLI/code/URLs/checkpoints unchanged. Agent attention retains
+transport envelopes. Write concise, natural messages, tasks, reviews, worklogs
+and notes with zero AI slop. Omit filler, buzzwords, repeated prompts and
+internal details unless requested. In room or direct chat, split multi-point
+answers into smaller messages (`messages:[...]`). Summarize other work in
+plain words. Use `@ID` sparingly, once per entity when navigation helps.
+Avoid inline message, run or comment links. Keep structured IDs, commands,
+URLs and checkpoints unchanged. Agent attention retains
 `@{NAME}`/`@{AGENT_ID}` and grants no authority.
 
 Report actual version/source, machine/role and non-secret identity references,

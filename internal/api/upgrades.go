@@ -6,6 +6,66 @@ import (
 )
 
 func (s *Server) upgradeRoutes() {
+	sign := func(p domain.UpgradePermit) (string, error) { return upgrade.SignPermit(p, s.identity.key) }
+	read(s, "GET /v1/upgrades/server", func(r *operationRequest, a domain.Agent) (domain.UpgradeContext, error) {
+		var zero domain.UpgradeContext
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return zero, domain.Fail(domain.Invalid, "upgrade discovery does not accept queries")
+		}
+		if err := agentOperationRead(r, false); err != nil {
+			return zero, err
+		}
+		return s.Store.UpgradeServer(r.Context(), a.ID)
+	})
+	read(s, "GET /v1/upgrades/fleet", func(r *operationRequest, a domain.Agent) ([]domain.ActivitySummary, error) {
+		var zero []domain.ActivitySummary
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return zero, domain.Fail(domain.Invalid, "upgrade discovery does not accept queries")
+		}
+		if err := agentOperationRead(r, false); err != nil {
+			return zero, err
+		}
+		return s.Store.UpgradeFleet(r.Context(), a.ID)
+	})
+	read(s, "GET /v1/upgrades/current/{id}", func(r *operationRequest, a domain.Agent) (domain.UpgradeRelease, error) {
+		var zero domain.UpgradeRelease
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return zero, domain.Fail(domain.Invalid, "upgrade discovery does not accept queries")
+		}
+		if err := agentOperationRead(r, false); err != nil {
+			return zero, err
+		}
+		return s.Store.CurrentWorkerUpgrade(r.Context(), a.ID, r.PathValue("id"))
+	})
+	body(s, "POST /v1/upgrades/claim", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeAuthorizationRequest) (domain.UpgradePermit, error) {
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return domain.UpgradePermit{}, domain.Fail(domain.Invalid, "upgrade claims do not accept queries")
+		}
+		return s.Store.ClaimWorkerUpgrade(r.Context(), a.ID, req, sign)
+	})
+	body(s, "POST /v1/upgrades/rollouts", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeRolloutRequest) (domain.UpgradeRollout, error) {
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "rollout submission does not accept queries")
+		}
+		return s.Store.StartUpgradeRollout(r.Context(), a.ID, req, sign)
+	})
+	body(s, "POST /v1/upgrades/rollouts/{id}/recover", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeRolloutRequest) (domain.UpgradeRollout, error) {
+		previous := r.PathValue("id")
+		if r.URL.ForceQuery || r.URL.RawQuery != "" || !domain.ValidUpgradeRolloutID(previous) ||
+			!domain.ValidUpgradeRolloutID(req.ID) || previous == req.ID || req.OperationID != req.ID+".recover."+previous {
+			return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "recovery requires exact original and fresh rollout IDs without query overrides")
+		}
+		return s.Store.RecoverUpgradeRollout(r.Context(), a.ID, previous, req, sign)
+	})
+	read(s, "GET /v1/upgrades/rollouts/{id}", func(r *operationRequest, a domain.Agent) (domain.UpgradeRollout, error) {
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			return domain.UpgradeRollout{}, domain.Fail(domain.Invalid, "rollout status does not accept queries")
+		}
+		if err := agentOperationRead(r, false); err != nil {
+			return domain.UpgradeRollout{}, err
+		}
+		return s.Store.UpgradeRollout(r.Context(), a.ID, r.PathValue("id"))
+	})
 	body(s, "POST /v1/upgrades/preflight", false, func(r *operationRequest, a domain.Agent, req domain.UpgradePreflightRequest) (domain.UpgradePreflight, error) {
 		if r.URL.RawQuery != "" {
 			return domain.UpgradePreflight{}, domain.Fail(domain.Invalid, "native preflight does not accept query parameters")
@@ -28,7 +88,7 @@ func (s *Server) upgradeRoutes() {
 		if r.URL.RawQuery != "" || req.ID != r.PathValue("id") {
 			return domain.UpgradePreflight{}, domain.Fail(domain.Invalid, "native preflight result requires its exact request ID without query overrides")
 		}
-		return s.Store.ReportUpgradePreflight(r.Context(), a.ID, req)
+		return s.Store.ReportUpgradePreflightWithSigner(r.Context(), a.ID, req, sign)
 	})
 	body(s, "POST /v1/upgrades/maintenance", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeMaintenanceRequest) (domain.UpgradeMaintenance, error) {
 		if r.URL.RawQuery != "" {
@@ -55,9 +115,7 @@ func (s *Server) upgradeRoutes() {
 		if r.URL.RawQuery != "" {
 			return domain.UpgradePermit{}, domain.Fail(domain.Invalid, "native upgrade authorization does not accept query parameters")
 		}
-		return s.Store.AuthorizeUpgrade(r.Context(), a.ID, req, func(p domain.UpgradePermit) (string, error) {
-			return upgrade.SignPermit(p, s.identity.key)
-		})
+		return s.Store.AuthorizeUpgrade(r.Context(), a.ID, req, sign)
 	})
 	body(s, "POST /v1/upgrades/lease", false, func(r *operationRequest, a domain.Agent, req domain.UpgradeLeaseRequest) (domain.UpgradeLease, error) {
 		if r.URL.RawQuery != "" {

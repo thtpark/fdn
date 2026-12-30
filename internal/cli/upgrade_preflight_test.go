@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +50,139 @@ func (f *upgradePreflightFixture) complete(record domain.UpgradePreflight) domai
 	}
 	record.Result, record.State, record.Revision, record.CompletedAt = &reply, "completed", 2, time.Now().Unix()
 	return record
+}
+
+func TestUpgradeLegacyChallengesRemainSerial(t *testing.T) {
+	f := newRolloutCLI(t)
+	var targets upgrade.Targets
+	for _, item := range f.read(t).Items {
+		targets.Targets = append(targets.Targets, item.Target)
+	}
+	f.authority.Version = "0.3.93"
+	f.app.operation = domain.NewID("op")
+	f.path += ".serial"
+	if _, err := f.app.planUpgradeViaFoundation(context.Background(), f.res, *f.authority, targets, f.path, f.catalog, &f.operator); err != nil {
+		t.Fatal(err)
+	}
+	p := f.read(t)
+	if !slices.Equal(f.calls, []string{
+		"POST /v1/upgrades/preflight", "GET /v1/upgrades/preflight/" + p.Items[0].PreflightID, "catalog",
+		"POST /v1/upgrades/preflight", "GET /v1/upgrades/preflight/" + p.Items[1].PreflightID,
+	}) {
+		t.Fatal("legacy releases must resolve the first proposal before contacting the next target", f.calls)
+	}
+}
+
+func TestUpgradeParallelChallengesJournalAndExactReplay(t *testing.T) {
+	f := rolloutScenario(t, false, true)
+	f.app.operation = domain.NewID("op")
+	original := f.read(t)
+	f.path += ".parallel"
+	var targets upgrade.Targets
+	var records []domain.UpgradePreflight
+	for _, item := range original.Items {
+		targets.Targets = append(targets.Targets, item.Target)
+		records = append(records, domain.UpgradePreflight{ID: domain.NewID("preflight")})
+	}
+	run := func(interrupt bool) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		done := make([]chan struct{}, len(records))
+		for i := range done {
+			done[i] = make(chan struct{})
+		}
+		f.res.client.HTTP.Transport = upgradeHTTPFixture(func(r *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
+			switch {
+			case r.Method == "POST" && r.URL.Path == "/v1/upgrades/preflight":
+				var q domain.UpgradePreflightRequest
+				if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+					return nil, err
+				}
+				i := slices.IndexFunc(targets.Targets, func(x upgrade.Target) bool { return x.TargetID == q.TargetID })
+				if i < 0 {
+					return nil, errors.New("unexpected challenge target")
+				}
+				// Force the last receiver to finish first. A serial planner
+				// will time out without completing a single acknowledgement.
+				if i+1 < len(records) {
+					select {
+					case <-done[i+1]:
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					}
+				}
+				var plan upgrade.Plan
+				if err := config.Read(f.path, &plan); err != nil {
+					return nil, err
+				}
+				id := plan.ID + "." + strconv.Itoa(i)
+				if plan.State != "planning" || q.Native.ID != id || q.Native.Action != "challenge" ||
+					q.OperationID != "preflight."+domain.Hash(f.app.operation+"|"+id+"|challenge") {
+					return nil, errors.New("changed challenge identity")
+				}
+				if interrupt {
+					now := time.Now().Unix()
+					records[i] = domain.UpgradePreflight{ID: records[i].ID, Request: q, FounderID: plan.FounderID,
+						FounderBindingID: plan.FounderID, FounderGeneration: 1, TargetGeneration: 1, State: "queued",
+						Revision: 1, CreatedAt: now, ExpiresAt: now + domain.UpgradePreflightTTL}
+				}
+				diagnosticsEnvelope(t, w, records[i], nil)
+			case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/upgrades/preflight/"):
+				id := strings.TrimPrefix(r.URL.Path, "/v1/upgrades/preflight/")
+				i := slices.IndexFunc(records, func(x domain.UpgradePreflight) bool { return x.ID == id })
+				var plan upgrade.Plan
+				if err := config.Read(f.path, &plan); err != nil {
+					return nil, err
+				}
+				if i < 0 || plan.Items[i].PreflightID != id || plan.BackupRecipient == "" {
+					return nil, errors.New("polled before durable acknowledgement and key")
+				}
+				if records[i].Result == nil {
+					records[i] = (&upgradePreflightFixture{}).complete(records[i])
+					records[i].Result.Challenge.CurrentVersion = f.authority.Version
+				}
+				diagnosticsEnvelope(t, w, records[i], nil)
+				close(done[i])
+				if i == 0 && interrupt {
+					cancel()
+					return nil, ctx.Err()
+				}
+			default:
+				return nil, errors.New("unexpected upgrade request")
+			}
+			return w.Result(), nil
+		})
+		_, err := f.app.planUpgradeViaFoundation(ctx, f.res, *f.authority, targets, f.path, f.catalog, &f.operator)
+		return err
+	}
+	if err := run(true); err == nil || domain.AsFault(err).Code != domain.Cancelled {
+		t.Fatal("interrupted preflight did not stop", err)
+	}
+	before := f.read(t)
+	if before.State != "planning" || len(f.calls) != 0 {
+		t.Fatal("incomplete plan was promoted or resolved a release")
+	}
+	key, err := os.ReadFile(before.RecoveryKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(false); err != nil {
+		t.Fatal(err)
+	}
+	after := f.read(t)
+	again, err := os.ReadFile(after.RecoveryKey)
+	if err != nil || !bytes.Equal(key, again) || before.ID != after.ID || before.BackupRecipient != after.BackupRecipient ||
+		after.State != "planned" || !slices.Equal(f.calls, []string{"catalog"}) {
+		t.Fatal("replay changed the plan, release resolution or recovery key", err)
+	}
+	for i, item := range after.Items {
+		if before.Items[i].PreflightID != records[i].ID || item.PreflightID != records[i].ID ||
+			item.Proposal.Challenge != *records[i].Result.Challenge || item.Proposal.BackupRecipient != before.BackupRecipient {
+			t.Fatal("lost a receipt or changed the approved target order", i)
+		}
+	}
 }
 
 func minimalUpgradeTargets(t *testing.T, path string) {

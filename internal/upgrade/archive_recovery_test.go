@@ -53,7 +53,7 @@ func archiveRecoveryFixture(t *testing.T) (*SoftwareBridge, *archiveRecoveryRunn
 		t.Fatal(err)
 	}
 	var err error
-	job.Backup, err = n.backup(context.Background(), filepath.Dir(path), job.Permit.Proposal.BackupRecipient)
+	job.Backup, err = n.backup(context.Background(), filepath.Dir(path), job.Permit.Proposal.BackupRecipient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

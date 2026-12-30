@@ -178,6 +178,24 @@ func TestPublicIdentityStatusAndFounderRevocationRemainOrdinaryRoutes(t *testing
 		{http.MethodPost, "/v1/identity/recover-founder", false},
 		{http.MethodGet, "/v1/upgrades/context", true},
 		{http.MethodPost, "/v1/upgrades/maintenance", true},
+		{http.MethodPost, "/v1/upgrades/rollouts", true},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef/recover", true},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_fixture/recover", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef/recover", false},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef/recover?", false},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef/recover?force=true", false},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef/recover/extra", false},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef%2Frecover", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture", true},
+		{http.MethodPost, "/v1/upgrades/rollouts?force=true", false},
+		{http.MethodPost, "/v1/upgrades/rollouts?", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture?force=true", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture?", false},
+		{http.MethodGet, "/v1/upgrades/rollouts", false},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_fixture", false},
+		{http.MethodPut, "/v1/upgrades/rollouts", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture/extra", false},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture%2Fextra", false},
 		{http.MethodPost, "/v1/upgrades/authorize", true},
 		{http.MethodPost, "/v1/upgrades/lease", true},
 		{http.MethodGet, "/v1/upgrades/context?force=true", false},
@@ -222,6 +240,8 @@ func TestWorkerProxyForwardsExactDiagnosticAndOperationRoutes(t *testing.T) {
 		forwarded <- recordedRequest{request.Clone(context.Background()), body}
 		var value any = domain.AgentOperation{Version: domain.AgentOperationVersion, ID: "message_fixture", State: "queued", CreatedAt: 1800000000, ExpiresAt: 1800000900, ServerObservedAt: 1800000002}
 		switch request.URL.Path {
+		case "/v1/upgrades/rollouts", "/v1/upgrades/rollouts/upgrade_fixture", "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef/recover":
+			value = domain.UpgradeRollout{ID: "upgrade_fixture", FounderID: "agent_fixture", WindowSeconds: 14400}
 		case "/v1/notes":
 			value = domain.Note{ID: "note_company", Scope: domain.CompanyNotes}
 		case "/v1/note-context":
@@ -250,6 +270,9 @@ func TestWorkerProxyForwardsExactDiagnosticAndOperationRoutes(t *testing.T) {
 		body         any
 	}{
 		{http.MethodPost, "/v1/agents/agent_fixture/status", domain.AgentStatusRequest{Command: domain.Command{OperationID: "status-fixture"}, Text: &publicText}},
+		{http.MethodPost, "/v1/upgrades/rollouts", domain.UpgradeRolloutRequest{Command: domain.Command{OperationID: "upgrade_fixture.rollout"}, ID: "upgrade_fixture", WindowSeconds: 14400}},
+		{http.MethodPost, "/v1/upgrades/rollouts/upgrade_0123456789abcdef0123456789abcdef/recover", domain.UpgradeRolloutRequest{Command: domain.Command{OperationID: "upgrade_fixture.recover.upgrade_0123456789abcdef0123456789abcdef"}, ID: "upgrade_fixture", WindowSeconds: 14400}},
+		{http.MethodGet, "/v1/upgrades/rollouts/upgrade_fixture", nil},
 		{http.MethodGet, "/v1/notes?scope=company", nil},
 		{http.MethodGet, "/v1/note-context?project=project_fixture", nil},
 		{http.MethodGet, "/v1/announcements/audience?scope=global", nil},
@@ -360,5 +383,45 @@ func TestWorkerProxyDeniesDiagnosticAndOperationEscapes(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func TestEmbeddedFounderDeviceForwardsRolloutRecovery(t *testing.T) {
+	f := newFixture(t)
+	f.profile.Identity.DeviceID = domain.NewID("device")
+	f.remote.profile = f.profile
+	old, fresh := domain.NewID("upgrade"), domain.NewID("upgrade")
+	path := api.Path("upgrades", "rollouts", old, "recover")
+	request := domain.UpgradeRolloutRequest{
+		Command: domain.Command{OperationID: fresh + ".recover." + old},
+		ID:      fresh, WindowSeconds: 14400,
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.remote.ordinary = func(r *http.Request) (*http.Response, error) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != "POST" || r.URL.RequestURI() != path || !bytes.Equal(data, body) {
+			return nil, domain.Fail(domain.Invalid, "recovery scope changed while forwarding")
+		}
+		result, _ := json.Marshal(domain.UpgradeRollout{ID: fresh, State: "running", FounderID: f.profile.Identity.AgentID, WindowSeconds: 14400})
+		reply, _ := json.Marshal(api.Envelope{OK: true, Data: result})
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}, "X-Fdn-Api-Version": {strconv.Itoa(domain.APIVersion)}}, Body: io.NopCloser(bytes.NewReader(reply)), Request: r}, nil
+	}
+	attachment, err := NewEmbeddedAttachment(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stop := startService(t, f, attachment)
+	defer stop()
+	client := api.NewMessageClient("embedded://identity.local", attachment.Dial)
+	client.Local = true
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	got, err := api.Call[domain.UpgradeRollout](ctx, client, "POST", path, request)
+	if err != nil || got.ID != fresh || got.FounderID != f.profile.Identity.AgentID || got.State != "running" {
+		t.Fatal("Founder device lost recovery acknowledgement", got, err)
 	}
 }

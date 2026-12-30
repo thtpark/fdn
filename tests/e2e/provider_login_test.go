@@ -76,7 +76,12 @@ func TestCodexProtectedAPIKeyLogin(t *testing.T) {
 		success             bool
 	}{
 		{"account", false, "\r", "", "DEVICE_LOGIN", true},
+		{"account-digit", false, "1\r", "", "DEVICE_LOGIN", true},
 		{"menu", false, "2\r", fixtureKey + "\r", "Codex saved the API key", true},
+		{"correct", false, "1\x7f2\r", fixtureKey + "\r", "Codex saved the API key", true},
+		{"menu-cancel", false, "2\x03", "", "cancelled before credential submission", false},
+		{"invalid-choice", false, "12\r", "", "select 1", false},
+		{"pasted", false, "2\r\n" + fixtureKey + "\r", "", "Codex saved the API key", true},
 		{"direct", true, "", fixtureKey + "\r", "Codex saved the API key", true},
 		{"failure", true, "", fixtureKey + "\r", "did not complete cleanly", false},
 		{"unsupported", true, "", "", "does not advertise", false},
@@ -153,8 +158,23 @@ printf saved > "$HOME/receipt"
 					t.Fatal(err)
 				}
 			}
-			if tc.choice != "" {
-				send("Choose 1 or 2", tc.choice)
+			switch tc.name {
+			case "account-digit", "menu", "correct", "menu-cancel":
+				// The selected method must be visible before the human hits Return.
+				send("Choose 1 or 2", tc.choice[:1])
+				label := "1 (ChatGPT)"
+				if tc.choice[0] == '2' {
+					label = "2 (OpenAI API key)"
+				}
+				if tc.name == "correct" {
+					send(label, "\x7f2")
+					label = "2 (OpenAI API key)"
+				}
+				send(label, tc.choice[len(tc.choice)-1:])
+			default:
+				if tc.choice != "" {
+					send("Choose 1 or 2", tc.choice)
+				}
 			}
 			if tc.input != "" {
 				send("OpenAI API key (input hidden", tc.input)
@@ -174,7 +194,7 @@ printf saved > "$HOME/receipt"
 				t.Fatalf("unexpected login result %v %s", err, out)
 			}
 			_, savedErr := os.Stat(filepath.Join(root, "receipt"))
-			if (savedErr == nil) != (tc.success && tc.input != "") {
+			if (savedErr == nil) != (tc.success && tc.want == "Codex saved the API key") {
 				t.Fatal("unexpected native key save")
 			}
 		})

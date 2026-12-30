@@ -1,6 +1,9 @@
 package domain
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 const ProviderCatalogVersion = 1
 const ProviderCatalogFreshSeconds int64 = 90
@@ -8,14 +11,20 @@ const MaxProviderModels = 1000
 
 func ValidModelID(value string) bool { return healthModelPattern.MatchString(value) }
 
+func ValidCodexSuggestion(value string) bool {
+	return ValidModelID(value) && !strings.HasPrefix(strings.ToLower(value), "sk-") &&
+		!strings.Contains(value, "://") && !statusCredentialPattern.MatchString(value)
+}
+
 type ProviderModelCatalog struct {
-	Provider       string   `json:"provider"`
-	Version        string   `json:"version,omitempty"`
-	Authentication string   `json:"authentication"`
-	ObservedAt     int64    `json:"observed_at"`
-	Models         []string `json:"models"`
-	ProblemCode    Code     `json:"problem_code,omitempty"`
-	ModelProblem   Code     `json:"model_problem,omitempty"`
+	Provider        string   `json:"provider"`
+	Version         string   `json:"version,omitempty"`
+	Authentication  string   `json:"authentication"`
+	ObservedAt      int64    `json:"observed_at"`
+	Models          []string `json:"models"`
+	SuggestedModels []string `json:"suggested_models,omitempty"`
+	ProblemCode     Code     `json:"problem_code,omitempty"`
+	ModelProblem    Code     `json:"model_problem,omitempty"`
 }
 
 type ProviderCatalogObservation struct {
@@ -45,8 +54,14 @@ type AgentModelOptions struct {
 }
 
 type ProviderCatalogBinding struct {
-	BindingID  string `json:"binding_id"`
-	Generation int64  `json:"generation"`
+	BindingID            string `json:"binding_id"`
+	Generation           int64  `json:"generation"`
+	AllowUnverifiedCodex bool   `json:"allow_unverified_codex,omitempty"`
+}
+
+func (p ProviderModelCatalog) hasSavedCodex() bool {
+	return p.Provider == "codex" && p.Authentication == "credentials-present-unverified" &&
+		p.ProblemCode == "" && p.ModelProblem == "" && len(p.Models) == 0
 }
 
 func ValidProviderAuthentication(value string) bool {
@@ -74,14 +89,21 @@ func ValidateProviderCatalog(o ProviderCatalogObservation) error {
 		if len(p.Models) != 0 && (p.Authentication != "authenticated" || p.ModelProblem != "" || p.ProblemCode != "") {
 			return Fail(Invalid, "model options require an authenticated successful provider catalog")
 		}
+		ids, valid := p.Models, ValidModelID
+		if len(p.SuggestedModels) != 0 {
+			if !p.hasSavedCodex() {
+				return Fail(Invalid, "suggestions require successful Codex discovery with saved unverified credentials")
+			}
+			ids, valid = p.SuggestedModels, ValidCodexSuggestion
+		}
 		models := make(map[string]bool)
-		for _, model := range p.Models {
-			if !ValidModelID(model) || models[model] {
+		for _, model := range ids {
+			if !valid(model) || models[model] {
 				return Fail(Invalid, "provider model options must be unique safe model identifiers")
 			}
 			models[model] = true
 		}
-		total += len(p.Models)
+		total += len(ids)
 		if total > MaxProviderModels {
 			return Fail(Invalid, "provider model options exceed the bounded catalog")
 		}
@@ -89,18 +111,32 @@ func ValidateProviderCatalog(o ProviderCatalogObservation) error {
 	return nil
 }
 
-func (c ComputerModelOptions) Allows(provider, model string, now int64) bool {
+func (c ComputerModelOptions) freshProvider(provider string, now int64) (ProviderModelCatalog, bool) {
 	if c.Stale || c.ReceivedAt <= 0 || now < c.ReceivedAt ||
 		now-c.ReceivedAt > ProviderCatalogFreshSeconds {
-		return false
+		return ProviderModelCatalog{}, false
 	}
 	for _, p := range c.Observation.Providers {
-		if p.Provider == provider && p.Authentication == "authenticated" && p.ProblemCode == "" &&
+		if p.Provider == provider && p.ProblemCode == "" &&
 			HealthAge(c.Observation.ObservedAt, p.ObservedAt, c.ReceivedAt, now) <= ProviderCatalogFreshSeconds {
-			return model == "" || (p.ModelProblem == "" && slices.Contains(p.Models, model))
+			return p, true
 		}
 	}
-	return false
+	return ProviderModelCatalog{}, false
+}
+
+func (c ComputerModelOptions) Allows(provider, model string, now int64) bool {
+	p, ok := c.freshProvider(provider, now)
+	return ok && p.Authentication == "authenticated" &&
+		(model == "" || (p.ModelProblem == "" && slices.Contains(p.Models, model)))
+}
+
+// Saved Codex model IDs are suggestions for an explicit Founder selection.
+// They never count as authentication or authorize an automatic preference.
+func (c ComputerModelOptions) SuggestsCodex(model string, now int64) bool {
+	p, ok := c.freshProvider("codex", now)
+	return ok && p.hasSavedCodex() && len(p.SuggestedModels) != 0 &&
+		ValidateProviderCatalog(c.Observation) == nil && (model == "" || slices.Contains(p.SuggestedModels, model))
 }
 
 var copilotLongContextModels = []string{

@@ -31,6 +31,7 @@ type conversationAction struct {
 	SourceHandled     bool                        `json:"source_handled,omitempty"`
 	ScopeInstructions string                      `json:"scope_instructions,omitempty"`
 	ScopeGeneration   int64                       `json:"scope_generation,omitempty"`
+	AnsweredRevision  int64                       `json:"answered_revision,omitempty"`
 	AwaitingReply     bool                        `json:"awaiting_reply,omitempty"`
 	OriginalSource    *Launch                     `json:"original_source,omitempty"`
 }
@@ -336,20 +337,26 @@ func (e *Engine) continueConversationActions(ctx context.Context, c config.Worke
 		}
 		launch.ConversationID, launch.ActionInstructions = action.ID, conversationInstructions(action)
 		launch.ActionKey = requestedAction(ctx, action.Source)
+		taskDiscussion := launch.Discussion
 		launch.Discussion = action.Source.Discussion
 		if err := e.refreshActionContext(ctx, &launch, action.Source); err != nil {
 			return true, err
+		}
+		if action.AnsweredRevision != 0 {
+			// The source thread predates the reviewed answers on the action task.
+			launch.Discussion = taskDiscussion
 		}
 		action.State = "working"
 		if err := e.State.Put(ctx, "conversation-action:"+action.ID, action); err != nil {
 			return true, err
 		}
 		runErr := e.execute(ctx, c, task, launch, manual)
-		if _, err := e.State.Get(ctx, "conversation-action:"+action.ID, &action); err != nil {
+		var reported conversationAction
+		if _, err := e.State.Get(ctx, "conversation-action:"+action.ID, &reported); err != nil {
 			return true, errors.Join(runErr, err)
 		}
-		if action.State == "reporting" {
-			runErr = errors.Join(runErr, e.deliverConversationAction(ctx, &action))
+		if reported.State == "reporting" {
+			runErr = errors.Join(runErr, e.deliverConversationAction(ctx, &reported))
 		}
 		return true, runErr
 	}
@@ -492,6 +499,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 		}
 	}
 	action.Result, action.Report, action.State = &result, journal.Report, "reporting"
+	action.AnsweredRevision = 0
 	action.AwaitingReply = len(result.Questions) != 0
 	if err := e.State.Put(ctx, "conversation-action:"+action.ID, action); err != nil {
 		return err
@@ -601,7 +609,7 @@ func (e *Engine) deliverConversationAction(ctx context.Context, action *conversa
 	return e.State.Put(ctx, "conversation-action:"+action.ID, action)
 }
 
-func (e *Engine) guardConversationAction(ctx context.Context, cancel context.CancelCauseFunc, launch Launch) error {
+func (e *Engine) guardConversationAction(ctx context.Context, cancel context.CancelCauseFunc, launch Launch, execution *executionAuthority) error {
 	if launch.ConversationID == "" {
 		return nil
 	}
@@ -618,7 +626,7 @@ func (e *Engine) guardConversationAction(ctx context.Context, cancel context.Can
 		sources = append(sources, *action.OriginalSource)
 	}
 	for _, source := range sources {
-		subscription := &authoritySubscription{}
+		subscription := &authoritySubscription{execution: execution}
 		if source.RoomMessage != nil {
 			subscription.roomID = source.RoomMessage.RoomID
 			subscription.messageID = source.RoomMessage.ID

@@ -356,10 +356,11 @@ func (s *Store) AgentDiagnostics(ctx context.Context, actor, target string) (dom
 		return d, err
 	}
 	d.Status = public.Status
-	incident, err := healthSetting[healthEpisode](ctx, tx, healthIncidentKey+target)
+	episodes, err := healthSetting[healthEpisodes](ctx, tx, healthIncidentKey+target)
 	if err != nil {
 		return d, err
 	}
+	incident := episodes.current(assessment)
 	if incident.Incident.ID != "" && incident.Generation == assessment.generation {
 		d.Incident = &incident.Incident
 		if assessment.authoritative || incident.Incident.State == "resolved" {

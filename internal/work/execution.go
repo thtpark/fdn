@@ -15,6 +15,37 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 )
 
+// CodingLimits is a private snapshot of the exact watchdog policy applied
+// to this invocation. Prior journals have no recorded limits.
+type CodingLimits struct {
+	FirstWindowSeconds int `json:"first_window_seconds"`
+	StallSeconds       int `json:"stall_seconds"`
+	CeilingSeconds     int `json:"ceiling_seconds"`
+}
+
+func codingLimits(initial, stall, ceiling time.Duration) *CodingLimits {
+	return &CodingLimits{
+		FirstWindowSeconds: int(min(initial, stall) / time.Second),
+		StallSeconds:       int(stall / time.Second),
+		CeilingSeconds:     int(ceiling / time.Second),
+	}
+}
+
+// Only expose bounded durations and the provider's normalized stage. Raw
+// failures can contain private output, executable paths or credentials.
+func codingFailureSummary(stage provider.FailureStage, limits CodingLimits) string {
+	switch stage {
+	case provider.StageTimeoutStreaming:
+		return fmt.Sprintf("The provider reached its %ds limit while still active (%s). Inspect saved changes and external effects. Split remaining work into smaller steps or review the workspace time limit before continuing.", limits.CeilingSeconds, stage)
+	case provider.StageStalled:
+		return fmt.Sprintf("The provider stopped responding (%s). The first response window was %ds and the inactivity limit was %ds. Check retained work and provider health before continuing.", stage, limits.FirstWindowSeconds, limits.StallSeconds)
+	case "":
+		return "provider failed; private evidence retained; review possible side effects before retry"
+	default:
+		return fmt.Sprintf("provider failed (%s); private evidence retained; review possible side effects before retry", stage)
+	}
+}
+
 type ReportReceipt struct {
 	TaskID   string `json:"task_id"`
 	RunID    string `json:"run_id"`
@@ -60,6 +91,8 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if err := e.refreshModelContext(ctx, &launch); err != nil {
 		return err
 	}
+	initialTimeout, stallTimeout, maxTimeout := codingInvocationTimeouts(c, binding, launch)
+	launch.CodingLimits = codingLimits(initialTimeout, stallTimeout, maxTimeout)
 	j, err := e.newJournal(launch, health, model)
 	if err != nil {
 		return err
@@ -99,15 +132,18 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	if verification {
-		err = e.guardVerification(runCtx, cancel, launch, run)
+	execution := &executionAuthority{run: run}
+	if run.Kind != launch.Phase {
+		err = domain.Fail(domain.Conflict, "claim does not match the requested coding phase")
+	} else if verification {
+		err = e.guardVerification(runCtx, cancel, launch, execution)
 	} else {
-		err = e.guardTask(runCtx, cancel, task, run.ID, manual)
+		err = e.guardTask(runCtx, cancel, task, manual, execution)
 	}
 	if err != nil {
 		return errors.Join(err, e.notStarted(ctx, &j, "current authority could not be validated before provider launch"))
 	}
-	if err := e.guardConversationAction(runCtx, cancel, launch); err != nil {
+	if err := e.guardConversationAction(runCtx, cancel, launch, execution); err != nil {
 		return errors.Join(err, e.notStarted(ctx, &j, "conversation source changed before provider launch"))
 	}
 	workspace := binding.Path
@@ -125,9 +161,11 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 			return errors.Join(err, e.notStarted(ctx, &j, "source preparation could not be verified; existing files were preserved"))
 		}
 	}
-	initialTimeout, stallTimeout, maxTimeout := codingInvocationTimeouts(c, binding, launch)
-	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, int(initialTimeout/time.Second)), true); err != nil {
+	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, launch.CodingLimits.FirstWindowSeconds), true); err != nil {
 		return err
+	}
+	if err := context.Cause(runCtx); err != nil {
+		return errors.Join(err, e.notStarted(ctx, &j, "authority changed during provider preparation"))
 	}
 	j.State = "invoking"
 	if err := e.State.SaveJournal(ctx, j); err != nil {
@@ -142,7 +180,16 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(runCtx, j.ID, deadline) },
 		OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
-		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(runCtx, j) }})
+		Started: func(pid int) error {
+			j.PID = pid
+			if err := e.State.SaveJournal(runCtx, j); err != nil {
+				return err
+			}
+			if pid > 0 {
+				execution.started.Store(true)
+			}
+			return context.Cause(runCtx)
+		}})
 	stopProgress()
 	invokeDuration := e.Now().Sub(startedInvoke)
 	if invokeErr == nil {
@@ -162,10 +209,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		outcome := "failed"
 		failureCode := domain.Provider
 		stage := provider.ProviderFailureStage(invokeErr)
-		summary := "provider failed; private evidence retained; review possible side effects before retry"
-		if stage != "" {
-			summary = fmt.Sprintf("provider failed (%s); private evidence retained; review possible side effects before retry", stage)
-		}
+		summary := codingFailureSummary(stage, *launch.CodingLimits)
 		if runCtx.Err() != nil {
 			stage = ""
 			outcome = "stopped"
@@ -177,10 +221,12 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		}
 		j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
 			SpecGeneration: j.SpecGeneration, ResultGeneration: verificationResult(j), Outcome: outcome, Summary: summary, Checkpoint: j.ID, SafeToRetry: !verification && !recovery && j.PID == 0}
-		helpErr := e.invocationBlocked(saveCtx, c, j, launch, invokeErr)
+		// A provider health or help request can consume the remaining save
+		// deadline while offline. Retain the exact outcome before making it.
 		if err := e.queueReport(saveCtx, &j); err != nil {
-			return errors.Join(invokeErr, err, helpErr)
+			return errors.Join(invokeErr, err)
 		}
+		helpErr := e.invocationBlocked(saveCtx, c, j, launch, invokeErr)
 		if err := e.flushReports(saveCtx); err != nil {
 			return errors.Join(err, helpErr)
 		}
@@ -208,27 +254,12 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 			((reply.Outcome == "reconciled" && reply.SafeToRetry && len(reply.Evidence) != 0) ||
 				((reply.Outcome == "paused" || reply.Outcome == "failed") && !reply.SafeToRetry))
 	}
-	var inspectionErr error
-	if recovery && validReply {
-		inspectionErr = e.validateRecoveryResult(saveCtx, j, launch, reply)
-		validReply = inspectionErr == nil
-	}
 	j.Reply, err = json.Marshal(reply)
 	if err != nil {
 		return err
 	}
 	if reply.Description != nil || reply.AcceptanceCriteria != nil || !validReply {
-		summary := "provider returned an invalid coding contract (provider-reply-invalid); private evidence retained"
-		if recovery {
-			summary = "Recovery did not establish a native inspection and valid observed outcome; rejected reply retained privately. No execution was retried."
-		}
-		j.Problem = summary
-		j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
-			SpecGeneration: j.SpecGeneration, ResultGeneration: verificationResult(j), Outcome: "failed", Summary: summary, Checkpoint: j.ID}
-		if err := e.queueReport(saveCtx, &j); err != nil {
-			return err
-		}
-		return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, domain.Fail(domain.Provider, "invalid coding result was recorded as failure, not acceptance")), inspectionErr, e.flushReports(saveCtx))
+		return e.rejectCodingReply(saveCtx, &j, nil)
 	}
 	j.State = "reply-prepared"
 	if err := e.State.SaveJournal(saveCtx, j); err != nil {
@@ -240,27 +271,60 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	return e.finishExecution(saveCtx, &j, launch, reply)
 }
 
+func (e *Engine) rejectCodingReply(saveCtx context.Context, j *local.Journal, inspectionErr error) error {
+	summary := "provider returned an invalid coding contract (provider-reply-invalid); private evidence retained"
+	if j.Kind == domain.RecoveryRun {
+		summary = "Recovery did not establish a native inspection and valid observed outcome; rejected reply retained privately. No execution was retried."
+	}
+	j.Problem = summary
+	j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
+		SpecGeneration: j.SpecGeneration, ResultGeneration: verificationResult(*j), Outcome: "failed", Summary: summary, Checkpoint: j.ID}
+	if err := e.queueReport(saveCtx, j); err != nil {
+		return err
+	}
+	return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, domain.Fail(domain.Provider, "invalid coding result was recorded as failure, not acceptance")), inspectionErr, e.flushReports(saveCtx))
+}
+
 func validExecutionOutcome(outcome string) bool {
 	return outcome == "completed" || outcome == "paused" || outcome == "failed"
 }
 
-func (e *Engine) guardTask(ctx context.Context, cancel context.CancelCauseFunc, approved domain.Task, runID string, manual bool) error {
-	return e.guardAuthority(ctx, cancel, &authoritySubscription{taskID: approved.ID, projectID: approved.ProjectID}, func(ctx context.Context) error {
+func (e *Engine) guardTask(ctx context.Context, cancel context.CancelCauseFunc, approved domain.Task, manual bool, execution *executionAuthority) error {
+	var readiness domain.Approval
+	if approved.Readiness != nil {
+		readiness = *approved.Readiness
+	}
+	run := execution.run
+	return e.guardAuthority(ctx, cancel, &authoritySubscription{taskID: approved.ID, projectID: approved.ProjectID, execution: execution}, func(ctx context.Context) error {
 		task, err := api.Call[domain.Task](ctx, e.Client, "GET", api.Path("tasks", approved.ID), nil)
 		if err != nil {
 			return err
 		}
-		if task.ActiveRun == nil || task.ActiveRun.ID != runID || task.ActiveRun.StopRequested || task.SpecGeneration != approved.SpecGeneration || task.AssigneeID != approved.AssigneeID || task.Readiness == nil {
+		if !execution.owns(task, approved, e.Client.Credential.AgentID) || task.AssigneeID != run.AgentID ||
+			task.WorkspaceRef != approved.WorkspaceRef || task.Readiness == nil || *task.Readiness != readiness ||
+			readiness.SpecGeneration != run.SpecGeneration || readiness.ProjectEpoch != run.ProjectEpoch {
 			return domain.Fail(domain.Conflict, "current task ownership or approval changed")
+		}
+		var revision int64
+		if run.Kind == domain.RecoveryRun {
+			if task.Status != domain.Paused || !task.UnsafeRetry || task.Waiting == nil || task.Waiting.Kind != "retry" ||
+				task.RecoveryRunID != run.ID || task.LastRunID != run.SourceRunID || run.SourceRunID != approved.LastRunID ||
+				task.DiscussionGeneration != run.DiscussionGeneration || task.DiscussionGeneration != approved.DiscussionGeneration ||
+				run.AgentRevision == 0 {
+				return domain.Fail(domain.Conflict, "recovery authority, source or discussion changed")
+			}
+			revision = run.AgentRevision
+		} else if run.Kind != domain.ExecutionRun || task.Status != domain.Running {
+			return domain.Fail(domain.Conflict, "the claimed task is no longer running")
 		}
 		project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", task.ProjectID), nil)
 		if err != nil {
 			return err
 		}
-		if project.Archived || project.Epoch != task.Readiness.ProjectEpoch {
+		if project.ID != approved.ProjectID || project.Archived || project.Epoch != run.ProjectEpoch {
 			return domain.Fail(domain.Conflict, "current project authority changed")
 		}
-		return e.validateRunMode(ctx, manual)
+		return e.validateClaimMode(ctx, manual, revision)
 	})
 }
 
@@ -270,6 +334,16 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 	}
 	if launch.Task == nil {
 		return domain.Fail(domain.Internal, "coding invocation omitted its task context")
+	}
+	// Recovery requires a current online ownership check and a matching
+	// local inspection. Leave the durable reply pending through an outage.
+	if j.Kind == domain.RecoveryRun {
+		if err := e.validateRecoveryResult(ctx, *j, launch, reply); err != nil {
+			if ctx.Err() != nil || authorityUnavailable(ctx, err) {
+				return err
+			}
+			return e.rejectCodingReply(ctx, j, err)
+		}
 	}
 	if err := e.applyPreferredModel(ctx, j, reply.Preferences); err != nil {
 		return err
@@ -288,9 +362,11 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 		if outcome == "reviewed" {
 			outcome = "completed"
 		}
+		approveRework := reply.Decision == "rework" && launch.ExecutorAgent != nil && launch.Project != nil &&
+			domain.EligibleApprover(*launch.ExecutorAgent, *launch.Project, *launch.Task, false)
 		j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
 			SpecGeneration: j.SpecGeneration, ResultGeneration: verificationResult(*j), Outcome: outcome, Decision: reply.Decision,
-			ApproveRework: reply.Decision == "rework", Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID}
+			ApproveRework: approveRework, Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID}
 		if len(reply.Questions) != 0 {
 			if err := validateDelegateQuestion(launch, reply); err != nil {
 				return err
@@ -301,9 +377,15 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 		// Keep the original reply private and pause only this check if the
 		// server would require integration that we cannot establish.
 		if source := launch.Task.ResultSource; outcome == "completed" && reply.Decision == "accept" &&
-			source != nil && source.Ref != "" && !e.integrationConfirmed(ctx, *source) {
-			j.Report.Outcome, j.Report.Decision, j.Report.Evidence = "paused", "", nil
-			j.Report.Summary = "Verification paused. The reviewer must confirm the reported commit is integrated into the hosted default branch before acceptance."
+			source != nil && source.Ref != "" {
+			integrated, err := e.integrationConfirmed(ctx, *source)
+			if err != nil && (ctx.Err() != nil || authorityUnavailable(ctx, err)) {
+				return err // Recheck from reply-prepared, without rerunning the reviewer.
+			}
+			if !integrated {
+				j.Report.Outcome, j.Report.Decision, j.Report.Evidence = "paused", "", nil
+				j.Report.Summary = "Verification paused. The reviewer must confirm the reported commit is integrated into the hosted default branch before acceptance."
+			}
 		}
 		if err := e.queueReport(ctx, j); err != nil {
 			return err
