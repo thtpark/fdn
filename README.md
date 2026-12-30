@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.93`) uses server SQL **16**, preserving
+overwritten. Current source (`0.3.97`) uses server SQL **17**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -40,10 +40,16 @@ run periodically or after project activity. Owners
 use the existing work slot and project guidance. Only a normal, separately
 authorized task can change code or merge a pull request.
 
-See [commands and examples](COMMANDS.md#standing-responsibilities). This
-version changes the native payload contract. Follow the [coordinated
-upgrade procedure](DEPLOYMENT.md#responsibilities-upgrade) before changing
-a live server.
+See [commands and examples](COMMANDS.md#standing-responsibilities). In `0.3.97`,
+responsibility listing, inspection, updates and reporting use a separately
+versioned native extension while keeping the base S2 handshake, rollout
+operations and SQL17 schema unchanged. Existing assignments keep their triggers
+and gain no reader access automatically; configure trusted local readers
+explicitly on each worker. Follow the
+[0.3.97 upgrade notes](DEPLOYMENT.md#upgrade-to-0397) for server-first rollout
+compatibility, mixed-version limits and remaining client updates (use the
+[0.3.86 responsibilities cutover](DEPLOYMENT.md#responsibilities-upgrade) only
+when upgrading from `0.3.85`).
 
 ## Documentation and operational skills
 
