@@ -10,6 +10,12 @@ case "$suite" in
   static)
     test -z "$(gofmt -l guidance.go guidance_test.go cmd internal tests tools)"
     go mod verify
+    go run ./tools/history --check
+    client_deps=$(go list -deps ./cmd/agent-cli ./cmd/agent-service ./cmd/agent-identity ./mobile)
+    if grep -Fxq 'github.com/thtpark/fdn/internal/history/archive' <<< "$client_deps"; then
+      echo 'Client build unexpectedly imports the server history archive' >&2
+      exit 1
+    fi
     go run ./tools/protocol --check
     go vet ./...
     go build ./cmd/...

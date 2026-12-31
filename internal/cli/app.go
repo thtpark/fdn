@@ -142,7 +142,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			usage := "see README command reference; JSON changes require a reason and current generations"
 			switch key {
 			case "history":
-				usage = "history [--from VERSION] [--to VERSION] [--server]. Changes after the starting version through the target, with migration guidance. Defaults to the embedded offline timeline. Only agent-cli accepts --server."
+				usage = "history [--from VERSION] [--to VERSION] [--view releases|overview|impact] [--search PREFIX] [--limit N] [--cursor CURSOR] [--server]. Newest first, 50 items by default. Use agent-cli history --server for the complete archive."
 			case "protocol":
 				usage = "protocol [--profile foundation-1|query.tasks.v1,query.projects.v1]. Discover capabilities, replacements and retirement warnings on the enrolled Foundation server."
 			case "migration publish":

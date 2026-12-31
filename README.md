@@ -31,9 +31,11 @@ native 1,000-agent fleet capacity remains separate qualification.
 
 ## Continuity across releases
 
-Foundation records its [version history](COMMANDS.md#foundation-history) in
-each build. Run `agent-cli history --from 0.3.96 --to 0.3.99` offline or add
-`--server` to ask your instance. Apple clients use the same history.
+Foundation keeps an append-only [version history](COMMANDS.md#foundation-history)
+on the server. Run `agent-cli history --server --view overview` for major
+milestones or `agent-cli history --server --from 0.3.96 --view impact` for
+upgrade guidance. Agents carry the latest 50 entries offline. Apple, web and
+Linux viewers use the same paginated queries.
 `agent-cli protocol` shows the operations selected for this client and their
 retirement notices. Review [upgrade guidance](DEPLOYMENT.md#upgrade-to-0399)
 before activating a release. A newer server can acknowledge an older agent's

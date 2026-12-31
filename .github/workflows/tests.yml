@@ -38,6 +38,16 @@ jobs:
           unzip -q "$destination/protoc.zip" -d "$destination"
           echo "$destination/bin" >> "$GITHUB_PATH"
       - run: bash scripts/test.sh static
+      - name: Preserve recorded release history
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE_COMMIT^{commit}"
+          journal=internal/history/archive/releases.jsonl
+          if git cat-file -e "$BASE_COMMIT:$journal" 2>/dev/null; then
+            git show "$BASE_COMMIT:$journal" > "$RUNNER_TEMP/prior-history.jsonl"
+            go run ./tools/history --check --previous "$RUNNER_TEMP/prior-history.jsonl"
+          fi
       - name: Verify pinned historical clients against this server
         run: bash scripts/test-historical-clients.sh
 

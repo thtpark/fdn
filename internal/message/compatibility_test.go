@@ -71,3 +71,13 @@ func TestBootstrapSchemaStaysFrozen(t *testing.T) {
 		t.Fatal("preserve evolution.proto v1 and add a versioned extension for a different shape")
 	}
 }
+
+func TestHistorySchemaStaysFrozen(t *testing.T) {
+	data, err := os.ReadFile("history.proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if domain.Hash(string(data)) != "16df7da21f9c8ef114bbd1d248d9862458396b3abba18ff873aff35d8b573a33" {
+		t.Fatal("preserve the paged history contract for earlier readers")
+	}
+}

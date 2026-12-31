@@ -17,7 +17,7 @@ import (
 func TestProtocolAcknowledgementAndOutboxSafety(t *testing.T) {
 	f := newPushFixture(t)
 	ctx := t.Context()
-	manifest, _ := evolution.Negotiate(evolution.Profile, []string{"0.3.99"})
+	manifest, _ := evolution.Negotiate(evolution.Profile, "0.3.99", map[string]string{"0.3.99": ""})
 	var acks, reports atomic.Int32
 	original := domain.ReportRequest{Command: domain.Command{OperationID: "op_result"}, RunID: "run_1", Token: domain.NewToken(), SpecGeneration: 3, Outcome: "completed", Summary: "saved result"}
 	e := f.engine

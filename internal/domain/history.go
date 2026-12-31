@@ -17,3 +17,18 @@ type VersionEntry struct {
 	Summary    string   `json:"summary"`
 	Migrations []string `json:"migrations,omitempty"`
 }
+
+// HistoryPage is a newest-first window on the selected archive. Total counts
+// matching rows before paging. Partial identifies the bundled offline subset.
+type HistoryPage struct {
+	From       string         `json:"from"`
+	To         string         `json:"to"`
+	Summary    string         `json:"summary"`
+	Entries    []VersionEntry `json:"entries"`
+	NextCursor string         `json:"next_cursor,omitempty"`
+	Total      int            `json:"total"`
+	View       string         `json:"view"`
+	Earliest   string         `json:"earliest"`
+	Latest     string         `json:"latest"`
+	Partial    bool           `json:"partial"`
+}

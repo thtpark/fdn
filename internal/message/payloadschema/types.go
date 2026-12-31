@@ -177,6 +177,8 @@ var Types = []reflect.Type{
 	reflect.TypeFor[domain.Page[domain.HeartbeatRequest]](),
 	reflect.TypeFor[domain.History](),
 	reflect.TypeFor[domain.Page[domain.History]](),
+	reflect.TypeFor[domain.HistoryPage](),
+	reflect.TypeFor[domain.Page[domain.HistoryPage]](),
 	reflect.TypeFor[domain.HostedRepository](),
 	reflect.TypeFor[domain.Page[domain.HostedRepository]](),
 	reflect.TypeFor[domain.IdentityCertificate](),

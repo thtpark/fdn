@@ -24,7 +24,7 @@ var profileV1 = strings.Fields(`
     query.agents.by_id.model-options command.agents.by_id.model-options command.agents.by_id.preferences
     query.responsibilities query.responsibilities.by_id command.responsibilities command.responsibilities.by_id.report
     command.upgrades.rollouts query.upgrades.rollouts.by_id command.upgrades.rollouts.by_id.recover
-    query.history
+    query.history query.version-history
 `)
 
 func Supports(base string) bool { return slices.Contains(profileV1, base) }
@@ -33,11 +33,24 @@ func Supports(base string) bool { return slices.Contains(profileV1, base) }
 // through an announcement still get its migration instructions. Only the
 // full-object reporting capability is retired from negotiated selection.
 // Pre-negotiation replay adapters have a separate durability obligation.
-var lifecycle = []domain.ProtocolNotice{{
-	Operation: RichReport + ".v1", DeprecatedIn: "0.3.99", RemovedIn: "next",
-	Replacement: Settlement + ".v1",
-	Migration:   "Use the settlement receipt for pending work. Preserve the original operation ID, run, generation, token and report. Query task details separately.",
-}}
+var lifecycle = map[string]domain.ProtocolNotice{
+	RichReport + ".v1": {
+		DeprecatedIn: "0.3.99", RemovedIn: "next",
+		Replacement: Settlement + ".v1",
+		Migration:   "Use the settlement receipt for pending work. Preserve the original operation ID, run, generation, token and report. Query task details separately.",
+	},
+}
+
+// Deprecations gives the release generator the only versions for which
+// negotiation needs a successor. Never copy the entire archive into clients.
+func Deprecations() []string {
+	versions := make([]string, 0, len(lifecycle))
+	for _, notice := range lifecycle {
+		versions = append(versions, notice.DeprecatedIn)
+	}
+	slices.Sort(versions)
+	return slices.Compact(versions)
+}
 
 func Digest(m domain.ProtocolManifest) string {
 	m.Digest = ""
@@ -80,35 +93,38 @@ func offers(profile string) ([]string, error) {
 	return names, nil
 }
 
-// Timeline is the ordered release ledger. 'next' is resolved to the actual
-// successor even when patch numbers jump or a client misses multiple releases.
-func Negotiate(profile string, timeline []string) (domain.ProtocolManifest, error) {
+// Negotiate consults only the offered operations and their retirement dates.
+// Each successor is the first release after a warning, even if numbers skip.
+// An empty value is the warning release. An absent key predates the notice.
+func Negotiate(profile, release string, successors map[string]string) (domain.ProtocolManifest, error) {
 	var out domain.ProtocolManifest
 	advertised, err := offers(profile)
 	if err != nil {
 		return out, err
 	}
-	if len(timeline) == 0 {
-		return out, domain.Fail(domain.Internal, "empty Foundation timeline")
+	if release == "" {
+		return out, domain.Fail(domain.Internal, "missing Foundation release")
 	}
-	out = domain.ProtocolManifest{Bootstrap: 1, Release: timeline[len(timeline)-1], Profile: profile, Selected: map[string]string{}}
-	retired := map[string]bool{}
-	for _, notice := range lifecycle {
-		idx := slices.Index(timeline, notice.DeprecatedIn)
-		if idx < 0 || !slices.Contains(advertised, notice.Operation) {
-			continue
-		}
-		notice.Status = "deprecated"
-		if idx+1 < len(timeline) {
-			notice.RemovedIn = timeline[idx+1]
-			notice.Status = "removed"
-			retired[notice.Operation] = true
-		}
-		out.Notices = append(out.Notices, notice)
-	}
+	out = domain.ProtocolManifest{Bootstrap: 1, Release: release, Profile: profile, Selected: map[string]string{}}
 	for _, offer := range advertised {
+		notice, known := lifecycle[offer]
+		if successor, announced := successors[notice.DeprecatedIn]; known && announced {
+			notice.Operation = offer
+			notice.Status = "deprecated"
+			if successor != "" {
+				notice.RemovedIn = successor
+				notice.Status = "removed"
+			} else if notice.DeprecatedIn != release {
+				return domain.ProtocolManifest{}, domain.Fail(domain.Internal, "incomplete retirement index")
+			}
+			out.Notices = append(out.Notices, notice)
+			if notice.Status == "removed" {
+				out.Unsupported = append(out.Unsupported, offer)
+				continue
+			}
+		}
 		base, ok := strings.CutSuffix(offer, ".v1")
-		if !ok || !Supports(base) || retired[offer] {
+		if !ok || !Supports(base) {
 			out.Unsupported = append(out.Unsupported, offer)
 		} else {
 			out.Selected[base] = offer

@@ -96,6 +96,8 @@ func operationQueries(pattern string) map[string]bool {
 	allowed := map[string]bool{}
 	var names []string
 	switch pattern {
+	case "GET /v1/version-history":
+		names = []string{"from", "to", "limit", "cursor", "view", "search"}
 	case "GET /v1/history":
 		names = []string{"from", "to"}
 	case "GET /v1/protocol":

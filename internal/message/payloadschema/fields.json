@@ -2235,6 +2235,48 @@
       "name": "source_id"
     }
   },
+  "HistoryPage": {
+    "Earliest": {
+      "id": 8,
+      "name": "earliest"
+    },
+    "Entries": {
+      "id": 4,
+      "name": "entries"
+    },
+    "From": {
+      "id": 1,
+      "name": "from"
+    },
+    "Latest": {
+      "id": 9,
+      "name": "latest"
+    },
+    "NextCursor": {
+      "id": 5,
+      "name": "next_cursor"
+    },
+    "Partial": {
+      "id": 10,
+      "name": "partial"
+    },
+    "Summary": {
+      "id": 3,
+      "name": "summary"
+    },
+    "To": {
+      "id": 2,
+      "name": "to"
+    },
+    "Total": {
+      "id": 6,
+      "name": "total"
+    },
+    "View": {
+      "id": 7,
+      "name": "view"
+    }
+  },
   "HostedRepository": {
     "CreatedAt": {
       "id": 9,

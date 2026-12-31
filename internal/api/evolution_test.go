@@ -10,10 +10,18 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/evolution"
 	"github.com/thtpark/fdn/internal/history"
+	"github.com/thtpark/fdn/internal/history/archive"
 	"github.com/thtpark/fdn/internal/message"
 )
 
+func useServerArchive(t *testing.T) {
+	original := history.Open
+	history.Open = archive.Load
+	t.Cleanup(func() { history.Open = original })
+}
+
 func TestDiscoveryWireHistoryAndReceipt(t *testing.T) {
+	useServerArchive(t)
 	f := newAuthenticationAPIFixture(t)
 	f.server.health.close()
 	client := messageFixtureClient(t, f.server, f.target.ID)
@@ -70,7 +78,7 @@ func TestDiscoveryDoesNotRetryOrRedirectWrites(t *testing.T) {
 		go func() {
 			s, err := message.AcceptSession(ctx, b, func(_ context.Context, r message.Request) ([]byte, error) {
 				if r.Operation == "query.protocol" {
-					m, _ := evolution.Negotiate(evolution.Profile, []string{"0.3.99"})
+					m, _ := evolution.Negotiate(evolution.Profile, "0.3.99", map[string]string{"0.3.99": ""})
 					return message.MarshalPayload(m)
 				}
 				writes.Add(1)
@@ -105,7 +113,7 @@ func TestDiscoveryRejectsSubstitutionAndBindsToSession(t *testing.T) {
 					operations.Add(1)
 					return message.MarshalPayload(domain.Page[domain.Task]{})
 				}
-				m, _ := evolution.Negotiate(evolution.Profile, []string{"0.3.99"})
+				m, _ := evolution.Negotiate(evolution.Profile, "0.3.99", map[string]string{"0.3.99": ""})
 				switch attempt.Add(1) {
 				case 1:
 					m.Selected["query.tasks"] = "command.tasks.v1"
@@ -171,5 +179,32 @@ func TestDiscoveryForLegacyServerUsesOnlyOriginalName(t *testing.T) {
 	}
 	if probes.Load() != 1 || reads.Load() != 2 {
 		t.Fatal(probes.Load(), reads.Load())
+	}
+}
+
+func TestDiscoveryPagedHistory(t *testing.T) {
+	useServerArchive(t)
+	f := newAuthenticationAPIFixture(t)
+	f.server.health.close()
+	client := messageFixtureClient(t, f.server, f.target.ID)
+	ctx := t.Context()
+	query := func(path string) (domain.HistoryPage, error) {
+		return Call[domain.HistoryPage](ctx, client, "GET", "/v1/version-history?"+path, nil)
+	}
+	p, err := query("from=0.3.95&to=0.3.99&limit=2")
+	if err != nil || p.Partial || p.Earliest != "0.1.0" || len(p.Entries) != 2 || p.Total != 4 || p.Entries[0].Version != "0.3.99" || p.NextCursor == "" {
+		t.Fatal(p, err)
+	}
+	next, err := query("from=0.3.95&to=0.3.99&limit=2&cursor=" + p.NextCursor)
+	if err != nil || len(next.Entries) != 2 || next.Entries[0].Version != "0.3.97" || next.NextCursor != "" {
+		t.Fatal(next, err)
+	}
+	if f.server.MessageCounts()["query.version-history.v1"] != 2 {
+		t.Fatal("history page did not use negotiated operation")
+	}
+	for _, bad := range []string{"view=abc", "limit=101", "limit=0", "limit=-1", "search=x", "foo=bar", "view=impact&view=overview", "cursor=" + p.NextCursor} {
+		if _, err = query(bad); err == nil {
+			t.Error("accepted bad page", bad)
+		}
 	}
 }

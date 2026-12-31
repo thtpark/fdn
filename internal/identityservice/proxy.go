@@ -19,7 +19,7 @@ type peerContextKey struct{}
 
 var ordinaryRoutes = map[string][]string{
 	http.MethodGet: {
-		"/v1/protocol", "/v1/history",
+		"/v1/protocol", "/v1/history", "/v1/version-history",
 		"/v1/repositories", "/v1/repositories/*", "/v1/repositories/*/file", "/v1/artifacts/*", "/v1/artifacts/*/chunks",
 		"/v1/software-products", "/v1/software-products/*", "/v1/software-builds/*", "/v1/software-releases", "/v1/software-releases/*",
 		"/v1/software-inventory", "/v1/software-consumers", "/v1/software-preflights/*", "/v1/software-preflight-requests",
@@ -101,13 +101,15 @@ func ordinaryPath(method string, u *url.URL) bool {
 		}
 		if match {
 			switch pattern {
-			case "/v1/protocol", "/v1/history", "/v1/protocol/ack", "/v1/tasks/*/settle":
+			case "/v1/protocol", "/v1/history", "/v1/version-history", "/v1/protocol/ack", "/v1/tasks/*/settle":
 				q, err := url.ParseQuery(u.RawQuery)
 				if err != nil {
 					return false
 				}
 				for k, v := range q {
-					if len(v) != 1 || len(v[0]) > 512 || !(pattern == "/v1/protocol" && k == "profile" || pattern == "/v1/history" && (k == "from" || k == "to")) {
+					allowed := pattern == "/v1/protocol" && k == "profile" || pattern == "/v1/history" && (k == "from" || k == "to") ||
+						pattern == "/v1/version-history" && (k == "from" || k == "to" || k == "cursor" || k == "limit" || k == "view" || k == "search")
+					if len(v) != 1 || len(v[0]) > 512 || !allowed {
 						return false
 					}
 				}

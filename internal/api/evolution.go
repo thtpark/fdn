@@ -2,12 +2,14 @@ package api
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/evolution"
 	"github.com/thtpark/fdn/internal/history"
+	"github.com/thtpark/fdn/internal/history/ledger"
 	"github.com/thtpark/fdn/internal/message"
 )
 
@@ -26,7 +28,7 @@ var versionOneLimits = message.FieldLimits{
 	"Go_Project": 10, "Go_GrantRequest": 5, "Go_Task": 57, "Go_TaskChange": 36, "Go_TaskRequest": 23, "Go_TaskCoordination": 4,
 	"Go_ProviderCatalogBinding": 3, "Go_ProviderModelCatalog": 8, "Go_Responsibility": 19, "Go_ResponsibilityRequest": 13,
 	"Go_UpgradeRollout": 8, "Go_UpgradeRolloutStep": 7, "Go_UpgradeRolloutRequest": 6,
-	"Go_ReportOutcome": 4, "Go_Settlement": 6, "Go_VersionHistory": 4, "Go_VersionEntry": 4,
+	"Go_ReportOutcome": 4, "Go_Settlement": 6, "Go_HistoryPage": 10, "Go_VersionHistory": 4, "Go_VersionEntry": 4,
 }
 
 // The last pre-discovery operation IDs remain readable when a generated
@@ -53,7 +55,7 @@ func frozenOperation(base, current string) string {
 }
 
 var currentProfile = sync.OnceValue(func() domain.ProtocolManifest {
-	m, err := evolution.Negotiate(evolution.Profile, protocolTimeline())
+	m, err := protocolManifest(evolution.Profile)
 	if err != nil {
 		panic(err)
 	}
@@ -82,19 +84,9 @@ func registerCompatibilityOperations(s *Server, spec *messageOperation) {
 	}
 }
 
-var protocolTimeline = sync.OnceValue(func() []string {
-	report, err := history.Between("", "")
-	if err != nil {
-		panic(err)
-	}
-	var versions []string
-	for _, e := range report.Entries {
-		if e.Status == "published" || e.Status == "tagged" || e.Version == history.Latest() {
-			versions = append(versions, e.Version)
-		}
-	}
-	return versions
-})
+func protocolManifest(profile string) (domain.ProtocolManifest, error) {
+	return evolution.Negotiate(profile, ledger.Latest, ledger.Successors)
+}
 
 func boundedQuery(r *operationRequest, keys ...string) (url.Values, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -125,7 +117,29 @@ func (s *Server) evolutionRoutes() {
 		if profile == "" {
 			profile = evolution.Profile
 		}
-		return evolution.Negotiate(profile, protocolTimeline())
+		return protocolManifest(profile)
+	})
+	read(s, "GET /v1/version-history", func(r *operationRequest, a domain.Agent) (domain.HistoryPage, error) {
+		q, err := boundedQuery(r, "from", "to", "limit", "cursor", "view", "search")
+		if err != nil {
+			return domain.HistoryPage{}, err
+		}
+		limit := history.DefaultLimit
+		if q.Has("limit") {
+			limit, err = strconv.Atoi(q.Get("limit"))
+			if err != nil || limit <= 0 || limit > history.MaxLimit {
+				return domain.HistoryPage{}, domain.Fail(domain.Invalid, "invalid history page size")
+			}
+		}
+		idx, err := history.Open()
+		if err != nil {
+			return domain.HistoryPage{}, domain.Fail(domain.Internal, "release archive unavailable")
+		}
+		page, err := idx.Page(history.Query{From: q.Get("from"), To: q.Get("to"), Limit: limit, Cursor: q.Get("cursor"), View: q.Get("view"), Search: q.Get("search")})
+		if err != nil {
+			return domain.HistoryPage{}, domain.Fail(domain.Invalid, err.Error())
+		}
+		return page, nil
 	})
 	read(s, "GET /v1/history", func(r *operationRequest, a domain.Agent) (domain.VersionHistory, error) {
 		q, err := boundedQuery(r, "from", "to")
@@ -142,7 +156,7 @@ func (s *Server) evolutionRoutes() {
 		if q.Profile != evolution.Profile {
 			return "", domain.Fail(domain.Invalid, "unknown acknowledgement profile")
 		}
-		offer, err := evolution.Negotiate(q.Profile, protocolTimeline())
+		offer, err := protocolManifest(q.Profile)
 		if err != nil {
 			return "", err
 		}
@@ -165,7 +179,7 @@ func (s *Server) evolutionRoutes() {
 // .87 added the informational and recovery inputs. Keep these inputs pinned
 // even if a caller offers an older profile but constructs a newer payload.
 func restrictLegacyBase(r *operationRequest, base int, operation string) error {
-	if capabilityBase(operation) != operation || strings.HasSuffix(operation, ".v1") || operation == evolution.Settlement || operation == "command.protocol.ack" || operation == "query.protocol" || operation == "query.history" ||
+	if capabilityBase(operation) != operation || strings.HasSuffix(operation, ".v1") || operation == evolution.Settlement || operation == "command.protocol.ack" || operation == "query.protocol" || operation == "query.history" || operation == "query.version-history" ||
 		base == 84 && (strings.HasPrefix(operation, "command.responsibilities") || strings.HasPrefix(operation, "query.responsibilities")) {
 		return domain.Fail(domain.Denied, "operation is outside the selected base contract")
 	}

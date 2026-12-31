@@ -431,10 +431,31 @@ errors, credentials, process arguments and workspace paths out of safe results.
 
 ## Schema and compatibility changes
 
-Every release adds a grounded entry to `internal/history/catalog.go`. Keep
-source milestones separate from published versions. New applications use
-the same timeline, the immutable discovery profile and independent operation
-versions. Document incompatible behavior, its successor and the migration
+Every release appends a single JSON record to
+`internal/history/archive/releases.jsonl` in increasing version order. Include
+`version`, `status`, a concise `summary` of what changed and why, and
+`migrations` for any behavior that requires upgrade guidance. Record decisions,
+experiments and lessons in the release where they changed the product. Omit
+private instance data. Preserve gaps and unpublished milestones. A pending
+`unreleased` record can be finalized in place at the same version. Correct
+older records by appending an explanation to a subsequent release.
+
+Run `go run ./tools/history` after editing the journal, VERSION or deprecations.
+Commit the generated server chapters, recent client bundle and compact
+retirement index together. Larger timelines automatically generate multiple
+overview levels. Supply reviewed summaries in `tools/history/main.go` for
+important intervals. The generator uses representative release text for other
+spans. Run `go run ./tools/history --check` to verify the generated files.
+PR checks compare the journal with the target branch and packaging checks the
+exact release commit. Only `fdn-service` should link the full archive.
+
+The original source timeline is based on VERSION changes, v* tags, the
+0.3.24 investigation in e9ddc49 and the 0.3.48 through 0.3.52 pilot notes
+in debce54. No source identifies 0.3.37. Tags alone establish no artifact
+availability. Keep source milestones separate from published versions.
+
+New applications use the same timeline, the immutable discovery profile
+and independent operation versions. Document incompatible behavior, its successor and the migration
 in `internal/evolution` before removing it in the following release.
 Keep retired notices available to returning clients. Preserve the bootstrap,
 the authentication boundary and result settlement independently of task

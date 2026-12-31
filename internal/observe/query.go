@@ -28,6 +28,8 @@ type Query struct {
 	Limit           int    `json:"limit,omitempty"`
 	Offset          int64  `json:"offset,omitempty"`
 	PublicationKind string `json:"publication_kind,omitempty"`
+	View            string `json:"view,omitempty"`
+	Search          string `json:"search,omitempty"`
 	Start           string `json:"start,omitempty"`
 	End             string `json:"end,omitempty"`
 }
@@ -37,6 +39,9 @@ var kinds = strings.Fields("foundationHistory serverHistory protocol version hel
 func (q Query) Validate() error {
 	if !slices.Contains(kinds, q.Kind) || q.Limit < 0 || q.Limit > 200 || len(q.Cursor) > 512 || q.Offset < 0 || q.Offset > domain.MaxFileSize {
 		return domain.Fail(domain.Invalid, "unsupported observer query or page budget")
+	}
+	if (q.View != "" || q.Search != "") && q.Kind != "foundationHistory" && q.Kind != "serverHistory" || len(q.View) > 16 || len(q.Search) > 64 {
+		return domain.Fail(domain.Invalid, "invalid observer history query")
 	}
 	if (q.Kind == "responsibility" && !domain.ValidOperation(q.ID)) || (q.Kind == "responsibilities" && q.Limit > 100) {
 		return domain.Fail(domain.Invalid, "invalid responsibility ID or page size")

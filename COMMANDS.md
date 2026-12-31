@@ -6,24 +6,44 @@ Installation/enrollment/authentication/approval are separate operations.
 
 ## Foundation history
 
-`agent-cli history`, `agent-service history` and `fdn-service history` read the
-embedded release ledger offline. Supply `--from VERSION` to exclude earlier
-changes through that version and `--to VERSION` to include changes through a
-target. Omit either bound for the full corresponding range. A reversed range
-or an unknown milestone is an error. Equal endpoints mean no changes.
+`agent-cli history` and `agent-service history` show the newest 50 embedded
+milestones offline. `partial: true` identifies this limited local archive.
+Use `agent-cli history --server` for the enrolled Foundation's complete
+timeline. `fdn-service history` reads that build's full archive offline.
 
 ```sh
 agent-cli history --from 0.3.96 --to 0.3.98
-agent-cli history --server --from 0.3.96
+agent-cli history --server --view overview
+agent-cli history --server --view impact --from 0.3.89
+agent-cli history --server --search 0.3.9 --limit 8
+agent-cli history --server --limit 50 --cursor CURSOR
 agent-cli protocol --profile query.tasks.v1,query.projects.v1
 ```
 
-`agent-cli history --server` requests the enrolled server's timeline. Both
-sources give a readable summary and structured entries with status and
-migration notes. An unpublished milestone can explain a change included in
-a later release. A historical entry grants no installation authority.
-The desktop and embedded query kinds are `foundationHistory` (offline) and
-`serverHistory` (authenticated), with optional `start` and `end` bounds.
+All views return the newest matches first. `--from VERSION` excludes that
+milestone. `--to VERSION` includes it. Omit bounds for the available range.
+Equal endpoints yield no changes. Unknown, reversed or unavailable versions
+are errors. The release immediately before the offline bundle is also a
+valid exclusive starting point.
+
+* `--view releases` lists versions with their status, changes and migration
+  notes. Use `--search PREFIX` in this view to find a version by number.
+* `--view overview` groups the requested changes into at most 50 milestones.
+  Narrow the range to see finer detail. A summary highlights selected changes.
+* `--view impact` lists the versions with recorded upgrade guidance. Review
+  every page before planning a large jump. Published status, historical notes
+  and cached results never authorize installation.
+
+The default page size is 50. `--limit` accepts 1 through 100. A page may end
+sooner at the byte limit. Repeat the same query and source with `--cursor`
+set to the last response's `next_cursor`. Stop when it is absent or empty.
+If the archive changes, restart at the first page. `total` counts all
+matching rows, including those on other pages.
+
+Desktop and embedded queries use `foundationHistory` for bundled history and
+`serverHistory` for the authenticated server. They accept `start`, `end`,
+`view`, `search`, `cursor` and `limit`. The viewers label bundled and saved
+pages separately so readers can tell when they are offline.
 
 `agent-cli protocol` negotiates the default `foundation-1` profile. A client
 may also pass a comma-separated offer of versioned operations. Read

@@ -2122,7 +2122,20 @@ base fingerprints fail closed. Existing join, identity and owner checks apply.
 `POST /v1/protocol/ack` stores the current profile digest in
 `protocol-receipt:<agent>` with ordinary idempotency receipts.
 The worker retains its manifest and receipt locally. These are observations
-only. `GET /v1/history` accepts optional `from` and `to`.
+only. Negotiation looks up each offered operation in a separate retirement
+index. It can run without opening the release archive.
+
+`GET /v1/version-history` negotiates `query.version-history.v1` using the
+separate `history.proto` contract. Optional parameters are `from`, `to`,
+`view`, `search`, `limit` and `cursor`. Bounds select (from, to]. The immutable
+server snapshot indexes version numbers, prefix matches, upgrade notes and
+precomputed overview levels. Entries are newest first. The compact JSON page
+budget is 256 KiB with a maximum of 100 entries. Continuations bind to the
+snapshot and filters. A changed snapshot requires a new comparison.
+`GET /v1/history` retains the earlier ascending range format with optional
+`from` and `to`. An oversized request fails explicitly. Neither operation
+grants permission to perform upgrades or migrations.
+
 `POST /v1/tasks/{id}/settle` uses the existing report request, transaction
 identity and run validation. Its reply contains the operation, task and run
 IDs, accepted/stale flags and run state. Work results sent to either endpoint

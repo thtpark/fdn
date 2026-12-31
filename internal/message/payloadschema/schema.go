@@ -413,7 +413,8 @@ func Contracts() (base, rollout string, err error) {
 	var extra []reflect.Type
 	for _, t := range Types {
 		switch t {
-		case reflect.TypeFor[domain.ProtocolManifest](), reflect.TypeFor[domain.Page[domain.ProtocolManifest]](),
+		case reflect.TypeFor[domain.HistoryPage](), reflect.TypeFor[domain.Page[domain.HistoryPage]](),
+			reflect.TypeFor[domain.ProtocolManifest](), reflect.TypeFor[domain.Page[domain.ProtocolManifest]](),
 			reflect.TypeFor[domain.ProtocolNotice](), reflect.TypeFor[domain.Page[domain.ProtocolNotice]](),
 			reflect.TypeFor[domain.ProtocolAck](), reflect.TypeFor[domain.Page[domain.ProtocolAck]](),
 			reflect.TypeFor[domain.Settlement](), reflect.TypeFor[domain.Page[domain.Settlement]](),
@@ -615,4 +616,16 @@ func EvolutionContract() (string, error) {
 		"Go_ProtocolManifest": true, "Go_ProtocolNotice": true, "Go_ProtocolAck": true, "Go_Settlement": true, "Go_VersionHistory": true, "Go_VersionEntry": true,
 		"List_Go_ProtocolNotice": true, "List_Go_VersionEntry": true,
 	}, "Evolution_"), nil
+}
+
+// HistoryContract keeps the paged read separate from the frozen bootstrap.
+// The entry projection is pinned alongside the page for independent evolution.
+func HistoryContract() (string, error) {
+	file, err := contractFile([]reflect.Type{reflect.TypeFor[domain.HistoryPage]()})
+	if err != nil {
+		return "", err
+	}
+	return operationContract(file, map[string]bool{
+		"Go_HistoryPage": true, "Go_VersionEntry": true, "List_Go_VersionEntry": true,
+	}, "History_"), nil
 }

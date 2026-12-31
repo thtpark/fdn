@@ -10,6 +10,9 @@ maintenance keep the strict simultaneous exchange.
 
 ## Discovery and continuity
 
+The independent `history.proto` contract serves bounded pages via
+`query.version-history.v1`. Earlier `query.history.v1` requests keep their
+ascending, complete range response or fail explicitly if the range is too large.
 The frozen bootstrap and receipt types in `evolution.proto` import the base.
 `query.protocol` accepts a named profile or explicit list of versioned
 operations. A selection is valid only for the offered operation. An unknown
@@ -211,8 +214,8 @@ and then `go run ./tools/protocol`. Existing IDs are retained. Removed fields ar
 reserved and IDs are never recycled. Review the generated contract as a clean
 version change. Normal generation/check builds the pinned Go plugin locally in
 `tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`,
-`rollout.proto`, `task_policy.proto`, `provider_catalog.proto` `responsibility_tools.proto` and
-`evolution.proto` together. It installs nothing globally and removes its work
+`rollout.proto`, `task_policy.proto`, `provider_catalog.proto`, `responsibility_tools.proto`,
+`evolution.proto` and `history.proto` together. It installs nothing globally and removes its work
 directory. When the environment requires project-local scratch space, set
 `TMPDIR`/`GOTMPDIR` to an existing, separate project-owned directory before
 invoking Go.

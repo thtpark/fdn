@@ -1,0 +1,59 @@
+[
+  [
+    {
+      "first": 0,
+      "last": 9,
+      "summary": "Foundation started with shared tasks and an audit trail. Workers gained independent execution and a way to request human help when blocked."
+    },
+    {
+      "first": 10,
+      "last": 21,
+      "summary": "Signed identities made remote enrollment possible. Founders could assist sign-in, inspect worker health and see concrete blockers."
+    },
+    {
+      "first": 22,
+      "last": 32,
+      "summary": "Native messaging brought scoped updates. Maintenance and upgrade requests gained a durable queue so workers could recover interrupted sessions."
+    },
+    {
+      "first": 33,
+      "last": 43,
+      "summary": "Independent Founder devices and live subscriptions brought Foundation to embedded clients. Controlled file sharing moved attachments out of the database."
+    },
+    {
+      "first": 44,
+      "last": 58,
+      "summary": "Founders could inspect terminals and respond privately. Agents gained routine tool setup, recovery of interrupted work and saved provider preferences."
+    },
+    {
+      "first": 59,
+      "last": 70,
+      "summary": "Relay enrollment, model discovery and supervised restarts improved remote operations. Hosted Git and software delivery let agents maintain their own Foundation."
+    },
+    {
+      "first": 71,
+      "last": 82,
+      "summary": "Installations could reconcile interrupted upgrades from saved evidence. Local models, mobile provisioning and upstream repository sync expanded deployment options."
+    },
+    {
+      "first": 83,
+      "last": 94,
+      "summary": "Project rooms preserved messages, files and receipts. Agents could coordinate internal improvements through the ordinary task queue and share progress."
+    },
+    {
+      "first": 95,
+      "last": 106,
+      "summary": "Persistent sharing and viewer controls made remote assistance easier. Founders gained credit reporting, cleanup previews and compact task counts."
+    },
+    {
+      "first": 107,
+      "last": 115,
+      "summary": "Standing responsibilities enabled recurring checks. Verified rollouts could continue after the Founder left, with agents independently requesting approved updates."
+    },
+    {
+      "first": 116,
+      "last": 120,
+      "summary": "Delegates and outcome owners gained coordination tools. Server-first upgrades and saved results let workers survive disconnects. The new protocol explains deprecations and preserves unfinished reports."
+    }
+  ]
+]
