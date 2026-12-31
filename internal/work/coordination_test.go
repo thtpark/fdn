@@ -50,9 +50,8 @@ func completedPackingTask(t *testing.T, f *delegateQueueFixture) domain.Task {
 // it to dispatch and can still route unrelated work. Only acceptance wakes
 // dispatch, which still needs its own independent readiness decision.
 func TestDelegateWaitsForAcceptedOutcomeAndRevisitsImmediately(t *testing.T) {
-	f := newDelegateQueue(t)
 	now := time.Now()
-	f.store.SetClock(func() time.Time { return now })
+	f := newDelegateQueueWithClock(t, func() time.Time { return now })
 	pack := completedPackingTask(t, f)
 	dispatch := f.add(domain.Backlogged, 4, f.worker.ID, false)
 	dispatch = f.change(dispatch, domain.TaskChange{Kind: "coordinate", Coordination: &domain.TaskCoordination{
@@ -229,9 +228,8 @@ func TestDelegateWorkloadCountsVerifierSeparatelyFromAssignee(t *testing.T) {
 // The task can lose its prerequisite while the worker is reviewing the
 // instructions or replaying a prepared reply, even in the same clock tick.
 func TestDependencyWaitRetiresStalePreflight(t *testing.T) {
-	f := newDelegateQueue(t)
 	now := time.Now()
-	f.store.SetClock(func() time.Time { return now })
+	f := newDelegateQueueWithClock(t, func() time.Time { return now })
 	pack := completedPackingTask(t, f)
 	accept := domain.TaskChange{Kind: "verify", Decision: "accept", SpecGeneration: pack.SpecGeneration, ResultGeneration: pack.ResultGeneration}
 	pack = f.change(pack, accept)

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -245,9 +247,11 @@ func TestBundleRealGitHistoryAndReads(t *testing.T) {
 			} {
 				if _, err := b.File(head, bad, 4096); err == nil {
 					t.Errorf("unsafe/nonregular path %q was accepted", bad)
+				} else if errors.Is(err, fs.ErrNotExist) != (bad == "missing") {
+					t.Errorf("incorrect missing-file signal for %q: %v", bad, err)
 				}
 			}
-			if _, err := b.File(head, "bytes.bin", int64(len(file)-1)); err == nil {
+			if _, err := b.File(head, "bytes.bin", int64(len(file)-1)); err == nil || errors.Is(err, fs.ErrNotExist) {
 				t.Fatal("file was silently truncated instead of refusing the limit")
 			}
 			if _, err := b.File(head, "empty", -1); err == nil {

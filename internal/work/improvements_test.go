@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
@@ -40,6 +41,11 @@ func (s scriptedWorkExecutor) Invoke(_ context.Context, inv provider.Invocation)
 
 func newDelegateFixture(t *testing.T) (*foundation.Store, domain.Agent, domain.Agent, domain.Agent, func(domain.Agent, provider.Executor) *Engine) {
 	t.Helper()
+	return newDelegateFixtureWithClock(t, nil)
+}
+
+func newDelegateFixtureWithClock(t *testing.T, clock func() time.Time) (*foundation.Store, domain.Agent, domain.Agent, domain.Agent, func(domain.Agent, provider.Executor) *Engine) {
+	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
 	store, err := foundation.OpenWithFiles(ctx, filepath.Join(root, "server", "foundation.sqlite"),
@@ -48,6 +54,8 @@ func newDelegateFixture(t *testing.T) (*foundation.Store, domain.Agent, domain.A
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	// Set the clock before NewAuthenticated starts its background health monitor.
+	store.SetClock(clock)
 
 	founder, err := testidentity.Register(ctx, store, "", "Founder", 4100)
 	if err != nil {

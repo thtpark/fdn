@@ -8,6 +8,7 @@ import (
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/history"
 	"github.com/thtpark/fdn/internal/observe"
 )
 
@@ -78,6 +79,14 @@ func (s observationSource) snapshot(ctx context.Context, q observe.Query) (any, 
 		return a.deliveryCommand(ctx, r, "software", []string{"inventory"})
 	case "softwareConsumers":
 		return a.deliveryCommand(ctx, r, "software", []string{"consumers", "--project", q.Project})
+	case "foundationHistory", "serverHistory":
+		var client *api.Client
+		if q.Kind == "serverHistory" {
+			client = r.client
+		}
+		return versionHistory(ctx, client, history.Query{From: q.Start, To: q.End, Limit: limit, Cursor: q.Cursor, View: q.View, Search: q.Search})
+	case "protocol":
+		return r.client.Discover(ctx)
 	case "version":
 		return map[string]any{"version": domain.Version, "commit": domain.Commit, "api_version": domain.APIVersion, "schema_version": domain.SchemaVersion}, nil
 	case "help":

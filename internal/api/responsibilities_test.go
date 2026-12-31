@@ -27,7 +27,19 @@ func TestResponsibilityOperationsRequireMatchingContract(t *testing.T) {
 		if !ok {
 			t.Fatal("unversioned responsibility operation", name)
 		}
-		for _, old := range []string{base, base + "." + domain.Hash("stale")} {
+		reject := []string{base + "." + domain.Hash("stale")}
+		if pattern == "POST /v1/responsibilities" {
+			reject = append(reject, base)
+		} else {
+			r := message.Request{Operation: base}
+			if strings.Contains(pattern, "{id}") {
+				r.Target = "fixture"
+			}
+			if err := ValidateOrdinaryMessage(r); err != nil {
+				t.Fatal(base, err)
+			}
+		}
+		for _, old := range reject {
 			request := message.Request{Operation: old, Payload: []byte{0xff}}
 			if err := ValidateOrdinaryMessage(request); err == nil || domain.AsFault(err).Code != domain.Denied {
 				t.Fatal("unexpected contract passed ingress", old, err)

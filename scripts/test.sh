@@ -10,6 +10,12 @@ case "$suite" in
   static)
     test -z "$(gofmt -l guidance.go guidance_test.go cmd internal tests tools)"
     go mod verify
+    go run ./tools/history --check
+    client_deps=$(go list -deps ./cmd/agent-cli ./cmd/agent-service ./cmd/agent-identity ./mobile)
+    if grep -Fxq 'github.com/thtpark/fdn/internal/history/archive' <<< "$client_deps"; then
+      echo 'Client build unexpectedly imports the server history archive' >&2
+      exit 1
+    fi
     go run ./tools/protocol --check
     go vet ./...
     go build ./cmd/...
@@ -17,12 +23,15 @@ case "$suite" in
       CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build ./cmd/...
     done
     bash -n scripts/test.sh
+    bash -n scripts/confirm-publication.sh
     sh -n scripts/install.sh
     for script in scripts/dev-agent.sh scripts/agent-cli.sh scripts/agent-service.sh scripts/agent-identity.sh; do sh -n "$script"; done
     ;;
   unit)
     go test -count=1 -v -timeout=3m -run "$fleet_scale" ./internal/foundation
-    go test -race -count=1 -timeout=15m -skip "$fleet_scale" . ./internal/... ./mobile/... ./tools/... ./tests/scenario ./tests/fixtureprovider
+    # Go applies this deadline to each entire package. The Foundation suite
+    # alone can exceed 15 minutes with race instrumentation on hosted runners.
+    go test -race -count=1 -timeout=30m -skip "$fleet_scale" . ./internal/... ./mobile/... ./tools/... ./tests/scenario ./tests/fixtureprovider
     ;;
   integration) go test -race -count=1 -timeout=15m -tags=integration ./tests/integration ;;
   e2e) go test -count=1 -tags=e2e ./tests/e2e ;;

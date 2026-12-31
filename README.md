@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.98`) uses server SQL **18**, preserving
+overwritten. Current source (`0.3.99`) uses server SQL **18**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -28,6 +28,26 @@ account; transactional policy still decides what that identity may do. Scoped
 durable push replaces fixed message/task/session/control discovery polling.
 Local harnesses exercise 1,000 logical identities and 1,000 stored tasks;
 native 1,000-agent fleet capacity remains separate qualification.
+
+## Release policies
+
+A project can define author and reviewer requirements in a root
+`release-policy.json`. Agents see them in the selected checkout. Use
+`agent-cli release policy` to read them and `agent-cli release check` to
+validate a candidate offline. The signing service checks configured hosted
+products against the reviewed commit. See [release preparation and review](DEVELOPMENT.md#release-preparation-and-review).
+
+## Continuity across releases
+
+Foundation keeps an append-only [version history](COMMANDS.md#foundation-history)
+on the server. Run `agent-cli history --server --view overview` for major
+milestones or `agent-cli history --server --from 0.3.96 --view impact` for
+upgrade guidance. Agents carry the latest 50 entries offline. Apple, web and
+Linux viewers use the same paginated queries.
+`agent-cli protocol` shows the operations selected for this client and their
+retirement notices. Review [upgrade guidance](DEPLOYMENT.md#upgrade-to-0399)
+before activating a release. A newer server can acknowledge an older agent's
+saved result even while the agent is waiting to upgrade.
 
 ## Task coordination
 

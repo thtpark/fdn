@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - name: Verify release archive, client bundle and retirement index
+        run: go run ./tools/history --check --release
       - name: Build twice and package the exact merged source
         env:
           TARGET_OS: ${{ matrix.target.os }}
@@ -54,6 +56,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - name: Verify the release policy against the source companion
+        run: go run ./tools/history --check --release
       - name: Package exact tracked source and complete release ancestry once
         run: go run ./tools/package -source-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -95,6 +99,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=pull_request&head_sha=$RELEASE_HEAD&status=success&per_page=20" \
             | jq -e --arg head "$RELEASE_HEAD" --arg title "$ACCEPTANCE_RUN" --arg created "$PR_CREATED" --arg merged "$PR_MERGED" \
               '.workflow_runs | any(.display_title == $title and .head_sha == $head and .event == "pull_request" and .status == "completed" and .conclusion == "success" and .created_at >= $created and .updated_at <= $merged)'
+      - name: Generate release notes from the reviewed history
+        run: go run ./tools/history --check --release --notes > "$RUNNER_TEMP/release-notes.md"
       - name: Verify and bundle without rebuilding
         env:
           RELEASE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
@@ -114,9 +120,21 @@ jobs:
             printf '%s\n' 'Release tag already exists; it will not be rebound to another source.' >&2
             exit 1
           fi
+          printf '\nExact merged release source %s. Reproducible native binaries and tracked source companions are unsigned and unattested. External dependencies and toolchains are supplied separately.\n\n[Build workflow](https://github.com/%s/actions/runs/%s)\n' "$RELEASE_COMMIT" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$RUNNER_TEMP/release-notes.md"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
             --target "$RELEASE_COMMIT" --draft --title "Foundation $version" \
-            --notes "Exact merged release source: $RELEASE_COMMIT. Reproducible native binaries and tracked source/full-ancestry companions; unsigned and unattested. External dependencies and toolchains are not supplied. Workflow: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
             publish/output/*.zip publish/output/*-source.tar.gz publish/output/*-source.bundle \
             publish/output/*-source.json publish/output/*-source.SHA256SUMS
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      - name: Confirm publication at the reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: bash scripts/confirm-publication.sh
+      - name: Retain the verified publication record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: publication-receipt
+          path: publish/publication.json
+          if-no-files-found: error

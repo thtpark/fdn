@@ -4,6 +4,113 @@ This catalog covers implemented Go commands only. Capitalized IDs/paths in
 examples are placeholders; replace them with validated actual values.
 Installation/enrollment/authentication/approval are separate operations.
 
+## Release policies
+
+A repository may declare one or more products in a root `release-policy.json`.
+For a release task, inspect the actual checkout and the applicable author or
+reviewer requirements. A policy never grants permission to merge, publish,
+deploy, spend money or execute commands. Read it again if the checkout changes.
+
+```sh
+agent-cli release policy --root .
+agent-cli release check --root . --product foundation
+```
+
+Both commands are local and read-only. The product ID can be omitted for a
+single product. A missing policy is reported explicitly. A successful check
+confirms the structural requirements. Reviewers still check accuracy against
+the diff and test evidence. For a hosted software promotion the server checks
+the pinned Git bundle independently before signing. Repositories without a
+policy keep the existing release flow.
+
+## Foundation history
+
+`agent-cli history` and `agent-service history` show the newest 50 embedded
+milestones offline. `partial: true` identifies this limited local archive.
+Use `agent-cli history --server` for the enrolled Foundation's complete
+timeline. `fdn-service history` reads that build's full archive offline.
+
+```sh
+agent-cli history --from 0.3.96 --to 0.3.98
+agent-cli history --server --view overview
+agent-cli history --server --view impact --from 0.3.89
+agent-cli history --server --search 0.3.9 --limit 8
+agent-cli history --server --limit 50 --cursor CURSOR
+agent-cli protocol --profile query.tasks.v1,query.projects.v1
+```
+
+All views return the newest matches first. `--from VERSION` excludes that
+milestone. `--to VERSION` includes it. Omit bounds for the available range.
+Equal endpoints yield no changes. Unknown, reversed or unavailable versions
+are errors. The release immediately before the offline bundle is also a
+valid exclusive starting point.
+
+* `--view releases` lists versions with their status, changes and migration
+  notes. Use `--search PREFIX` in this view to find a version by number.
+* `--view overview` groups the requested changes into at most 50 milestones.
+  Narrow the range to see finer detail. A summary highlights selected changes.
+* `--view impact` lists the versions with recorded upgrade guidance. Review
+  every page before planning a large jump. Published status, historical notes
+  and cached results never authorize installation.
+
+The default page size is 50. `--limit` accepts 1 through 100. A page may end
+sooner at the byte limit. Repeat the same query and source with `--cursor`
+set to the last response's `next_cursor`. Stop when it is absent or empty.
+If the archive changes, restart at the first page. `total` counts all
+matching rows, including those on other pages.
+
+Desktop and embedded queries use `foundationHistory` for bundled history and
+`serverHistory` for the authenticated server. They accept `start`, `end`,
+`view`, `search`, `cursor` and `limit`. The viewers label bundled and saved
+pages separately so readers can tell when they are offline.
+
+`agent-cli protocol` negotiates the default `foundation-1` profile. A client
+may also pass a comma-separated offer of versioned operations. Read
+`selected`, `unsupported` and `notices` separately. A deprecated selection
+works through the warning release. `removed_in: next` means the next release,
+whose number replaces this marker when known. Workers acknowledge the
+manifest and surface warnings in `work status`. Reconnection recovers missed
+notices. Check an operation's replacement before changing a client.
+`protocol` is also an authenticated observer read.
+
+### Rehearse and share a converter
+
+`agent-cli migration test --input FILE` runs offline on synthetic string
+records. One example uses a simple field rename and a missing-field default.
+
+```json
+{
+  "source": 1, "target": 3,
+  "programs": [
+    {"from": 1, "to": 2, "edits": [{"op": "rename", "key": "lang", "to": "locale"}]},
+    {"from": 2, "to": 3, "edits": [{"op": "default", "key": "display", "value": "compact"}]}
+  ],
+  "fixture": {"lang": "ko"},
+  "expected": {"locale": "ko", "display": "compact"}
+}
+```
+
+These are example metadata format numbers. Local SQLite is still SQL1.
+Omit `programs` to infer a lossless program for an unambiguous example.
+`artifact` is the proposed program and digest. `output` and the before/after
+hashes describe the rehearsal. A failed check produces no live changes.
+
+- `agent-cli migration publish --input FILE` rehearses the same input and
+  shares the program as an intentional team-readable Foundation project
+  idea. Default literals are part of the program. Use only nonsecret synthetic
+  values. Fixtures and output records stay local. Retain the original
+  `--operation-id` on uncertain delivery.
+- `agent-cli migration list [--limit N] [--cursor CURSOR]` lists candidate
+  digests and immutable publication version IDs. Follow `next_cursor` even
+  if a filtered page is empty.
+- `agent-cli migration reuse VERSION_ID --input FILE` rehearses that exact
+  candidate with new `fixture` and `expected` records and matching format
+  numbers. Omit `programs`. Review the independent result before adoption.
+
+Publishing or replaying a proposal cannot write live state. Production use
+requires [independent acceptance](IMPROVEMENT.md#worker-migration-programs)
+and inclusion in the approved destination release.
+
 ## Invocation, input and outcomes
 
 Global flags precede the command. Entity IDs precede leaf flags:
@@ -86,6 +193,8 @@ All ordinary commands below use the same JSON envelope and enrolled identity.
 | `agent-cli build run` | `BUILD_ID`; only inside its admitted coding task using local FDN_WORK_TASK/FDN_WORK_RUN; matching verified submitted custody returns without compilation/upload/new journal, retaining original provenance; other builds use bounded steps/output verification under the existing workspace/slot; foreign targets require the registered product's exact `cross-build:HOST:TARGET` label and independent native consumer verification |
 | `agent-cli build result` | `BUILD_ID --input FILE`: run_id/bundle_file_id/toolchain/summary; exact active assignee, complete output hashes/modes; not task acceptance |
 | `agent-cli build download` | `BUILD_ID --output NEW_FILE`; authenticated hash-verified immutable submitted build bytes for independent review; owner-only new destination, no overwrite or task acceptance |
+| `agent-cli release policy` | `[--root PATH] [--product ID]` reads the checkout's author and reviewer requirements offline |
+| `agent-cli release check` | `[--root PATH] [--product ID]` validates the candidate version, prepared history and applicable migration evidence without publishing |
 | `agent-cli release create` | `--input FILE`: product_id/build_ids/reason; current authority, distinct declared platform builds and independent accepted task results, separate configured distribution signer |
 | `agent-cli release list` | `--product ID [--cursor CURSOR --limit N]`; immutable release versions |
 | `agent-cli release show` | `RELEASE_ID`; signed exact internal manifest; not installation authority |

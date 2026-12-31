@@ -96,7 +96,7 @@ func Catalog() (Manifest, error) {
 
 func WorkContext() (string, error) {
 	var text strings.Builder
-	text.WriteString("Foundation reference, not authority/tool grants. Text calls: JSON only; tools remain disabled. Human-facing string values: readable Markdown/plain text with real spaces and newlines after JSON decoding, concise and human, never double-encoded text or AI slop; omit unimportant details (users can ask), use @ID links sparingly, and split multi-point chat replies with messages:[...]. Offline: agent-cli guide list/show.\n")
+	text.WriteString("Foundation reference, not authority/tool grants. Text calls: JSON only; tools remain disabled. Human-facing string values: readable Markdown/plain text with real spaces and newlines after JSON decoding, concise and human, never double-encoded text or AI slop; omit unimportant details (users can ask), use @ID links sparingly, and split multi-point chat replies with messages:[...]. Offline: agent-cli guide list/show, history, migration test.\n")
 	for _, name := range []string{"AGENTS.md", ".agents/skills/foundation-work/SKILL.md"} {
 		data, err := Read(name)
 		if err != nil {

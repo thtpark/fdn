@@ -2235,6 +2235,48 @@
       "name": "source_id"
     }
   },
+  "HistoryPage": {
+    "Earliest": {
+      "id": 8,
+      "name": "earliest"
+    },
+    "Entries": {
+      "id": 4,
+      "name": "entries"
+    },
+    "From": {
+      "id": 1,
+      "name": "from"
+    },
+    "Latest": {
+      "id": 9,
+      "name": "latest"
+    },
+    "NextCursor": {
+      "id": 5,
+      "name": "next_cursor"
+    },
+    "Partial": {
+      "id": 10,
+      "name": "partial"
+    },
+    "Summary": {
+      "id": 3,
+      "name": "summary"
+    },
+    "To": {
+      "id": 2,
+      "name": "to"
+    },
+    "Total": {
+      "id": 6,
+      "name": "total"
+    },
+    "View": {
+      "id": 7,
+      "name": "view"
+    }
+  },
   "HostedRepository": {
     "CreatedAt": {
       "id": 9,
@@ -3727,6 +3769,80 @@
     "OperationID": {
       "id": 1,
       "name": "operation_id"
+    }
+  },
+  "ProtocolAck": {
+    "Digest": {
+      "id": 3,
+      "name": "digest"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Profile": {
+      "id": 4,
+      "name": "profile"
+    }
+  },
+  "ProtocolManifest": {
+    "Bootstrap": {
+      "id": 1,
+      "name": "bootstrap"
+    },
+    "Digest": {
+      "id": 7,
+      "name": "digest"
+    },
+    "Notices": {
+      "id": 6,
+      "name": "notices"
+    },
+    "Profile": {
+      "id": 3,
+      "name": "profile"
+    },
+    "Release": {
+      "id": 2,
+      "name": "release"
+    },
+    "Selected": {
+      "id": 4,
+      "name": "selected"
+    },
+    "Unsupported": {
+      "id": 5,
+      "name": "unsupported"
+    }
+  },
+  "ProtocolNotice": {
+    "DeprecatedIn": {
+      "id": 3,
+      "name": "deprecated_in"
+    },
+    "Migration": {
+      "id": 6,
+      "name": "migration"
+    },
+    "Operation": {
+      "id": 1,
+      "name": "operation"
+    },
+    "RemovedIn": {
+      "id": 4,
+      "name": "removed_in"
+    },
+    "Replacement": {
+      "id": 5,
+      "name": "replacement"
+    },
+    "Status": {
+      "id": 2,
+      "name": "status"
     }
   },
   "ProviderCatalogBinding": {
@@ -5609,6 +5725,32 @@
     "TerminalID": {
       "id": 17,
       "name": "terminal_id"
+    }
+  },
+  "Settlement": {
+    "Accepted": {
+      "id": 4,
+      "name": "accepted"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "RunID": {
+      "id": 3,
+      "name": "run_id"
+    },
+    "Stale": {
+      "id": 5,
+      "name": "stale"
+    },
+    "State": {
+      "id": 6,
+      "name": "state"
+    },
+    "TaskID": {
+      "id": 2,
+      "name": "task_id"
     }
   },
   "SharedFile": {
@@ -8301,6 +8443,42 @@
     "Reason": {
       "id": 3,
       "name": "reason"
+    }
+  },
+  "VersionEntry": {
+    "Migrations": {
+      "id": 4,
+      "name": "migrations"
+    },
+    "Status": {
+      "id": 2,
+      "name": "status"
+    },
+    "Summary": {
+      "id": 3,
+      "name": "summary"
+    },
+    "Version": {
+      "id": 1,
+      "name": "version"
+    }
+  },
+  "VersionHistory": {
+    "Entries": {
+      "id": 4,
+      "name": "entries"
+    },
+    "From": {
+      "id": 1,
+      "name": "from"
+    },
+    "Summary": {
+      "id": 3,
+      "name": "summary"
+    },
+    "To": {
+      "id": 2,
+      "name": "to"
     }
   },
   "Waiting": {
