@@ -5,8 +5,11 @@ Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
 Native message protocol version is **2**. Server SQLite migration version is
-**17**. Local-worker SQLite remains **1**. Existing SQL5-SQL16 databases advance
-through ordered SQL17 after verified SQL10 filesystem materialization.
+**18**. Local-worker SQLite remains **1**. Existing SQL5-SQL17 databases advance
+through ordered SQL18 after verified SQL10 filesystem materialization.
+SQL18 adds `task_dependencies(task_id, prerequisite_id)`, the reverse index
+`task_dependents` and a partial `tasks_outcome_owner` index. SQL17 binaries
+cannot open SQL18. Existing tasks have no implicit policy or dependencies.
 SQL17 indexes target preflights, maintenance reservations, executing upgrades,
 active Founders and unleased permit hashes. SQL16 binaries cannot open SQL17.
 Earlier server-state formats below SQL5 remain unsupported.
@@ -1631,14 +1634,46 @@ rules; no automatic inference retry is introduced.
 From 0.3.42, Founder or self may change an agent's preferred defaults; changing
 another actor remains Founder-only. Computer-scoped provider catalogs are saved
 in existing settings under current device/key generations, without a SQL
-migration. Only provider-reported `authenticated` observations supply app model
-choices. Server receipt plus worker-relative probe age bounds freshness; exact
-or unchanged replay does not renew an old authentication observation. App and
+migration. Only provider-reported `authenticated` observations populate `models`.
+Saved Codex credentials can instead produce a separate `suggested_models` list
+when discovery succeeds. The lists share the 1,000-ID budget. Only Founder
+can select these suggestions by explicitly setting `allow_unverified_codex`
+on the catalog binding. The server checks the target computer and generation,
+freshness, saved credential state and membership in the current nonempty list.
+An empty model delegates selection to Codex. Worker prompts and automatic
+choices exclude suggestions. The server bounds freshness using its receipt
+time and the relative age of each probe. Exact or unchanged replay does
+not renew an old authentication observation. App and
 structured controller preference proposals bind the actual computer generation
-and validate current authentication/model membership transactionally. They
+and validate current eligibility and model membership transactionally. They
 change no task specification, authority epoch, mode, pending journal or budget.
-New catalog/binding DTOs change the locked native fingerprint and require
-compatible server, proxies, clients, workers and embedded runtime.
+The `suggested_models` and `allow_unverified_codex` fields travel on the
+versioned provider-catalog and task-policy schema extensions without changing
+the frozen base S2 session contract, so existing native receivers retain
+connectivity while peers agree on the exact extension digest before decoding.
+
+## Task coordination
+
+The optional `coordination` object on a task records `owner_id`, sorted
+`depends_on` and an optional pair of `escalate_after_minutes` and
+`escalate_to`. Only the task carries authority over its policy. Edge rows
+index that policy for direct lookups and cycle detection. Policy changes,
+edge updates, accepted-state transitions, affected task revisions, history
+and scoped updates commit together. The owner participates in the task
+update feed independently of the assignee.
+
+The server derives `pending_dependencies` from direct prerequisites outside
+`done`. A change stamps `dependency_revision` with the resulting task revision
+so a worker can distinguish repeated acceptance even in the same second.
+Running and completed work keep their admitted snapshot. New claims check
+current prerequisites. Withdrawing acceptance clears waiting work's clarity
+and ordinary readiness. A retry fence retains the approval needed to inspect
+prior effects. Recovery also waits for prerequisites.
+
+`coordination_since` records the current wait in Unix seconds. A policy,
+status or pending-set change resets this and clears `escalated_at`. Each
+due private escalation and its receipt are committed together. See
+[task coordination](COMMANDS.md#task-coordination) for authority and filters.
 
 ## Standing responsibilities
 
@@ -1656,6 +1691,22 @@ Only actionable results can reference a task in the same project or propose
 a draft. The store records the association in the same transaction as the
 check. Replaying the same operation must never create a second task.
 A standing assignment grants no additional delegation or repository access.
+
+A `tools` assignment stores only a bounded list of reader names alongside
+the ordinary definition. Executables and arguments remain in the worker's
+local configuration. A new owner, trigger, set of names or instructions
+starts a fresh observation history and follow-up scope for this trigger.
+Existing tasks and the audit trail remain intact. SQL16 tables are unchanged.
+
+The private worker stores a selected list of names and a digest bound to
+the assignment, project epoch, notes and local bindings. Every check
+resolves the current grants. A selection reply cannot report a finding or
+invoke a process during replay. A successful check fingerprints the selected
+observations and scope. Repeated evidence reuses the finding unless a
+linked task closed. The next review can then reassess the same evidence
+without reopening the closed proposal. A matching open draft title keeps
+related findings together. Different subjects can have independent drafts.
+Use stable, specific titles and link existing work when known.
 
 ## Tasks and execution
 

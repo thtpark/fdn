@@ -206,7 +206,9 @@ commands.
    `/var/lib/fdn-files`, 0711). Provision it outside private state with traversable
    ancestors, sandbox write access and an exact native `backup_paths` entry
    before cutover. No private HOME/state permissions may be weakened.
-   Current server SQL17 adds maintenance and execution indexes after SQL16
+   Current server SQL18 adds task dependencies and owner indexes. SQL17
+   binaries cannot open SQL18. Upgrade the server first and update task
+   clients together. SQL17 adds maintenance and execution indexes after SQL16
    responsibilities, SQL15 recurring tasks,
    SQL14 credit ledgers, SQL13 Messenger and SQL12 internal software.
    SQL11 adds private sharing selection while retaining SQL10

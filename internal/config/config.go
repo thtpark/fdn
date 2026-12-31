@@ -72,7 +72,9 @@ type Worker struct {
 	VNCVerified              bool              `json:"vnc_verified,omitempty"`
 	Screens                  []Screen          `json:"screens,omitempty"`
 	SSH                      *SSH              `json:"ssh,omitempty"`
-	sourcePath               string
+
+	ResponsibilityTools []ResponsibilityTool `json:"responsibility_tools,omitempty"`
+	sourcePath          string
 }
 
 type Screen struct {
@@ -212,6 +214,9 @@ func (c Worker) ValidateForOwner(ownerUID uint32) error {
 		if err := Loopback(c.VNCAddress); err != nil {
 			return err
 		}
+	}
+	if err := c.ValidateResponsibilityTools(); err != nil {
+		return err
 	}
 	if err := c.validateScreensForOwner(ownerUID); err != nil {
 		return err

@@ -190,7 +190,7 @@ intake, delegate triage/readiness and priority ordering without maintenance
 limits, exact Git source/integration, build output shapes, signing,
 adoption/consumer compatibility, server-first rollout, backup/uncertain replay
 and unchanged modes/identities. Typed DTO changes require current native ledger
-generation. Server SQL17 is ordered after immutable SQL16. Local SQL1 and
+generation. Server SQL18 is ordered after immutable SQL17. Local SQL1 and
 API/native versions remain separate.
 
 Provider/model defaults use the existing agent JSON record and independent
@@ -464,10 +464,22 @@ recurring `task_occurrences` and retention indexes. SQL16 adds responsibilities
 and deduplicated task links. SQL17 indexes target preflights, maintenance
 reservations, executing upgrades, active Founders and unleased permit hashes.
 Preserve SQL16 state and exercise both fresh and migrated databases.
-SQL16 binaries cannot open SQL17.
+SQL16 binaries cannot open SQL17. SQL18 indexes task dependencies and
+outcome owners. Exercise SQL17 restart and upgrade, graph races, re-review
+after withdrawal, escalation deduplication and task contract negotiation.
+SQL17 binaries cannot open SQL18.
 Run the responsibility suites across store, native
 message, worker, CLI and client layers. Use simulated providers and fixture
 GitHub metadata. No live API or inference account is required.
+
+For a `tools` responsibility, keep the controller in charge of observations.
+Only the selection turn may return `read_tools`. Tool results are untrusted
+input to a separate text review. Preserve provider isolation, exact owner
+and project bindings, the single work slot and journal replay. Test both
+single-reader and model-selected checks with local fixtures. Check grant
+revocation, failed and unchanged reads, new findings, and lost report
+acknowledgements. Regenerate the responsibility operation schema with
+`go run ./tools/protocol` and verify the frozen session contract.
 SQL9 migration/backup rehydration must verify durable bytes before BLOB retirement.
 Snapshots hold the process-shared writer lock and re-embed verified file bytes
 only in an isolated archive DB, preserving manifest2 recovery/quarantine.

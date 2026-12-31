@@ -1,9 +1,71 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
+
+func savedCodexFixture() ComputerModelOptions {
+	c := ComputerModelOptions{ReceivedAt: 2000, Observation: catalogFixture()}
+	c.Observation.Providers = append(c.Observation.Providers, ProviderModelCatalog{
+		Provider: "codex", Authentication: "credentials-present-unverified", ObservedAt: 999,
+		Models: []string{}, SuggestedModels: []string{"codex-test"},
+	})
+	return c
+}
+
+func TestSavedCodexSuggestionsAreSeparateAndExpire(t *testing.T) {
+	c := savedCodexFixture()
+	if err := ValidateProviderCatalog(c.Observation); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"", "codex-test"} {
+		if c.Allows("codex", model, 2000) || !c.SuggestsCodex(model, 2089) ||
+			c.SuggestsCodex(model, 2090) || c.SuggestsCodex(model, 1999) {
+			t.Fatal("saved Codex suggestion escaped its authentication or freshness boundary")
+		}
+	}
+	if c.SuggestsCodex("unknown", 2000) || !c.Allows("copilot", "model-a", 2000) {
+		t.Fatal("wrong model or authenticated catalog disturbed")
+	}
+	c.Stale = true
+	if c.SuggestsCodex("", 2000) {
+		t.Fatal("stale report offered a saved login")
+	}
+	c.Stale = false
+	c.Observation.Providers[1].SuggestedModels = nil
+	if c.SuggestsCodex("", 2000) {
+		t.Fatal("credential presence without model discovery offered a choice")
+	}
+}
+
+func TestSavedCodexRejectsUnsafeOrContradictorySuggestions(t *testing.T) {
+	for name, change := range map[string]func(*ProviderModelCatalog){
+		"wrong provider": func(p *ProviderModelCatalog) { p.Provider = "local" },
+		"authenticated":  func(p *ProviderModelCatalog) { p.Authentication = "authenticated" },
+		"signed out":     func(p *ProviderModelCatalog) { p.Authentication = "login-required" },
+		"catalog error":  func(p *ProviderModelCatalog) { p.ModelProblem = Unavailable },
+		"probe error":    func(p *ProviderModelCatalog) { p.ProblemCode = Unavailable },
+		"mixed lists":    func(p *ProviderModelCatalog) { p.Models = []string{"other"} },
+		"duplicate":      func(p *ProviderModelCatalog) { p.SuggestedModels = []string{"a", "a"} },
+		"unsafe":         func(p *ProviderModelCatalog) { p.SuggestedModels = []string{"raw\ntext"} },
+		"credential":     func(p *ProviderModelCatalog) { p.SuggestedModels = []string{"sk-proj-fixture"} },
+		"over budget": func(p *ProviderModelCatalog) {
+			for i := range MaxProviderModels - 2 {
+				p.SuggestedModels = append(p.SuggestedModels, fmt.Sprintf("model-%d", i))
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := savedCodexFixture()
+			change(&c.Observation.Providers[1])
+			if ValidateProviderCatalog(c.Observation) == nil || c.SuggestsCodex("", 2000) {
+				t.Fatal("accepted unsafe saved-login model suggestions")
+			}
+		})
+	}
+}
 
 func catalogFixture() ProviderCatalogObservation {
 	return ProviderCatalogObservation{Version: ProviderCatalogVersion, ObservedAt: 1000,

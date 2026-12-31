@@ -308,14 +308,14 @@ Configuration patches accept only `poll_seconds` (1-3600),
 `planning_model` (optional safe model ID used for tool-disabled planning/message
 phases when no task model is pinned), `research_interval_hours` (12 or 24),
 `automatic_provider_updates`, `allow_workspace_tools`, `provider_paths`,
-`screens`, and `ssh`. Provider paths are absolute and only
+`responsibility_tools`, `screens`, and `ssh`. Provider paths are absolute and only
 name codex/copilot/antigravity. Transport/provider-path changes require service restart.
 Streaming provider calls extend their initial deadline while frames actively
 arrive (up to the invocation/workspace ceiling) and fail early if output stalls.
-From 0.3.22, `allow_workspace_tools` is a retained legacy configuration slot,
-not an extra local permission gate. Fresh defaults are true; old false values
-do not block automatic owned project directories. Explicit binding disables,
-inode/ownership checks and task/mode/uncertainty/OS/financial authority remain.
+`allow_workspace_tools` must be true for [responsibility readers](#using-local-readers).
+An empty reader list grants no access. As of 0.3.22, a false value still allows
+automatic owned project directories. Workspace binding, ownership, task, mode,
+OS and financial permissions continue to apply independently.
 
 From 0.3.31, `agent-cli` and `agent-service` select configuration in this order:
 explicit `--config`, local `FDN_WORKER_CONFIG`, then the normal HOME default.
@@ -453,7 +453,7 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli agent repair` | `AGENT_ID --input FILE`; Founder-only `SessionRecoveryRequest` for one exact closed session and fresh observed fence SHA256; returns `AgentOperation`, never accepts caller cleanup proof |
 | `agent-cli agent operation` | Exactly `REQUEST_ID` from `data.id`; bodyless GET of the common diagnostic-refresh/session-recovery state and safe result, visible only to its requester Founder or target |
 | `agent-cli agent mode` | `AGENT --input FILE`: mode ai/manual, reason and revision; Founder alone pauses/resumes any target |
-| `agent-cli agent preferences` | `AGENT [--input FILE]`; Founder or self may set optional `provider`/`model` with required `reason`; optional `catalog:{binding_id,generation}` pins currently authenticated computer/model choices; independent revision/exact replay, no mode or running-call changes |
+| `agent-cli agent preferences` | `AGENT [--input FILE]` lets Founder or self set `provider`/`model` with a required `reason`. An optional `catalog:{binding_id,generation}` pins computer/model choices. Only Founder may set `catalog.allow_unverified_codex` for saved Codex suggestions. Preferences use independent revisions and exact replay and leave mode and running calls unchanged. |
 | `agent-cli agent request-sign-in` | `AGENT --input FILE`: `provider` (codex/copilot/antigravity), required `reason`, optional `project_id`; Founder-only protected sign-in handoff request (including account/API-key change when already signed in), valid for 15 minutes; no login, inference or mode change |
 | `agent-cli agent revoke` | `AGENT`; Founder only, not Founder itself; duplicate-owner auto-ban applies only to non-Founders |
 | `agent-cli agent register` | `--input SIGNED_PUBLIC [--output PUBLIC_PROFILE]`; Founder-only new signed public-key registration |
@@ -1248,12 +1248,76 @@ process arguments, credentials, transcripts or workspace paths. The private
 identity proxy narrowly forwards the exact control routes; it does not grant
 authority or forward caller-supplied identity headers.
 
+## Task coordination
+
+Use the task's acceptance criteria to define the outcome. Assign an owner to
+follow it across handoffs. Keep project-specific instructions in project notes
+or standing responsibilities. To hold dispatch until inventory and packing
+have both been accepted, save the following example as `dispatch.json`. Use
+real IDs from the same project and the current revision from `task show`.
+
+```json
+{
+  "expected_revision": 7,
+  "kind": "coordinate",
+  "reason": "Dispatch once inventory and packing are accepted",
+  "coordination": {
+    "owner_id": "agent_coordinator",
+    "depends_on": ["task_inventory", "task_packing"],
+    "escalate_after_minutes": 60,
+    "escalate_to": "agent_shift_lead"
+  }
+}
+```
+
+```sh
+agent-cli task change task_dispatch --input dispatch.json
+agent-cli task list --project project_warehouse --owner agent_coordinator
+agent-cli task list --depends-on task_inventory
+```
+
+The list filters combine with assignment and status. The `tasks` observer
+accepts `owner` and `depends_on` too. The latter finds direct dependents even
+after the prerequisite is satisfied. Check `pending_dependencies` for the
+IDs still blocking work.
+
+- Supply the same optional `coordination` object at creation. The creator
+  becomes owner when omitted. A proposer can add prerequisites to their own
+  draft at creation. Assigning someone else, setting an escalation or changing
+  an existing task requires the Founder or a project delegate. Ownership
+  follows task updates through reassignment and grants no additional powers.
+- A change replaces the policy. Omitting the owner retains the current owner
+  or defaults to the actor. Include prerequisites and escalation fields you
+  want to keep. An empty object clears the policy. Work with open project
+  tasks outside active runs. Adhoc records, management inspections and
+  repetitive parents are excluded.
+- Set up to 32 distinct direct prerequisites before execution and outside
+  recorded holds. Changing the list invalidates prior approval and clarity.
+  Cycles, other projects, templates and abandoned prerequisites are rejected.
+  If a prerequisite is later cancelled, review and replace the dependency.
+- Only `done` counts, including acceptance under a permitted skip-verification
+  policy. A result awaiting verification still blocks. Acceptance or withdrawal
+  updates the waiting task and wakes its observers. The task keeps its queue
+  status, assignment, outstanding questions and approval requirements. Work
+  already running keeps its original snapshot. Rework checks prerequisites again.
+- To escalate, supply both a delay of 1–525600 minutes and a current Founder
+  or project delegate. The first eligible project health sweep after the delay
+  sends one private notice. Changes to status, policy or pending prerequisites
+  start a fresh interval. Comments alone do not restart the clock. The notice
+  replaces the ordinary queue reminder for that wait and grants no authority.
+
+During triage a delegate sees workload counts for candidates across managed
+projects. A delegate may defer on specific offered task IDs in the same
+project using `{"decision":"defer","depends_on":["task_packing"]}` in
+`triage`. This records a durable wait. A free-text reason alone creates no
+dependency. A project can use the same mechanism for any sequence of outcomes.
+
 ## Tasks, approvals and run projections
 
 | Command | Arguments/input |
 | --- | --- |
-| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
-| `agent-cli task list` | `[--project ID --assignee ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
+| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional coordination/skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
+| `agent-cli task list` | `[--project ID --assignee ID --owner ID --depends-on TASK_ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
 | `agent-cli task summary` | `[--project ID --assignee ID --include-archived]`; read-only server counts across all matching tasks grouped by status and Kanban lane (`backlog`, `todo`, `in_progress`, `awaiting_verification`, `done`, `closed`, `total`, `by_status`), independent of page limits |
 | `agent-cli task show` | `TASK`; current protected/ordinary context |
 | `agent-cli task change` | `TASK --input FILE`; typed mutation kinds below, reason required |
@@ -1294,6 +1358,7 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 
 | Kind | Allowed decision fields / gate |
 | --- | --- |
+| `coordinate` | `coordination` replaces the outcome owner, prerequisites and optional escalation under current project authority. See [task coordination](#task-coordination). |
 | `edit` | title, description, acceptance_criteria, priority, importance, attachment_ids, input_file_ids, publication_version_ids; execution-affecting change invalidates old approval |
 | `recurrence` | recurrence object (`cadence` hourly/daily/weekly/monthly, `interval`, IANA `timezone`, `hour`, `minute`, `weekdays`/`month_day`, `first_eligible_at`, optional `until_at`/`effective_from_at`, `missed_policy` skip/catch-up, `max_catch_up` 1-32, `inherit_readiness`, `require_prior_terminal`, `paused`); project authority, repetitive parents only, invalidates readiness |
 | `recurrence-reconcile` | reconcile object (`effective_from_at`, optional `skip_period_keys`); project authority clears post-restore `reconcile_required` fence without rerunning pre-restore external periods |
@@ -1843,9 +1908,13 @@ are seconds. Paused assignments have no next check.
   Git object ID. The check uses the entire ID when detecting changes.
   It reads no PR bodies, comments or file contents. Other triggers omit
   `repository`.
+- `tools` checks the sources named in `tools` at the chosen interval. Use
+  [local readers](#using-local-readers) for a source such as a review inbox,
+  an order queue or a capacity report. Only this trigger accepts tool names.
 
-A changed signal can invoke the owner's text provider with tools disabled.
-Unchanged project or PR signals reuse the last finding. A check can be
+The controller gathers evidence. The owner's text provider evaluates it
+without direct command access. Unchanged project, PR or reader observations
+can reuse the last finding. A check can be
 `clear`, `attention` or `blocked`. Attention can link one same-project task
 or propose a draft. Repeated findings reuse open follow-up work. A draft
 needs ordinary assignment, readiness and verification. Keep summaries safe
@@ -1864,6 +1933,88 @@ Native clients use `GET /v1/responsibilities` with optional `project`, `owner`,
 `POST /v1/responsibilities/{id}/report`. Use a unique operation ID per
 intent and retain it for exact retries. Re-read after a revision conflict.
 Observer queries are `responsibilities` and `responsibility`.
+
+### Using local readers
+
+The local operator binds a name to a trusted read-only program for one
+owner and project. The Founder grants a subset of those names to an
+assignment. A reader can use any service or repository host. For example,
+use an existing inventory CLI or a small adapter that returns the current
+unresolved items. Foundation does not install readers or supply credentials.
+
+On the worker, replace the sample IDs and path with the actual values and
+apply the following patch with `agent-cli config set --input readers.json`.
+The array replaces all existing bindings on this computer. Keep other grants
+in the array or pass `[]` to revoke them all.
+
+```json
+{
+  "allow_workspace_tools": true,
+  "responsibility_tools": [
+    {
+      "project_id": "project_example",
+      "owner_id": "agent_shipping",
+      "name": "pending_orders",
+      "description": "Open orders and how long each has waited at the east warehouse",
+      "executable": "/usr/local/bin/order-report",
+      "arguments": ["--warehouse", "east", "--pending"]
+    }
+  ]
+}
+```
+
+As Founder, use `agent-cli responsibility set --input assignment.json`
+with the matching owner, project and name.
+
+```json
+{
+  "project_id": "project_example",
+  "owner_id": "agent_shipping",
+  "title": "Watch overdue orders",
+  "instructions": "Flag orders waiting longer than 24 hours. Link existing investigations. Use the order number in any new draft title. Report a blocker if the queue is incomplete.",
+  "trigger": "tools",
+  "tools": ["pending_orders"],
+  "interval_minutes": 15,
+  "expected_revision": 0
+}
+```
+
+Use one to four distinct names. Each starts with a lowercase ASCII letter
+and allows lowercase letters, digits, underscores and hyphens up to 64
+characters. With multiple names, the agent selects the smallest sufficient
+set from the descriptions before collecting evidence. With one name it can
+read immediately. Check `agent-cli responsibility show ID` for the latest
+result, linked work and next check. If a reader fails, check its permissions,
+credentials and output locally. A failed check discards partial results.
+
+For code review, a reader might return the repository, change ID, revision,
+unresolved feedback IDs and short, safe excerpts from the chosen host.
+Tell the owner which changes to follow and when to propose rework. A new
+comment can then change the observation even if the code has not changed.
+Responding, editing, approving and merging still require separate authority.
+
+**Reader contract**
+
+- Grant only locally trusted, read-only programs with narrowly scoped
+  source credentials. They run as the worker OS user without an OS sandbox.
+  Keep the executable and its dependencies outside writable project trees.
+  Never grant a shell, general interpreter, or a program that changes state.
+- Use a canonical absolute executable path outside worker state and workspaces.
+  The resolved file must be an executable regular file owned by the worker
+  or root, without set-ID or group/world write bits. The controller executes
+  it directly from `/` with fixed arguments and no standard input. It sets
+  `PATH=/usr/bin:/bin`, `CI=1` and `GIT_TERMINAL_PROMPT=0` and retains only
+  absolute `HOME` and `XDG_CONFIG_HOME` from the environment.
+- Keep credentials out of instructions, arguments, descriptions and output.
+  Each worker supports 64 bindings with up to 512 bytes of description,
+  64 arguments (4 KiB each, 32 KiB total) and 256 KiB of binding configuration.
+- Return a complete, stable UTF-8 snapshot of 1–8,192 bytes on standard
+  output within 20 seconds and exit zero. Use an explicit empty result such
+  as `[]` for a quiet source. Omit polling timestamps. Fail on incomplete
+  pagination. The model can see the output and the private invocation
+  journal retains it. Filter sensitive data at the source. The controller
+  never attaches raw output or standard error to the server report.
+
 
 ## Shared company, project and agent notes
 
@@ -2485,7 +2636,11 @@ grace; a prompt recovery does not interrupt Founder.
 
 Tool-disabled scope, acceptance and preflight replies require `clear`, `blocked`
 or `paused`; `reviewed` is not a preparation outcome. Each prompt pins the current
-phase and its allowed outcomes. A fully returned but phase-invalid text reply is
+phase and its allowed outcomes. Omit `checkpoint` during preparation. A `clear`
+preparation review has no work to resume, so the worker ignores an unused
+checkpoint longer than 256 bytes and keeps the original provider output private.
+Answer references, open questions, approval checks and execution checkpoint
+limits still apply. A fully returned but phase-invalid text reply is
 retained as `reply-rejected` with an atomic semantic-action fence, rather than
 replayed forever at global admission. `work status` exposes bounded
 `text_response_blocks` summaries with the exact journal/phase/task references.
@@ -2598,9 +2753,11 @@ active human-help recipient; an AI delegate is not a replacement.
 
 Run `agent-cli provider login --provider codex` in the installing user's
 terminal. A remote worker offers the same options in the authorized
-authentication terminal. Press Return or 1 for account sign-in. If the
-installed Codex advertises `login --with-api-key`, choose 2 for an OpenAI
-API key. To go straight to the hidden prompt locally, run
+authentication terminal. Press Return for ChatGPT sign-in. If the installed
+Codex advertises `login --with-api-key`, press 2, then Return for an OpenAI
+API key. The menu shows the selected option. Press Delete to clear it.
+Only enter a key when the separate hidden prompt appears. To go straight
+to that prompt locally, run
 
 ```sh
 agent-cli provider login --provider codex --openai-api-key
@@ -2673,16 +2830,26 @@ computer-generation-pinned preference proposal before reporting the reply.
 Lost acknowledgements replay the same catalog/preference proposals without
 another model invocation or fresh probe.
 
-App provider/model pickers use only fresh **authenticated** catalogs from the
-selected agent computer. `credentials-present-unverified`, signed-out, missing
-and stale observations are not choices. Founder devices retain separate catalogs;
-one computer's credentials never authorize a choice on another. Authenticated
+The `models` list contains only fresh **authenticated** choices for the selected
+agent computer. Signed-out, missing and stale observations are ineligible.
+Founder devices retain separate catalogs. One computer's credentials never
+authorize a choice on another. Authenticated
 providers with unavailable model catalogs offer only explicit provider selection
 with an empty model, not invented IDs. Task creation stays inherited until an
 assignee computer can be selected. Assignment/provider changes pin the selected
 catalog with `catalog:{binding_id,generation}` and validate it transactionally.
 Explicit CLI preconfiguration without a catalog remains supported; it is not
 proof of authentication and does not bypass the pre-invocation readiness check.
+
+For a saved Codex login, the native CLI can discover model IDs without
+verifying account or API key access. The Founder can see these IDs separately
+as `suggested_models` under `credentials-present-unverified`. After an explicit
+choice, send `allow_unverified_codex: true` inside the computer's `catalog`
+binding for an agent preference, task assignment or task provider change.
+The server requires a fresh, nonempty list from the current computer generation.
+Choose an exact suggested ID or leave the model empty for Codex to choose.
+Agents cannot select these suggestions automatically. Discovery sends no
+prompt. Later API key usage can incur charges.
 
 Changing the provider clears the previous model unless a new model is supplied.
 An empty model delegates selection to the provider. An empty provider clears

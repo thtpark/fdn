@@ -69,6 +69,7 @@ type ResponsibilityFollowUp struct {
 }
 
 type Reply struct {
+	ReadTools          []string                `json:"read_tools,omitempty"`
 	FollowUp           *ResponsibilityFollowUp `json:"follow_up,omitempty"`
 	Triage             *TaskTriageChoice       `json:"triage,omitempty"`
 	Outcome            string                  `json:"outcome"`
@@ -96,7 +97,23 @@ func (r Reply) RequestsResponse() bool {
 	return r.ResponseRequested == nil || *r.ResponseRequested
 }
 
+const maxCheckpointBytes = 256
+
 func (r Reply) Validate() error {
+	if r.ReadTools != nil {
+		// A selection names observations only. The worker resolves the assignment's
+		// grants separately and evaluates the resulting evidence in a new call.
+		if err := domain.ValidateResponsibilityTools(r.ReadTools); err != nil {
+			return domain.Fail(domain.Provider, "invalid responsibility tool selection")
+		}
+		if r.Outcome != "reviewed" || r.FollowUp != nil || r.Triage != nil || r.Decision != "" ||
+			len(r.Messages)+len(r.Evidence)+len(r.Questions)+len(r.AnswerIDs) != 0 ||
+			r.Description != nil || r.AcceptanceCriteria != nil || r.SafeToRetry || r.Checkpoint != "" ||
+			r.MessageRead || r.RequestDecision != "" || r.ResponseRequested != nil || r.Action != nil ||
+			r.Recovery != nil || r.PublicReport != nil || r.Preferences != nil {
+			return domain.Fail(domain.Provider, "a responsibility tool selection requires reviewed with only a summary and read_tools")
+		}
+	}
 	if r.FollowUp != nil {
 		f := r.FollowUp
 		if r.Outcome != "reviewed" || r.Decision != "" || r.Triage != nil || (f.TaskID == "") == (f.Draft == nil) {
@@ -121,6 +138,17 @@ func (r Reply) Validate() error {
 		}
 		if (r.Triage.Decision == "defer" || r.Triage.Decision == "decline") && (r.Triage.AssigneeID != "" || r.Triage.Source != nil) {
 			return domain.Fail(domain.Provider, "deferred or declined task triage cannot assign work or bind source")
+		}
+		if ids := r.Triage.DependsOn; len(ids) != 0 {
+			if len(ids) > domain.MaxTaskDependencies || r.Triage.Decision != "defer" || r.Triage.Priority != 0 || r.Triage.Importance != 0 ||
+				len(r.Questions) != 0 || r.Description != nil || r.AcceptanceCriteria != nil || r.Decision != "" || r.Preferences != nil {
+				return domain.Fail(domain.Provider, "prerequisites require a bounded, standalone defer decision")
+			}
+			for i, id := range ids {
+				if !domain.ValidOperation(id) || slices.Contains(ids[:i], id) {
+					return domain.Fail(domain.Provider, "prerequisites must be distinct task IDs")
+				}
+			}
 		}
 		if r.Triage.Priority != 0 && (r.Triage.Priority < 1 || r.Triage.Priority > 4) {
 			return domain.Fail(domain.Provider, "triage priority must be 1-4")
@@ -226,7 +254,26 @@ func (r Reply) Validate() error {
 			return err
 		}
 	}
-	return domain.CheckText(r.Checkpoint, "opaque checkpoint", 256, false)
+	return domain.CheckText(r.Checkpoint, "opaque checkpoint", maxCheckpointBytes, false)
+}
+
+func (inv Invocation) validateReply(r *Reply) error {
+	if r.ReadTools != nil {
+		phase, conversation := promptPhaseMeta(inv.Prompt)
+		if phase != "responsibility" || inv.Coding || inv.Preparation || conversation {
+			return domain.Fail(domain.Provider, "read_tools requires a responsibility text check")
+		}
+	}
+	// A clear preparation review has no execution to resume. Some models put
+	// prose in this optional field. Leave the private provider output intact
+	// and omit only that unused, oversized value from the worker's reply.
+	if inv.Preparation && !inv.Coding && r.Outcome == "clear" && len(r.Checkpoint) > maxCheckpointBytes {
+		if err := domain.CheckText(r.Checkpoint, "unused checkpoint", 256<<10, false); err != nil {
+			return err
+		}
+		r.Checkpoint = ""
+	}
+	return r.Validate()
 }
 
 type Health struct {
@@ -248,6 +295,7 @@ type Invocation struct {
 	Prompt       string
 	Workspace    string
 	Coding       bool
+	Preparation  bool
 	Timeout      time.Duration
 	StallTimeout time.Duration
 	MaxTimeout   time.Duration
@@ -710,7 +758,7 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 	if err := config.Decode(response, &reply); err != nil {
 		return reply, FailProviderStage(StageReplyInvalid, "provider did not return the required structured reply")
 	}
-	if err := reply.Validate(); err != nil {
+	if err := inv.validateReply(&reply); err != nil {
 		return reply, WithFailureStage(StageReplyInvalid, err)
 	}
 	if inv.Provider != "codex" {

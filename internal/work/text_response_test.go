@@ -33,6 +33,9 @@ func TestPhaseContractRequiresPreparationOutcomesNotReviewed(t *testing.T) {
 		if err != nil || !strings.Contains(prompt, "Current phase: "+phase) || !strings.Contains(prompt, "MUST be exactly one of: clear, blocked, paused") || !strings.Contains(prompt, "Do NOT return reviewed or completed") {
 			t.Fatal("phase instructions were ambiguous", phase, err)
 		}
+		if !strings.Contains(prompt, "Omit checkpoint in preparation replies") || !strings.Contains(prompt, "at most 256 UTF-8 bytes") {
+			t.Fatal("missing checkpoint limits", phase)
+		}
 	}
 	for _, phase := range []string{"onboarding", "message", "attention", "research"} {
 		valid := map[string]string{"onboarding": "reviewed", "message": "responded", "attention": "responded", "research": "researched"}[phase]

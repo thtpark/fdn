@@ -74,6 +74,8 @@ type TaskRequest struct {
 	SkipVerification      *bool           `json:"skip_verification,omitempty"`
 	Priority              int             `json:"priority"`
 	Importance            int             `json:"importance"`
+
+	Coordination *TaskCoordination `json:"coordination,omitempty"`
 }
 
 type TaskChange struct {
@@ -111,6 +113,8 @@ type TaskChange struct {
 	AnswerIDs             []string                `json:"answer_ids,omitempty"`
 	Waiting               *Waiting                `json:"waiting,omitempty"`
 	StoppedAcknowledged   bool                    `json:"stopped_acknowledged,omitempty"`
+
+	Coordination *TaskCoordination `json:"coordination,omitempty"`
 }
 
 type EntryRequest struct {

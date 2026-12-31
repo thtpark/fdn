@@ -412,6 +412,12 @@ func Contracts() (base, rollout string, err error) {
 		reflect.TypeFor[uint64](), reflect.TypeFor[[]byte]()}
 	var extra []reflect.Type
 	for _, t := range Types {
+		switch t {
+		case reflect.TypeFor[domain.TaskCoordination](), reflect.TypeFor[domain.Page[domain.TaskCoordination]]():
+			// Task coordination is nested exclusively in the task extension.
+			// Do not register its standalone page, map and list in the base.
+			continue
+		}
 		if rolloutRoot(t) {
 			extra = append(extra, t)
 		} else {
@@ -433,13 +439,37 @@ func Contracts() (base, rollout string, err error) {
 	extension.MessageType = slices.DeleteFunc(extension.MessageType, func(m *descriptorpb.DescriptorProto) bool {
 		return shared[m.GetName()]
 	})
-	// These fields are versioned with the task operations. Keep the base
-	// descriptor byte-identical so installed maintenance receivers can join.
+	// These fields are versioned with their respective operations. Keep the
+	// base descriptor byte-identical so installed maintenance receivers can join.
+	core.MessageType = slices.DeleteFunc(core.MessageType, func(m *descriptorpb.DescriptorProto) bool {
+		return m.GetName() == "Go_TaskCoordination"
+	})
 	for _, m := range core.MessageType {
 		switch m.GetName() {
 		case "Go_Task", "Go_TaskChange", "Go_TaskRequest", "Go_Project", "Go_GrantRequest":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
-				return f.GetName() == "skip_verification" || f.GetName() == "management_key" || f.GetName() == "management_subject" || f.GetName() == "management_evidence" || f.GetName() == "verification_only" || f.GetName() == "verifiers"
+				switch f.GetName() {
+				case "skip_verification", "management_key", "management_subject", "management_evidence", "verification_only", "verifiers",
+					"coordination", "pending_dependencies", "coordination_since", "escalated_at", "dependency_revision":
+					return true
+				}
+				return false
+			})
+		case "Go_ListQuery":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "owner_id" || f.GetName() == "depends_on"
+			})
+		case "Go_Responsibility", "Go_ResponsibilityRequest":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "tools"
+			})
+		case "Go_ProviderCatalogBinding":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "allow_unverified_codex"
+			})
+		case "Go_ProviderModelCatalog":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "suggested_models"
 			})
 		}
 	}
@@ -485,20 +515,82 @@ func renderContract(file *descriptorpb.FileDescriptorProto, dependency string) s
 // returned by ownership, listing and report. The extension imports common
 // message types. Old peers cannot send these calls under a legacy name.
 func TaskContract() (string, error) {
-	file, err := contractFile([]reflect.Type{reflect.TypeFor[domain.Project](), reflect.TypeFor[domain.GrantRequest](), reflect.TypeFor[domain.TaskRequest](), reflect.TypeFor[domain.TaskChange](), reflect.TypeFor[domain.Page[domain.Task]](), reflect.TypeFor[domain.ReportOutcome]()})
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.Project](), reflect.TypeFor[domain.GrantRequest](),
+		reflect.TypeFor[domain.TaskRequest](), reflect.TypeFor[domain.TaskChange](),
+		reflect.TypeFor[domain.ListQuery](), reflect.TypeFor[domain.Page[domain.Task]](),
+		reflect.TypeFor[domain.ReportOutcome](),
+	})
 	if err != nil {
 		return "", err
 	}
-	names := map[string]bool{"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true, "Go_TaskRequest": true, "Go_TaskChange": true, "Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true, "Go_ReportOutcome": true}
+	names := map[string]bool{
+		"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true,
+		"Go_ProviderCatalogBinding": true, "Go_ReportOutcome": true, "Go_ListQuery": true,
+		"Go_TaskRequest": true, "Go_TaskChange": true, "Go_TaskCoordination": true,
+		"Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true,
+	}
+	return operationContract(file, names, "Policy_"), nil
+}
+
+// CatalogContract describes the provider-catalog and preference payloads
+// carrying saved Codex suggestions and explicit Founder catalog bindings.
+// The extension imports common message types from the frozen base contract.
+func CatalogContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.ProviderCatalogRequest](),
+		reflect.TypeFor[domain.ComputerModelOptions](),
+		reflect.TypeFor[domain.AgentModelOptions](),
+		reflect.TypeFor[domain.AgentPreferencesRequest](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_ProviderCatalogBinding":     true,
+		"Go_ProviderModelCatalog":       true,
+		"List_Go_ProviderModelCatalog":  true,
+		"Go_ProviderCatalogObservation": true,
+		"Go_ProviderCatalogRequest":     true,
+		"Go_ComputerModelOptions":       true,
+		"List_Go_ComputerModelOptions":  true,
+		"Go_AgentModelOptions":          true,
+		"Go_AgentPreferencesRequest":    true,
+	}
+	return operationContract(file, names, "Catalog_"), nil
+}
+
+// ResponsibilityContract binds the tool names on the definition and request.
+// Every operation returns the definition, either directly or in a page.
+func ResponsibilityContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.ResponsibilityRequest](),
+		reflect.TypeFor[domain.Page[domain.Responsibility]](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_Responsibility":        true,
+		"Go_ResponsibilityRequest": true,
+		"List_Go_Responsibility":   true,
+		"Page_Go_Responsibility":   true,
+	}
+	return operationContract(file, names, "Tools_"), nil
+}
+
+// Rename the operation-specific messages and their references together.
+// Everything else comes from the frozen base contract via import.
+func operationContract(file *descriptorpb.FileDescriptorProto, names map[string]bool, prefix string) string {
 	file.MessageType = slices.DeleteFunc(file.MessageType, func(m *descriptorpb.DescriptorProto) bool { return !names[m.GetName()] })
 	for _, m := range file.MessageType {
-		m.Name = proto.String("Policy_" + m.GetName())
+		m.Name = proto.String(prefix + m.GetName())
 		for _, f := range m.Field {
 			name := strings.TrimPrefix(f.GetTypeName(), "."+Package+".")
 			if names[name] {
-				f.TypeName = proto.String("." + Package + ".Policy_" + name)
+				f.TypeName = proto.String("." + Package + "." + prefix + name)
 			}
 		}
 	}
-	return strings.TrimSuffix(renderContract(file, "internal/message/payload.proto"), "\n"), nil
+	return strings.TrimSuffix(renderContract(file, "internal/message/payload.proto"), "\n")
 }

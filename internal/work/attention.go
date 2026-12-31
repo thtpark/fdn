@@ -400,7 +400,9 @@ func (e *Engine) acknowledgeReviewFeedback(ctx context.Context, j *local.Journal
 }
 
 func (e *Engine) research(ctx context.Context, c config.Worker, tasks []domain.Task, manual bool) (bool, error) {
-	if !slices.ContainsFunc(tasks, func(task domain.Task) bool { return task.Status == domain.Backlogged && !task.Repetitive }) {
+	if !slices.ContainsFunc(tasks, func(task domain.Task) bool {
+		return task.Status == domain.Backlogged && !task.Repetitive && len(task.PendingDependencies) == 0
+	}) {
 		return false, nil
 	}
 	var last int64
@@ -413,7 +415,7 @@ func (e *Engine) research(ctx context.Context, c config.Worker, tasks []domain.T
 		return false, nil
 	}
 	for _, task := range tasks {
-		if task.Status != domain.Backlogged || task.Repetitive {
+		if task.Status != domain.Backlogged || task.Repetitive || len(task.PendingDependencies) != 0 {
 			continue
 		}
 		launch, err := e.launch(ctx, "research", &task)

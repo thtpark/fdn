@@ -6,7 +6,27 @@ import (
 	"testing"
 
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/message/payloadschema"
 )
+
+func TestResponsibilityToolsContract(t *testing.T) {
+	s, err := payloadschema.ResponsibilityContract()
+	if err != nil || s != responsibilityContract || domain.Hash(s) != ResponsibilitySchemaSHA256() {
+		t.Fatal("stale responsibility tools extension", err)
+	}
+	for _, field := range []string{
+		`import "internal/message/payload.proto";`,
+		"List_String tools = 19;", "List_String tools = 13;",
+		"repeated Tools_Go_Responsibility items = 1;", "Tools_List_Go_Responsibility items = 1;",
+	} {
+		if !strings.Contains(s, field) {
+			t.Fatal("responsibility extension missing", field)
+		}
+	}
+	if strings.Contains(s, "message Go_Responsibility") || strings.Contains(payloadContract, "List_String tools = ") {
+		t.Fatal("tool names belong only in the versioned responsibility messages")
+	}
+}
 
 func TestResponsibilityPayloadPreservesDraftPresenceAndTaskLinks(t *testing.T) {
 	cmd := domain.Command{OperationID: "check.fixture", ExpectedRevision: math.MaxInt64}
@@ -32,6 +52,11 @@ func TestResponsibilityPayloadPreservesDraftPresenceAndTaskLinks(t *testing.T) {
 		IntervalMinutes: 30, Paused: true, Reason: "Waiting on a policy decision.",
 		Title: "Oversee changes", Instructions: "Flag updates to the launch criteria.",
 	})
+	roundTrip(t, domain.ResponsibilityRequest{
+		Command: cmd, OwnerID: "agent_fixture", ProjectID: "project_fixture",
+		Trigger: "tools", Tools: []string{"inventory", "health-report"}, IntervalMinutes: 15,
+		Title: "Review inventory", Instructions: "Flag unhealthy devices.",
+	})
 }
 
 func TestResponsibilityPayloadBoundedListAndDetail(t *testing.T) {
@@ -40,10 +65,13 @@ func TestResponsibilityPayloadBoundedListAndDetail(t *testing.T) {
 	item := domain.Responsibility{
 		ID: "responsibility_fixture", ProjectID: "project_fixture", OwnerID: "agent_current",
 		Title: strings.Repeat("t", 160), Instructions: strings.Repeat("i", 8192),
-		Trigger: "project", IntervalMinutes: 15, Revision: math.MaxInt64,
+		Trigger: "tools", IntervalMinutes: 15, Revision: math.MaxInt64,
 		LastCheckedAt: 1800000000, NextCheckAt: 1800000900,
 		LastOutcome: "attention", LastSummary: strings.Repeat("s", 4096),
 		LastTaskID: "task_fixture", Fingerprint: strings.Repeat("f", 64),
+	}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		item.Tools = append(item.Tools, strings.Repeat(name, 64))
 	}
 	for i := range 8 {
 		item.History = append(item.History, domain.ResponsibilityCheck{

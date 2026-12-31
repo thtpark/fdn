@@ -323,3 +323,167 @@ func TestResponsibilitySQL16Migration(t *testing.T) {
 		t.Fatal("a SQL15 binary opened SQL16 data")
 	}
 }
+
+func TestResponsibilityToolsAreNamesOnlyAndRevisionBound(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	task, unrelated := f.ready(t), f.ready(t)
+	req := responsibilityInput(f, task.ProjectID)
+	req.Trigger = "tools"
+	for _, names := range [][]string{nil, {}, {""}, {"a", "a"}, {"launch now"}, {"/bin/date"}, {"echo;exit"}, {"$(env)"}, {"A"}, {"1x"}, {"a\n"}, {strings.Repeat("a", 65)}, {"a", "b", "c", "d", "e"}} {
+		req.Tools, req.Command = names, op()
+		_, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+		assertCode(t, err, domain.Invalid)
+	}
+	req.Tools = []string{"inventory", "capacity-report", "x_1", strings.Repeat("a", 64)}
+	for _, trigger := range []string{"github", "tools", "project", "schedule"} {
+		req.Trigger, req.Command = trigger, op()
+		if trigger == "github" || trigger == "tools" {
+			req.Repository = "owner/repository"
+		} else {
+			req.Repository = ""
+		}
+		_, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+		assertCode(t, err, domain.Invalid)
+	}
+	req.Trigger, req.Command = "tools", op()
+	_, err := f.s.SetResponsibility(ctx, f.worker.ID, req)
+	assertCode(t, err, domain.Denied)
+	item, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+	if err != nil || len(item.Tools) != 4 || item.Tools[0] != "inventory" {
+		t.Fatal(item, err)
+	}
+	for _, fingerprint := range []string{"", "log content", strings.Repeat("A", 64)} {
+		report := responsibilityCheck(item, "attention")
+		report.Fingerprint = fingerprint
+		_, err := f.s.ReportResponsibility(ctx, f.worker.ID, item.ID, report)
+		assertCode(t, err, domain.Invalid)
+	}
+	report := responsibilityCheck(item, "attention")
+	report.TaskID, report.Fingerprint = unrelated.ID, domain.Hash("inventory")
+	_, err = f.s.ReportResponsibility(ctx, f.worker.ID, item.ID, report)
+	assertCode(t, err, domain.Invalid)
+	report.Command.OperationID, report.TaskID = op().OperationID, task.ID
+	_, err = f.s.ReportResponsibility(ctx, f.other.ID, item.ID, report)
+	assertCode(t, err, domain.Denied)
+	req.ID, req.Command, req.Tools = item.ID, op(), []string{"unrelated"}
+	req.ExpectedRevision = item.Revision
+	if _, err = f.s.SetResponsibility(ctx, f.founder.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.ReportResponsibility(ctx, f.worker.ID, item.ID, report)
+	assertCode(t, err, domain.Conflict)
+}
+
+func TestResponsibilityToolsReassignmentIsolatesPriorFindings(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	req := responsibilityInput(f, f.ready(t).ProjectID)
+	req.Trigger, req.Tools = "tools", []string{"inventory"}
+	item, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signal := domain.Hash("needs attention")
+	first := responsibilityCheck(item, "attention")
+	first.Fingerprint = signal
+	first.Draft = &domain.ResponsibilityDraft{Title: "Review inventory", Description: "Check capacity.", AcceptanceCriteria: "Report status."}
+	checked, err := f.s.ReportResponsibility(ctx, f.worker.ID, item.ID, first)
+	if err != nil || checked.LastTaskID == "" {
+		t.Fatal(checked, err)
+	}
+	replayed, err := f.s.ReportResponsibility(ctx, f.worker.ID, item.ID, first)
+	if err != nil || replayed.Revision != checked.Revision || replayed.LastTaskID != checked.LastTaskID {
+		t.Fatal("report replay", replayed, err)
+	}
+	req.ID, req.Command, req.Paused = item.ID, op(), true
+	req.ExpectedRevision = checked.Revision
+	paused, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+	if err != nil || paused.LastTaskID != checked.LastTaskID || len(paused.History) != 1 || paused.NextCheckAt != 0 {
+		t.Fatal("merely pausing lost the last check", paused, err)
+	}
+	req.OwnerID, req.Command, req.Paused = f.other.ID, op(), false
+	req.ExpectedRevision = paused.Revision
+	changed, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+	if err != nil || changed.LastTaskID != "" || changed.LastCheckedAt != 0 || changed.LastSummary != "" || changed.LastOutcome != "" || changed.Fingerprint != "" || len(changed.History) != 0 {
+		t.Fatal("new owner inherited findings", changed, err)
+	}
+	_, err = f.s.ReportResponsibility(ctx, f.worker.ID, item.ID, first)
+	assertCode(t, err, domain.Denied)
+	second := responsibilityCheck(changed, "attention")
+	second.Fingerprint = signal
+	second.Draft = &domain.ResponsibilityDraft{Title: "Review a separate inventory", Description: "Check stock.", AcceptanceCriteria: "Report stock."}
+	next, err := f.s.ReportResponsibility(ctx, f.other.ID, item.ID, second)
+	if err != nil || next.LastTaskID == "" || next.LastTaskID == checked.LastTaskID {
+		t.Fatal("another owner's draft was implicitly reused", next, err)
+	}
+	prior, err := f.s.Task(ctx, f.founder.ID, checked.LastTaskID)
+	if err != nil || prior.Status != domain.Draft || prior.AssigneeID != "" || prior.Readiness != nil || prior.CreatedBy != f.worker.ID {
+		t.Fatal("original draft lost or changed", prior, err)
+	}
+}
+
+func TestResponsibilityToolsBlockedInspectionBoundToToolSet(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	p := noteDelegate(t, f, f.ready(t).ProjectID)
+	req := responsibilityInput(f, p.ID)
+	req.OwnerID, req.Trigger, req.Tools = f.other.ID, "tools", []string{"inventory"}
+	block := func() string {
+		t.Helper()
+		r, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+		if err != nil || r.LastCheckedAt != 0 {
+			t.Fatal(r, err)
+		}
+		report := responsibilityCheck(r, "blocked")
+		report.Fingerprint = ""
+		checked, err := f.s.ReportResponsibility(ctx, f.other.ID, r.ID, report)
+		if err != nil || domain.FollowUpKey(p, checked, "forged") != "" {
+			t.Fatal(checked, err)
+		}
+		req.ID, req.Command = checked.ID, op()
+		req.ExpectedRevision = checked.Revision
+		return domain.FollowUpKey(p, checked, "")
+	}
+	first := block()
+	req.Tools = []string{"capacity"}
+	if second := block(); first == "" || second == "" || first == second {
+		t.Fatal("blocked observation reused across unrelated tool sets")
+	}
+	request := domain.TaskRequest{Command: op(), ProjectID: p.ID, ManagementKey: first}
+	request.ExpectedRevision = p.Revision
+	_, err := f.s.CreateTask(ctx, f.other.ID, request)
+	assertCode(t, err, domain.Conflict)
+}
+
+func TestResponsibilityToolsKeepIndependentFindingsSeparate(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	req := responsibilityInput(f, f.ready(t).ProjectID)
+	req.Trigger, req.Tools = "tools", []string{"inventory"}
+	item, err := f.s.SetResponsibility(ctx, f.founder.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	propose := func(subject, signal string) string {
+		t.Helper()
+		check := responsibilityCheck(item, "attention")
+		check.Fingerprint = domain.Hash(signal)
+		check.Draft = &domain.ResponsibilityDraft{Title: subject, Description: "Investigate this item.", AcceptanceCriteria: "Report the outcome."}
+		item, err = f.s.ReportResponsibility(ctx, f.worker.ID, item.ID, check)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(time.Hour)
+		return item.LastTaskID
+	}
+	a := propose("Shipment A", "delay A")
+	b := propose("Shipment B", "delay B")
+	if a == "" || b == "" || a == b || propose("Shipment A", "longer delay A") != a {
+		t.Fatal("unrelated findings shared a task or duplicated open work")
+	}
+	f.change(t, f.founder.ID, a, "status", func(change *domain.TaskChange) { change.Status = domain.CancelledStatus })
+	if propose("Shipment A", "delay A") != "" || propose("Shipment A", "longer delay A") != "" {
+		t.Fatal("unchanged observation revived a cancelled task")
+	}
+}

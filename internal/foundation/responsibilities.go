@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -119,17 +120,24 @@ func validateResponsibility(req domain.ResponsibilityRequest) error {
 	if req.IntervalMinutes < 5 || req.IntervalMinutes > 10080 {
 		return domain.Fail(domain.Invalid, "interval_minutes must be between 5 and 10080")
 	}
+	if req.Trigger != "tools" && len(req.Tools) != 0 {
+		return domain.Fail(domain.Invalid, "only a tools responsibility accepts tool names")
+	}
+	if req.Trigger != "github" && req.Repository != "" {
+		return domain.Fail(domain.Invalid, "only GitHub accepts a repository")
+	}
 	switch req.Trigger {
 	case "github":
 		if !githubRepository.MatchString(req.Repository) || strings.HasSuffix(req.Repository, "/.") || strings.HasSuffix(req.Repository, "/..") {
 			return domain.Fail(domain.Invalid, "GitHub requires a bounded owner/repository name")
 		}
-	case "project", "schedule":
-		if req.Repository != "" {
-			return domain.Fail(domain.Invalid, "only GitHub accepts a repository")
+	case "tools":
+		if err := domain.ValidateResponsibilityTools(req.Tools); err != nil {
+			return err
 		}
+	case "project", "schedule":
 	default:
-		return domain.Fail(domain.Invalid, "trigger must be project, github or schedule")
+		return domain.Fail(domain.Invalid, "trigger must be project, github, schedule or tools")
 	}
 	if strings.ContainsAny(req.Title, "\r\n") {
 		return domain.Fail(domain.Invalid, "title must fit on a single line")
@@ -195,9 +203,19 @@ func (s *Store) SetResponsibility(ctx context.Context, actor string, req domain.
 			if err := expect(item.Revision, req.ExpectedRevision); err != nil {
 				return item, err
 			}
+			// A different observation scope must not inherit private findings or
+			// reuse an unrelated pending draft. Keep actual tasks and audit records.
+			if (item.Trigger == "tools" || req.Trigger == "tools") &&
+				(item.OwnerID != owner.ID || item.Trigger != req.Trigger || item.Instructions != req.Instructions || !slices.Equal(item.Tools, req.Tools)) {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM responsibility_followups WHERE responsibility_id=?", item.ID); err != nil {
+					return item, err
+				}
+				item.LastCheckedAt, item.LastOutcome, item.LastSummary, item.LastTaskID, item.History = 0, "", "", "", nil
+			}
 		}
 		item.OwnerID, item.Title, item.Instructions = owner.ID, req.Title, req.Instructions
 		item.Trigger, item.Repository, item.IntervalMinutes = req.Trigger, req.Repository, req.IntervalMinutes
+		item.Tools = append([]string(nil), req.Tools...)
 		item.Paused, item.Fingerprint = req.Paused, ""
 		item.NextCheckAt = s.timestamp()
 		if req.Paused {
@@ -236,6 +254,9 @@ func (s *Store) ReportResponsibility(ctx context.Context, actor, id string, req 
 		if req.Outcome != "clear" && req.Outcome != "attention" && req.Outcome != "blocked" {
 			return item, domain.Fail(domain.Invalid, "outcome must be clear, attention or blocked")
 		}
+		if item.Trigger == "tools" && !(req.Outcome == "blocked" && req.Fingerprint == "") && !domain.ValidHash(req.Fingerprint) {
+			return item, domain.Fail(domain.Invalid, "a tool observation requires a valid fingerprint")
+		}
 		if (req.TaskID != "" && req.Draft != nil) || (req.Outcome != "attention" && (req.TaskID != "" || req.Draft != nil)) {
 			return item, domain.Fail(domain.Invalid, "only attention can link one task or propose a draft")
 		}
@@ -247,6 +268,9 @@ func (s *Store) ReportResponsibility(ctx context.Context, actor, id string, req 
 			}
 			if task.ProjectID != item.ProjectID {
 				return item, domain.Fail(domain.Invalid, "linked task must belong to this project")
+			}
+			if item.Trigger == "tools" && task.Status.Terminal() {
+				return item, domain.Fail(domain.Conflict, "the proposed follow-up is already closed")
 			}
 		} else if req.Draft != nil {
 			taskID, err = s.responsibilityDraft(ctx, tx, item, req.Fingerprint, *req.Draft)
@@ -264,8 +288,9 @@ func (s *Store) ReportResponsibility(ctx context.Context, actor, id string, req 
 }
 
 // The writer transaction serializes matching, creation, linkage and reporting.
-// Reuse a pending follow-up even when further evidence changes its fingerprint.
-// Once it closes the same observed condition cannot silently recreate it.
+// A reader can surface multiple independent subjects. Reuse an open proposal
+// for the same subject, without letting one draft swallow all later findings.
+// Older watches retain their original single pending follow-up behavior.
 func (s *Store) responsibilityDraft(ctx context.Context, tx *sql.Tx, item domain.Responsibility, fingerprint string, draft domain.ResponsibilityDraft) (string, error) {
 	task := domain.Task{
 		ID: domain.NewID("task"), ProjectID: item.ProjectID,
@@ -284,17 +309,28 @@ func (s *Store) responsibilityDraft(ctx context.Context, tx *sql.Tx, item domain
 	if fingerprint == "" {
 		fingerprint = domain.Hash(draft.Title + "\x00" + draft.Description + "\x00" + draft.AcceptanceCriteria)
 	}
-	var linked string
-	err := tx.QueryRowContext(ctx, `SELECT t.id FROM responsibility_followups f JOIN tasks t ON f.task_id=t.id
-      WHERE f.responsibility_id=? AND (f.fingerprint=? OR (t.archived=0 AND t.status NOT IN (?,?,?)))
-      ORDER BY f.fingerprint=? DESC LIMIT 1`,
-		item.ID, fingerprint, domain.Done, domain.WontDo, domain.CancelledStatus, fingerprint).Scan(&linked)
-	if !errors.Is(err, sql.ErrNoRows) {
+	var linked, previous string
+	var status domain.Status
+	err := tx.QueryRowContext(ctx, `SELECT t.id, t.status, f.fingerprint FROM responsibility_followups f JOIN tasks t ON f.task_id=t.id
+      WHERE f.responsibility_id=? AND (f.fingerprint=? OR (t.archived=0 AND t.status NOT IN (?,?,?)
+       AND (? <> 'tools' OR json_extract(t.data,'$.title')=?)))
+      ORDER BY f.fingerprint=? DESC, t.id LIMIT 1`,
+		item.ID, fingerprint, domain.Done, domain.WontDo, domain.CancelledStatus, item.Trigger, task.Title, fingerprint).Scan(&linked, &status, &previous)
+	if err == nil && item.Trigger == "tools" && status.Terminal() {
+		// Preserve the attention finding without pointing at a closed task.
+		return "", nil
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if err := s.saveTask(ctx, tx, &task, item.OwnerID, "responsibility-proposed", item.ID); err != nil {
+			return "", err
+		}
+		linked = task.ID
+	case err != nil || item.Trigger != "tools" || previous == fingerprint:
 		return linked, err
 	}
-	if err := s.saveTask(ctx, tx, &task, item.OwnerID, "responsibility-proposed", item.ID); err != nil {
-		return "", err
-	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO responsibility_followups(responsibility_id,fingerprint,task_id) VALUES(?,?,?)", item.ID, fingerprint, task.ID)
-	return task.ID, err
+	// Remember changed evidence that matched by subject, too. Replaying that
+	// exact condition after closure must not generate a replacement draft.
+	_, err = tx.ExecContext(ctx, "INSERT INTO responsibility_followups(responsibility_id,fingerprint,task_id) VALUES(?,?,?)", item.ID, fingerprint, linked)
+	return linked, err
 }

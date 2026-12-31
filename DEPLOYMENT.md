@@ -143,6 +143,88 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.98
+
+This release includes the responsibility readers and model preferences
+prepared for 0.3.97. You can upgrade directly from 0.3.96. Take a verified
+pre-upgrade backup and retain its recovery key. Upgrade the server first.
+SQL18 indexes direct task dependencies and outcome owners without changing
+existing task JSON. SQL17 binaries cannot open SQL18. Rollback requires
+restoring the matching pre-upgrade state with its compatible binaries.
+
+[Task coordination](COMMANDS.md#task-coordination) is opt-in. Existing tasks
+gain no owner, waits or notifications automatically. Project and task operations
+require the new `task_policy.proto` extension on both peers, including when
+upgrading from a 0.3.97 build. Update the CLI, identity proxy, service and
+embedded clients before using these operations. The S2 session handshake,
+maintenance and rollout operations and local SQL1 remain unchanged.
+
+Upgrade Foundation from 0.3.96 using the standard server-first rollout (the
+automatic server update in the Founder app or a
+[server-only plan](COMMANDS.md#let-workers-request-the-verified-release)). A
+0.3.96 server starts its own verified installation without waiting for workers
+to be idle or online, and AI workers with automatic updates enabled follow
+when idle after server verification. Servers still on 0.3.94 or 0.3.95 keep
+their existing drain-before-cutover behavior. Update the local Founder CLI and
+`agent-identity` as well.
+
+### Native extension compatibility and mixed-version limits
+
+0.3.98 includes the separately versioned `responsibility_tools.proto` extension for
+`GET /v1/responsibilities`, `GET /v1/responsibilities/{id}`,
+`POST /v1/responsibilities` and `POST /v1/responsibilities/{id}/report`. Both
+the identity proxy and server reject legacy or mismatched extension names
+before decoding. Upgrade the server, identity proxies (`agent-identity`),
+workers (`agent-service`), CLI (`agent-cli`) and clients using responsibility
+operations to matching 0.3.98 builds before assigning or reporting `tools`
+responsibilities; responsibility operations between mismatched versions are
+unavailable during the transition.
+
+This patch also carries the accepted post-0.3.96 `main` changes without
+altering the base S2 or rollout contracts:
+
+- **Saved Codex model suggestions** (`provider_catalog.proto` and updated
+  `task_policy.proto`): separates saved Codex `suggested_models` from
+  provider-authenticated `models` with Founder-only `allow_unverified_codex`
+  opt-in. Upgrade server, identity proxies, workers, CLI and clients together
+  before calling model-options, preference, project or task operations across
+  mismatched versions.
+- **Interactive login and worker/sharing fixes**: protected Codex login shows
+  the selected login method without echoing credentials, tool-disabled task
+  preparation and preflight tolerate oversized unused `checkpoint` fields, and
+  browser VNC attachment skips post-cancel sharing access checks after
+  cancellation.
+
+### Local reader prerequisites
+
+Existing standing responsibility assignments keep their current triggers and
+gain **no** reader access from upgrading. Upgrading neither installs nor
+enables any local reader and supplies no external credentials.
+
+Before Founder assigns a `tools` responsibility (one to four reader names),
+the worker operator must explicitly enable `allow_workspace_tools: true` and
+bind each named read-only program for that exact `project_id` and `owner_id`
+in `responsibility_tools` via `agent-cli config set` (the array replaces all
+bindings on that worker). Each executable must be a canonical absolute regular
+file outside worker state and writable workspaces, owned by the worker user or
+root without set-ID or group/world write bits, and return 1–8,192 bytes of
+stable UTF-8 output within 20 seconds under fixed arguments and a scrubbed
+environment. See [local reader configuration](COMMANDS.md#using-local-readers).
+
+### Remaining client updates and separate rollout
+
+Merging 0.3.98 on `main` prepares source. Publication of `v0.3.98` through
+the release branch and live host upgrades remain separate authorized steps.
+Client repositories need the corresponding transport updates.
+
+- **Web and Electron (`thtpark/fdn-ui-webapp`)**: update the bundled 0.3.98
+  CLI/core transport binaries for matching responsibility, provider-catalog and
+  task-policy extensions, and add UI controls for `tools` responsibilities
+  separately.
+- **Apple clients (`thtpark/fdn-ui-ios`, `thtpark/fdn-ui-macos`)**: rebuild
+  against the 0.3.98 embedded runtime (`mobile/capi`) for matching native
+  extension support, and add native UI controls separately.
+
 ## Upgrade to 0.3.96
 
 Use the automatic server update in the Founder app or the
@@ -391,6 +473,16 @@ Verify the installed identities, maintenance receivers, responsibility reads
 and prior modes. Rebuild embedded clients against the same contract.
 
 ## Responsibilities upgrade
+
+In 0.3.98, the `tools` trigger uses a separately versioned contract for listing,
+showing, setting and reporting responsibilities. This release also migrates
+the server to SQL18. Upgrade the server,
+identity proxies, workers and clients using those operations to matching
+builds before assigning readers. Responsibility operations between mismatched
+versions are unavailable during the transition. Existing assignments keep
+their triggers. No reader is installed or enabled by upgrading. See the
+[0.3.98 upgrade notes](#upgrade-to-0398) and
+[local reader configuration](COMMANDS.md#using-local-readers).
 
 0.3.86 adds SQL16 and changes the S2 payload fingerprint. Upgrading only
 the server first would disconnect 0.3.85 receivers before they can fetch

@@ -79,6 +79,10 @@ func operationName(pattern string) string {
 		"POST /v1/project-creation-grants", "POST /v1/projects/{id}/delegates",
 		"GET /v1/ownership", "GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/tasks", "POST /v1/tasks/{id}/change", "POST /v1/tasks/{id}/report":
 		return name + "." + message.TaskSchemaSHA256()
+	case "GET /v1/agents/{id}/model-options", "POST /v1/agents/{id}/model-options", "POST /v1/agents/{id}/preferences":
+		return name + "." + message.CatalogSchemaSHA256()
+	case "GET /v1/responsibilities", "GET /v1/responsibilities/{id}", "POST /v1/responsibilities", "POST /v1/responsibilities/{id}/report":
+		return name + "." + message.ResponsibilitySchemaSHA256()
 	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}", "POST /v1/upgrades/rollouts/{id}/recover":
 		return name + "." + message.RolloutSchemaSHA256()
 	}
@@ -116,7 +120,7 @@ func operationQueries(pattern string) map[string]bool {
 	case "GET /v1/announcements/audience":
 		names = []string{"scope", "project"}
 	case "GET /v1/tasks":
-		names = []string{"project", "assignee", "status", "include_archived", "limit", "cursor"}
+		names = []string{"project", "assignee", "owner", "depends_on", "status", "include_archived", "limit", "cursor"}
 	case "GET /v1/task-summary":
 		names = []string{"project", "assignee", "include_archived"}
 	case "GET /v1/events":

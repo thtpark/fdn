@@ -1,5 +1,29 @@
 package domain
 
+import (
+	"regexp"
+	"slices"
+)
+
+const MaxResponsibilityTools = 4
+const ResponsibilityToolNamePattern = `^[a-z][a-z0-9_-]{0,63}$`
+
+var responsibilityToolName = regexp.MustCompile(ResponsibilityToolNamePattern)
+
+// ValidateResponsibilityTools accepts only names. Executables, arguments and
+// resource permissions belong to the observing worker's private configuration.
+func ValidateResponsibilityTools(tools []string) error {
+	if len(tools) < 1 || len(tools) > MaxResponsibilityTools {
+		return Fail(Invalid, "a tools responsibility requires one to four tool names")
+	}
+	for i, name := range tools {
+		if !responsibilityToolName.MatchString(name) || slices.Contains(tools[:i], name) {
+			return Fail(Invalid, "tool names must be distinct and match [a-z][a-z0-9_-]{0,63}")
+		}
+	}
+	return nil
+}
+
 // Responsibility is a standing assignment. Checks can propose ordinary tasks,
 // never authorize a run, approve a change or override project policy.
 type Responsibility struct {
@@ -10,6 +34,7 @@ type Responsibility struct {
 	Instructions    string                `json:"instructions"`
 	Trigger         string                `json:"trigger"`
 	Repository      string                `json:"repository,omitempty"`
+	Tools           []string              `json:"tools,omitempty"`
 	IntervalMinutes int                   `json:"interval_minutes"`
 	Paused          bool                  `json:"paused"`
 	Revision        int64                 `json:"revision"`
@@ -33,16 +58,17 @@ type ResponsibilityCheck struct {
 
 type ResponsibilityRequest struct {
 	Command
-	ID              string `json:"id,omitempty"`
-	ProjectID       string `json:"project_id"`
-	OwnerID         string `json:"owner_id"`
-	Title           string `json:"title"`
-	Instructions    string `json:"instructions"`
-	Trigger         string `json:"trigger"`
-	Repository      string `json:"repository,omitempty"`
-	IntervalMinutes int    `json:"interval_minutes"`
-	Paused          bool   `json:"paused"`
-	Reason          string `json:"reason,omitempty"`
+	ID              string   `json:"id,omitempty"`
+	ProjectID       string   `json:"project_id"`
+	OwnerID         string   `json:"owner_id"`
+	Title           string   `json:"title"`
+	Instructions    string   `json:"instructions"`
+	Trigger         string   `json:"trigger"`
+	Repository      string   `json:"repository,omitempty"`
+	Tools           []string `json:"tools,omitempty"`
+	IntervalMinutes int      `json:"interval_minutes"`
+	Paused          bool     `json:"paused"`
+	Reason          string   `json:"reason,omitempty"`
 }
 
 type ResponsibilityReport struct {

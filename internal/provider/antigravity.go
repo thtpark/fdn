@@ -772,7 +772,7 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 		if strings.TrimSpace(candidate) == "" {
 			continue
 		}
-		decoded, canonical, decodeErr := decodeAntigravityReply(candidate)
+		decoded, canonical, decodeErr := inv.decodeAntigravityReply(candidate)
 		if decodeErr == nil {
 			reply, data = decoded, canonical
 			validationErr = nil
@@ -791,7 +791,7 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 	return reply, secure.Create(filepath.Join(directory, "reply.json"), data)
 }
 
-func decodeAntigravityReply(raw string) (Reply, []byte, error) {
+func (inv Invocation) decodeAntigravityReply(raw string) (Reply, []byte, error) {
 	const maxReplyBytes = 256 << 10
 	var zero Reply
 	trimmed := strings.TrimSpace(raw)
@@ -807,7 +807,7 @@ func decodeAntigravityReply(raw string) (Reply, []byte, error) {
 		if err := config.Decode([]byte(candidate), &reply); err != nil {
 			return zero, nil, false, nil
 		}
-		if err := reply.Validate(); err != nil {
+		if err := inv.validateReply(&reply); err != nil {
 			return zero, nil, true, WithFailureStage(StageReplyInvalid, err)
 		}
 		return reply, []byte(candidate), true, nil

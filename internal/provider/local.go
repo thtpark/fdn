@@ -637,7 +637,11 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 			},
 		}
 	}
-	if phase == "responsibility" {
+	if phase == "responsibility" && !coding && !isConversation {
+		props["read_tools"] = map[string]any{
+			"type": "array", "minItems": 1, "maxItems": domain.MaxResponsibilityTools, "uniqueItems": true,
+			"items": map[string]any{"type": "string", "pattern": domain.ResponsibilityToolNamePattern},
+		}
 		props["follow_up"] = map[string]any{
 			"type": []string{"object", "null"}, "additionalProperties": false,
 			"properties": map[string]any{
@@ -662,6 +666,7 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 			"properties": map[string]any{
 				"decision":    map[string]any{"type": "string", "enum": []string{"accept", "defer", "decline"}},
 				"assignee_id": map[string]any{"type": "string"},
+				"depends_on":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": domain.MaxTaskDependencies},
 				"priority":    map[string]any{"type": "integer", "minimum": 1, "maximum": 4},
 				"importance":  map[string]any{"type": "integer", "minimum": 1, "maximum": 3},
 			},
@@ -1178,7 +1183,7 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 	if err := config.Decode(data, &reply); err != nil {
 		return reply, domain.Fail(domain.Provider, "local model did not return the required structured reply")
 	}
-	if err := reply.Validate(); err != nil {
+	if err := inv.validateReply(&reply); err != nil {
 		return reply, err
 	}
 	if err := secure.Create(filepath.Join(directory, "reply.json"), data); err != nil {

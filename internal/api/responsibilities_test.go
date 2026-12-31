@@ -4,10 +4,46 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/message"
 )
+
+func TestResponsibilityOperationsRequireMatchingContract(t *testing.T) {
+	ctx := t.Context()
+	f := newAuthenticationAPIFixture(t)
+	f.server.health.close()
+	client := messageFixtureClient(t, f.server, f.delegate.ID)
+	session, err := client.MessageSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []string{"GET /v1/responsibilities", "GET /v1/responsibilities/{id}", "POST /v1/responsibilities", "POST /v1/responsibilities/{id}/report"} {
+		name := operationName(pattern)
+		base, ok := strings.CutSuffix(name, "."+message.ResponsibilitySchemaSHA256())
+		if !ok {
+			t.Fatal("unversioned responsibility operation", name)
+		}
+		for _, old := range []string{base, base + "." + domain.Hash("stale")} {
+			request := message.Request{Operation: old, Payload: []byte{0xff}}
+			if err := ValidateOrdinaryMessage(request); err == nil || domain.AsFault(err).Code != domain.Denied {
+				t.Fatal("unexpected contract passed ingress", old, err)
+			}
+			if _, err := client.Message(ctx, request); err == nil || domain.AsFault(err).Code != domain.Denied {
+				t.Fatal("unexpected contract reached server decoding", old, err)
+			}
+		}
+	}
+	if _, err := Call[domain.Page[domain.Task]](ctx, client, http.MethodGet, "/v1/tasks?assignee="+f.delegate.ID, nil); err != nil {
+		t.Fatal("unrelated work stopped after a responsibility contract mismatch", err)
+	}
+	if current, err := client.MessageSession(ctx); err != nil || current != session {
+		t.Fatal("a responsibility contract mismatch lost the worker session", err)
+	}
+}
 
 func TestResponsibilityBinaryAPIPreservesOwnershipAndCheckHistory(t *testing.T) {
 	f := newAuthenticationAPIFixture(t)
@@ -56,6 +92,20 @@ func TestResponsibilityBinaryAPIPreservesOwnershipAndCheckHistory(t *testing.T) 
 	if err != nil || !paused.Paused || paused.NextCheckAt != 0 || paused.Revision <= shown.Revision {
 		t.Fatal("Founder pause was lost", paused, err)
 	}
+	req.OperationID, req.ExpectedRevision, req.Paused = "responsibility-tools", paused.Revision, false
+	req.Trigger, req.Tools = "tools", []string{"inventory", "capacity-report"}
+	changed, err := Call[domain.Responsibility](ctx, founder, http.MethodPost, base, req)
+	if err != nil || changed.Trigger != req.Trigger || !slices.Equal(changed.Tools, req.Tools) || changed.LastCheckedAt != 0 {
+		t.Fatal("switch to named observations", changed, err)
+	}
+	shown, err = Call[domain.Responsibility](ctx, owner, http.MethodGet, path, nil)
+	if err != nil || !slices.Equal(shown.Tools, req.Tools) {
+		t.Fatal("owner did not receive the named observations", shown, err)
+	}
+	req.OperationID, req.ExpectedRevision, req.Tools = "legacy-edit", changed.Revision, nil
+	if _, err = Call[domain.Responsibility](ctx, founder, http.MethodPost, base, req); err == nil || domain.AsFault(err).Code != domain.Invalid {
+		t.Fatal("lost tool names accepted on edit", err)
+	}
 }
 
 func TestResponsibilityRoutesRejectAmbiguousSelectorsAndForgedState(t *testing.T) {
@@ -72,8 +122,12 @@ func TestResponsibilityRoutesRejectAmbiguousSelectorsAndForgedState(t *testing.T
 			t.Fatal("JSON read accepted invalid selectors", path, envelope)
 		}
 	}
-	for _, field := range []string{"last_outcome", "history", "next_check_at", "revision", "founder"} {
-		body := map[string]any{"operation_id": domain.NewID("op"), field: "forged"}
+	for _, field := range []string{"last_outcome", "history", "next_check_at", "revision", "founder", "executable", "arguments", "responsibility_tools"} {
+		body := map[string]any{
+			"operation_id": domain.NewID("op"), "project_id": f.project.ID, "owner_id": f.delegate.ID,
+			"title": "Check inventory", "instructions": "Flag capacity shortages.",
+			"trigger": "tools", "tools": []string{"inventory"}, "interval_minutes": 30, field: "forged",
+		}
 		if envelope, code := f.request(t, f.founder, http.MethodPost, base, body); code != http.StatusBadRequest || envelope.OK {
 			t.Fatal("accepted forged responsibility state", field, envelope)
 		}

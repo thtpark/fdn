@@ -33,6 +33,11 @@ func (e *Engine) refreshModelContext(ctx context.Context, launch *Launch) error 
 	}
 	if found && catalog.ObservedAt > 0 && e.Now().Unix() >= catalog.ObservedAt &&
 		e.Now().Unix()-catalog.ObservedAt <= domain.ProviderCatalogFreshSeconds {
+		// Only the Founder can opt into a saved Codex login. These suggestions
+		// must not appear in an agent's authenticated_model_options prompt.
+		for i := range catalog.Providers {
+			catalog.Providers[i].SuggestedModels = nil
+		}
 		launch.ModelOptions = &catalog
 	}
 	return nil

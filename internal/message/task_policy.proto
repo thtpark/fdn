@@ -14,6 +14,17 @@ message Policy_Go_GrantRequest {
   Bool verification_only = 5;
 }
 
+message Policy_Go_ListQuery {
+  String project_id = 1;
+  String assignee_id = 2;
+  String status = 3;
+  Bool include_archived = 4;
+  Signed limit = 5;
+  String cursor = 6;
+  String owner_id = 7;
+  String depends_on = 8;
+}
+
 message Policy_Go_Project {
   String id = 1;
   String name = 2;
@@ -25,6 +36,12 @@ message Policy_Go_Project {
   Bool archived = 8;
   Signed created_at = 9;
   List_String verifiers = 10;
+}
+
+message Policy_Go_ProviderCatalogBinding {
+  String binding_id = 1;
+  Signed generation = 2;
+  Bool allow_unverified_codex = 3;
 }
 
 message Policy_Go_ReportOutcome {
@@ -87,6 +104,11 @@ message Policy_Go_Task {
   Bool skip_verification = 50;
   String management_key = 51;
   String management_subject = 52;
+  Policy_Go_TaskCoordination coordination = 53;
+  List_String pending_dependencies = 54;
+  Signed coordination_since = 55;
+  Signed escalated_at = 56;
+  Signed dependency_revision = 57;
 }
 
 message Policy_Go_TaskChange {
@@ -116,7 +138,7 @@ message Policy_Go_TaskChange {
   Go_Waiting waiting = 24;
   Bool stopped_acknowledged = 25;
   List_String attachment_ids = 26;
-  Go_ProviderCatalogBinding catalog = 27;
+  Policy_Go_ProviderCatalogBinding catalog = 27;
   Go_TaskSource source = 28;
   List_String input_file_ids = 29;
   List_String publication_version_ids = 30;
@@ -125,6 +147,14 @@ message Policy_Go_TaskChange {
   Signed project_epoch = 33;
   Bool external_effects_inspected = 34;
   Bool skip_verification = 35;
+  Policy_Go_TaskCoordination coordination = 36;
+}
+
+message Policy_Go_TaskCoordination {
+  String owner_id = 1;
+  List_String depends_on = 2;
+  Signed escalate_after_minutes = 3;
+  String escalate_to = 4;
 }
 
 message Policy_Go_TaskRequest {
@@ -150,6 +180,7 @@ message Policy_Go_TaskRequest {
   String management_key = 20;
   String management_subject = 21;
   List_String management_evidence = 22;
+  Policy_Go_TaskCoordination coordination = 23;
 }
 
 message Policy_List_Go_Project {
