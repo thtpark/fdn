@@ -24,9 +24,14 @@ type delegateQueueFixture struct {
 
 func newDelegateQueue(t *testing.T) *delegateQueueFixture {
 	t.Helper()
+	return newDelegateQueueWithClock(t, nil)
+}
+
+func newDelegateQueueWithClock(t *testing.T, clock func() time.Time) *delegateQueueFixture {
+	t.Helper()
 	ctx := t.Context()
-	store, founder, lead, worker, makeEngine := newDelegateFixture(t)
-	at := time.Now().Unix()
+	store, founder, lead, worker, makeEngine := newDelegateFixtureWithClock(t, clock)
+	at := store.NowUnix()
 	if _, err := store.HeartbeatWithHealth(ctx, worker.ID, &domain.WorkerHealth{
 		Version: domain.WorkerHealthVersion, Sequence: 1, ObservedAt: at, Mode: "ai", Provider: "codex", PreferredProvider: "codex",
 		Phase: "idle", PhaseStartedAt: at, Authentication: "authenticated", AuthenticationObservedAt: at, Problems: []domain.HealthProblem{},
