@@ -29,6 +29,7 @@ type operationRequest struct {
 	ContentLength    int64
 	TransferEncoding []string
 	target           string
+	fieldLimits      message.FieldLimits
 }
 
 func (r *operationRequest) Context() context.Context { return r.ctx }
@@ -50,10 +51,12 @@ type messageOperation struct {
 	pattern      string
 	encode       func(any) ([]byte, error)
 	resultJSON   func([]byte) (json.RawMessage, error)
-	fromJSON     func(json.RawMessage) ([]byte, error)
+	fromJSON     func(json.RawMessage, message.FieldLimits) ([]byte, error)
 	handle       func(*operationRequest, domain.Agent, []byte) ([]byte, error)
 	inputType    reflect.Type
 	queryAllowed map[string]bool
+	fieldLimits  message.FieldLimits
+	inboundOnly  bool
 	calls        atomic.Uint64
 }
 
@@ -93,6 +96,10 @@ func operationQueries(pattern string) map[string]bool {
 	allowed := map[string]bool{}
 	var names []string
 	switch pattern {
+	case "GET /v1/history":
+		names = []string{"from", "to"}
+	case "GET /v1/protocol":
+		names = []string{"profile"}
 	case "GET /v1/files":
 		names = []string{"cursor", "limit", "include_deleted"}
 	case "GET /v1/files/{id}/chunks":
@@ -191,12 +198,12 @@ func operationResultJSON[R any](data []byte) (json.RawMessage, error) {
 	return json.Marshal(result)
 }
 
-func operationResultFromJSON[R any](data json.RawMessage) ([]byte, error) {
+func operationResultFromJSON[R any](data json.RawMessage, limits message.FieldLimits) ([]byte, error) {
 	var result R
 	if err := json.Unmarshal(data, &result); err != nil {
 		return nil, err
 	}
-	return message.MarshalPayload(result)
+	return limits.MarshalPayload(result)
 }
 
 func registerQuery[R any](s *Server, pattern string, call func(*operationRequest, domain.Agent) (R, error)) {
@@ -216,7 +223,7 @@ func registerQuery[R any](s *Server, pattern string, call func(*operationRequest
 		if err != nil {
 			return nil, err
 		}
-		return message.MarshalPayload(result)
+		return r.fieldLimits.MarshalPayload(result)
 	}
 	s.addMessageOperation(spec)
 }
@@ -231,19 +238,25 @@ func registerCommand[Q any, R any](s *Server, pattern string, call func(*operati
 			return nil, domain.Fail(domain.Invalid, "command exceeds its input limit")
 		}
 		var input Q
-		if err := message.UnmarshalPayload(data, &input); err != nil {
+		if err := r.fieldLimits.UnmarshalPayload(data, &input); err != nil {
 			return nil, err
 		}
 		result, err := call(r, actor, input)
 		if err != nil {
 			return nil, err
 		}
-		return message.MarshalPayload(result)
+		return r.fieldLimits.MarshalPayload(result)
 	}
 	s.addMessageOperation(spec)
 }
 
 func (s *Server) addMessageOperation(spec *messageOperation) {
+	s.storeMessageOperation(spec)
+	registerLegacyTaskOperations(s, spec)
+	registerCompatibilityOperations(s, spec)
+}
+
+func (s *Server) storeMessageOperation(spec *messageOperation) {
 	if s.operations == nil {
 		s.operations = map[string]*messageOperation{}
 	}
@@ -295,7 +308,7 @@ func resolveOperation(method, path string) (*messageOperation, message.Request, 
 		return nil, message.Request{}, domain.Fail(domain.Invalid, "malformed query arguments")
 	}
 	for _, spec := range messageCatalog() {
-		if spec.method != method {
+		if spec.method != method || spec.inboundOnly {
 			continue
 		}
 		_, pattern, _ := strings.Cut(spec.pattern, " ")
@@ -347,7 +360,7 @@ func validateMessageRequest(request message.Request, spec *messageOperation) (*o
 		}
 		query.Set(name, value)
 	}
-	return &operationRequest{URL: &url.URL{RawQuery: query.Encode()}, target: request.Target}, nil
+	return &operationRequest{URL: &url.URL{RawQuery: query.Encode()}, target: request.Target, fieldLimits: spec.fieldLimits}, nil
 }
 
 func (s *Server) callMessage(ctx context.Context, actor domain.Agent, request message.Request) ([]byte, error) {
@@ -358,6 +371,11 @@ func (s *Server) callMessage(ctx context.Context, actor domain.Agent, request me
 	r, err := validateMessageRequest(request, spec)
 	if err != nil {
 		return nil, err
+	}
+	if base := message.LegacyBase(ctx); base != 0 {
+		if err := restrictLegacyBase(r, base, request.Operation); err != nil {
+			return nil, err
+		}
 	}
 	r.ctx, r.ContentLength = ctx, int64(len(request.Payload))
 	spec.calls.Add(1)
@@ -403,7 +421,7 @@ func (s *Server) ServeTrustedMessages(ctx context.Context, conn net.Conn, actorI
 	}
 	relays := newRelayPeer(s, ctx, actor)
 	defer relays.close()
-	session, err := message.NewSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
+	session, err := message.AcceptSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
 		if strings.HasPrefix(request.Operation, "relay.") {
 			return relays.call(call, request)
 		}
@@ -455,7 +473,7 @@ func (s *Server) ServeMessageConnection(ctx context.Context, conn net.Conn, purp
 	defer cancel()
 	relays := s.newOwnerBoundRelayPeer(ctx, foundation.WithIdentityFence(owner, identity), actor, identity)
 	defer relays.close()
-	session, err := message.NewSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
+	session, err := message.AcceptSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
 		if strings.HasPrefix(request.Operation, "relay.") {
 			return relays.call(call, request)
 		}
@@ -811,5 +829,5 @@ func EncodeMessageResult(request message.Request, result json.RawMessage) ([]byt
 	if !ok {
 		return nil, domain.Fail(domain.NotFound, "unknown message operation")
 	}
-	return spec.fromJSON(result)
+	return spec.fromJSON(result, spec.fieldLimits)
 }

@@ -537,3 +537,24 @@ Local scenarios use disposable files, real Git and deterministic native/provider
 fixtures. They do not certify live provider quality, privileged Linux/macOS
 services, multi-UID host isolation, a production restore, notarization,
 hardware attestation or a 1,000-agent fleet.
+
+## Worker migration programs
+
+When no reviewed conversion covers a needed format, record one repair task in
+the owning project. Give the agent synthetic metadata and an independently
+specified expected result. Check the shared proposals before writing a new
+one. The agent can author, infer, rehearse and share a candidate using the
+[converter commands](COMMANDS.md#rehearse-and-share-a-converter). A proposal
+has an immutable version and a digest. Its author cannot promote that proposal
+to a trusted converter by publishing it.
+
+Use ordinary reviewed source and build tasks to admit a converter into
+the destination package. The destination may ship the reviewed program or generate it locally from
+a release-owned synthetic example. In either case, bind the exact program
+digest, an explicit
+`metadata:` key, complete forward path and independent checks for each
+step. Include failure, retry, skipped-version and existing-value tests.
+Only the trusted state opener applies approved programs, within the local
+schema transaction. The language has no file, SQL, credential, shell or
+network operations. The installer never interprets a publication as code.
+For changes outside that language, use the normal reviewed software process.

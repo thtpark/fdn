@@ -35,6 +35,7 @@ type app struct {
 }
 
 var AgentCommands = []string{
+	"protocol", "migration test", "migration publish", "migration list", "migration reuse",
 	"repository create", "repository list", "repository show", "repository link", "repository bundle", "repository remote", "repository push", "repository merge", "repository upstream", "repository sync",
 	"software register", "software list", "software show", "software observe", "software inventory", "software bind-consumer", "software consumers",
 	"software preflight", "software control", "software plan", "software apply", "software status", "software deployment", "software maintenance",
@@ -68,7 +69,7 @@ var AgentCommands = []string{
 
 var FoundationCommands = []string{"init", "serve", "doctor", "gateway", "accounts serve", "recover-founder", "tls-renew", "backup-key", "backup", "restore", "retention status", "retention prune", "service plan", "service install", "upgrade-helper", "request-worker", "software-helper", "software-worker"}
 var ServiceCommands = []string{"serve", "status", "upgrade-helper", "restart-helper", "request-worker", "software-helper", "software-worker", "software-recover"}
-var GuideCommands = []string{"guide list", "guide show", "guide install"}
+var GuideCommands = []string{"history", "guide list", "guide show", "guide install"}
 var AutonomyCommands = []string{"agent show", "agent mode", "agent request-sign-in", "assistance request", "assistance grant", "assistance list", "assistance show", "assistance revoke", "assistance open", "assistance status"}
 
 func RunAgent(ctx context.Context, args []string, in io.Reader, out, diagnostic io.Writer) int {
@@ -140,6 +141,18 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			}
 			usage := "see README command reference; JSON changes require a reason and current generations"
 			switch key {
+			case "history":
+				usage = "history [--from VERSION] [--to VERSION] [--server]. Changes after the starting version through the target, with migration guidance. Defaults to the embedded offline timeline. Only agent-cli accepts --server."
+			case "protocol":
+				usage = "protocol [--profile foundation-1|query.tasks.v1,query.projects.v1]. Discover capabilities, replacements and retirement warnings on the enrolled Foundation server."
+			case "migration publish":
+				usage = "migration publish --input FILE  Rehearse and propose a converter in the team-readable Foundation project. Publishes the program including default literals. Use synthetic nonsecret data only. Never approves or installs it."
+			case "migration list":
+				usage = "migration list [--cursor CURSOR --limit N]  List converter proposals by immutable version. Follow next_cursor even on a filtered empty page."
+			case "migration reuse":
+				usage = "migration reuse VERSION_ID --input FILE  Rehearse an exact published converter against independent fixture and expected data of the same formats."
+			case "migration test":
+				usage = "migration test --input FILE or -  Rehearse an agent-authored converter on bounded sample records or infer a program from fixture and expected. Never writes live data."
 			case "provider login":
 				usage = "provider login --provider NAME [--openai-api-key | --gemini-api-key | --oauth | --clear-api-key]. For Codex choose device sign-in or, when supported, OpenAI API key. --openai-api-key opens the hidden prompt directly. Use a human terminal. Never put a key in arguments, JSON or chat."
 			case "workspace timeout":
@@ -282,7 +295,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			return a.emit(map[string]any{"command": key, "usage": usage}, nil)
 		}
 	}
-	if a.configFile == "" && tail[0] != "guide" {
+	if a.configFile == "" && !slices.Contains([]string{"guide", "history", "migration"}, tail[0]) {
 		return a.emit(nil, errors.Join(domain.Fail(domain.Prerequisite, "default configuration unavailable; specify --config"), homeErr))
 	}
 	longRunning := tail[0] == "observe" || tail[0] == "serve" || tail[0] == "gateway" || tail[0] == "upgrade-helper" || tail[0] == "restart-helper" || tail[0] == "request-worker" || tail[0] == "software-helper" || tail[0] == "software-worker" || tail[0] == "software-recover" ||
@@ -304,6 +317,18 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 		defer cancel()
 	}
 	var value any
+	if tail[0] == "history" {
+		value, err = a.history(ctx, role, tail[1:])
+		return a.emit(value, err)
+	}
+	if role == "agent" && tail[0] == "protocol" {
+		value, err = a.protocol(ctx, tail[1:])
+		return a.emit(value, err)
+	}
+	if role == "agent" && tail[0] == "migration" && len(tail) > 1 && tail[1] == "test" {
+		value, err = a.migration(tail[1:])
+		return a.emit(value, err)
+	}
 	if tail[0] == "guide" {
 		value, err = a.guide(ctx, tail[1:])
 		return a.emit(value, err)

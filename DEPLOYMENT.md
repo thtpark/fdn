@@ -143,6 +143,30 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.99
+
+Prepare a verified recovery copy of the current installation and its
+matching state. Follow the existing server-first approval process with
+automatic workers enabled. The server stays on SQL18 and agents on SQL1.
+From 0.3.96 the destination also performs the SQL18 migration described
+below. The approving Founder authorizes the current verified release.
+A release entry or a shared converter gives no installation authority.
+
+Older S2 clients from the reviewed 0.3.84, 0.3.86 and 0.3.87 base families can
+reconnect for common operations. Active identities and current transport
+credentials are still required. A 0.3.96 worker with a pending result should
+replay that exact operation. Confirm the server receipt and empty pending
+queue before the worker claims its update. Never clear the queue or generate
+a second result. Authorizing a direct jump requires the supervised receiver
+introduced in 0.3.94 or a one-time installation of compatible supervision.
+Unrecognized base protocols still need a compatible installation.
+
+The receiver checks the approved package and available state, preserves its
+cold backup and verifies the installed binaries and offline worker state
+before starting services. A failed conversion rolls back the SQLite
+transaction. A later activation failure may require restoration of matching
+state and binaries. Preserve all original evidence for recovery.
+
 ## Upgrade to 0.3.98
 
 This release includes the responsibility readers and model preferences

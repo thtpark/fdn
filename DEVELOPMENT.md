@@ -431,6 +431,23 @@ errors, credentials, process arguments and workspace paths out of safe results.
 
 ## Schema and compatibility changes
 
+Every release adds a grounded entry to `internal/history/catalog.go`. Keep
+source milestones separate from published versions. New applications use
+the same timeline, the immutable discovery profile and independent operation
+versions. Document incompatible behavior, its successor and the migration
+in `internal/evolution` before removing it in the following release.
+Keep retired notices available to returning clients. Preserve the bootstrap,
+the authentication boundary and result settlement independently of task
+features. Add a new schema file and operation for incompatible payloads.
+
+Run `bash scripts/test-historical-clients.sh` after the static suite with
+complete Git history. This CI check runs pinned previous native clients
+against an authenticated in-memory server, including stale revisions,
+report rejection, exact replay and newer task metadata. Add the outgoing
+release to the matrix when its contract changes. Keep the old probes.
+A successful fixture does not certify a deployed network or an Apple device.
+
+
 Founder-only runtime reset reuses protected agent operations and the existing
 reason-only wire envelope. Keep current key generations/expiry, joined owned
 work and session cancellation, one-slot admission, exact replay and retained
@@ -450,7 +467,7 @@ resources untouched. An `operator-required` result is not a successful reset.
 Server, local-worker and guidance formats have separate responsibilities.
 `PRAGMA user_version` tracks each SQLite schema. The current API/schema contract
 version is **2**; native message protocol is **2**, server SQLite migration is
-**17**, local SQLite remains **1**, and the locked payload schema is verified
+**18**, local SQLite remains **1**, and the locked payload schema is verified
 with `go run ./tools/protocol --check`. Existing SQL5 is the server-state floor;
 SQL5 databases upgrade transactionally, while a SQL5 binary cannot open a SQL6
 database and a SQL6 binary cannot open SQL7. SQL6 adds notes, SQL7 adds Founder

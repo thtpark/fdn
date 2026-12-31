@@ -70,21 +70,29 @@ func NewNative(policy Policy) *Native {
 	return native
 }
 
-func (n *Native) ProcessSourceChanged(ctx context.Context, version, commit string) (bool, error) {
+func (n *Native) installedPackage(ctx context.Context) (string, string, error) {
 	installedVersion, installedCommit, err := n.installed(ctx)
 	if err != nil {
-		return false, err
+		return "", "", err
 	}
 	if n.Policy.Role == "agent" {
 		// The agent CLI is the inventory authority, but the supervisor starts
 		// agent-service. Never yield on a partially replaced package.
 		var service struct{ Version, Commit string }
 		if err := n.jsonCommand(ctx, filepath.Join(n.Policy.BinaryDir, "agent-service"), []string{"--version"}, true, &service); err != nil {
-			return false, err
+			return "", "", err
 		}
 		if service.Version != installedVersion || service.Commit != installedCommit {
-			return false, domain.Fail(domain.Conflict, "installed CLI and supervised agent service do not yet match")
+			return "", "", domain.Fail(domain.Conflict, "installed CLI and supervised agent service do not yet match")
 		}
+	}
+	return installedVersion, installedCommit, nil
+}
+
+func (n *Native) ProcessSourceChanged(ctx context.Context, version, commit string) (bool, error) {
+	installedVersion, installedCommit, err := n.installedPackage(ctx)
+	if err != nil {
+		return false, err
 	}
 	order, err := CompareVersion(installedVersion, version)
 	if err != nil {
@@ -497,6 +505,7 @@ const (
 	observeForInstall workerObservation = iota
 	observeForRetention
 	observeForClaim
+	observeForMigration
 )
 
 func (n *Native) observeWorker(ctx context.Context, purpose workerObservation) (string, bool, error) {
@@ -504,7 +513,7 @@ func (n *Native) observeWorker(ctx context.Context, purpose workerObservation) (
 		return "", true, nil
 	}
 	var result struct {
-		Running bool              `json:"daemon_running"`
+		Running *bool             `json:"daemon_running"`
 		Pending []json.RawMessage `json:"pending_invocations"`
 		Fence   json.RawMessage   `json:"session_fence"`
 		Work    struct {
@@ -521,10 +530,13 @@ func (n *Native) observeWorker(ctx context.Context, purpose workerObservation) (
 	}
 	// The runner must be available to observe the temporary pause. Never
 	// claim on behalf of a stopped worker with stale AI configuration.
-	if purpose == observeForClaim && (!result.Running || result.Work.Mode != "ai" || len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
+	if purpose == observeForClaim && (result.Running == nil || !*result.Running || result.Work.Mode != "ai" || len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
 		return "", false, nil
 	}
-	requirePause := purpose == observeForInstall
+	if purpose == observeForMigration && (result.Running == nil || *result.Running) {
+		return "", false, domain.Fail(domain.Conflict, "worker shutdown is unconfirmed during migration verification")
+	}
+	requirePause := purpose == observeForInstall || purpose == observeForMigration
 	if requirePause && (len(result.Pending) != 0 || *result.Work.PendingReports != 0) {
 		return "", false, domain.Fail(domain.Prerequisite, "worker must be paused with no pending invocation/report; existing fences are preserved, never cleared")
 	}
@@ -1192,6 +1204,11 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 			return reply, err
 		}
 	}
+	if p.Role == "agent" {
+		if err := n.verifyWorkerJump(ctx, job); err != nil {
+			return reply, err
+		}
+	}
 	if err := workLock.Close(); err != nil {
 		return reply, err
 	}
@@ -1213,6 +1230,30 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		}
 	}
 	return reply, nil
+}
+
+// verifyWorkerJump runs after the signed package switch and encrypted backup
+// verification, under the application lock with both services stopped. The
+// destination CLI opens worker state offline under its existing OS account.
+// Its transaction applies the entire local format history. Never launch the
+// runner on partial state, retry the installer or clear a retained report.
+func (n *Native) verifyWorkerJump(ctx context.Context, job nativeJob) error {
+	release := job.Permit.Proposal.Release
+	version, commit, err := n.installedPackage(ctx)
+	if err != nil {
+		return err
+	}
+	if version != release.Version || commit != release.Commit {
+		return domain.Fail(domain.Conflict, "worker package differs from the authorized destination before state migration")
+	}
+	fence, _, err := n.observeWorker(ctx, observeForMigration)
+	if err != nil {
+		return err
+	}
+	if fence != job.Fence {
+		return domain.Fail(domain.Conflict, "worker state migration changed the retained session fence")
+	}
+	return nil
 }
 
 func (n *Native) verifyActivation(ctx context.Context, job nativeJob) (domain.UpgradeNativeReply, error) {

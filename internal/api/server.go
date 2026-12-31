@@ -231,6 +231,7 @@ func queryLimit(r *operationRequest) (int, error) {
 }
 
 func (s *Server) routes() {
+	s.evolutionRoutes()
 	read(s, "GET /v1/notes", func(r *operationRequest, a domain.Agent) (domain.Note, error) {
 		return s.Store.Note(r.Context(), a.ID, r.URL.Query().Get("scope"), r.URL.Query().Get("target"))
 	})

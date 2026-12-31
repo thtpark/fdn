@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/thtpark/fdn/internal/database"
 	"github.com/thtpark/fdn/internal/domain"
 )
 
@@ -32,7 +31,7 @@ func Open(ctx context.Context, root string) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := database.Open(ctx, filepath.Join(root, "local.sqlite"), []string{schema}, 1)
+	db, err := workerDatabase(ctx, filepath.Join(root, "local.sqlite"), []string{schema}, releaseConversions)
 	if err != nil {
 		return nil, err
 	}

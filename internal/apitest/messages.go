@@ -60,6 +60,12 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) call(ctx context.Context, request message.Request) ([]byte, error) {
+	// Legacy JSON fixtures model an endpoint predating protocol discovery.
+	// Keep their business request sequence intact. Profile negotiation and
+	// dispatch use the actual binary server in internal/api/evolution_test.go.
+	if request.Operation == "query.protocol" {
+		return nil, domain.Fail(domain.Denied, "unknown legacy operation")
+	}
 	method, selector, err := api.MessageSelector(request)
 	if err != nil {
 		return nil, err

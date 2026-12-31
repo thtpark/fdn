@@ -2109,3 +2109,21 @@ and non-recovery `audit` rows while preserving `task_occurrences` deduplication,
 `runs` and `operations`). SQL9 implements deliberate
 files, diaries and shared skills/ideas, not automatic private-workspace/provider
 publication, repository synchronization or shared-skill installation.
+
+## Discovery, history and settlement
+
+The v1 shapes in `internal/message/evolution.proto` are separate from
+`payload.proto`. The admitted S2 server recognizes the reviewed base
+fingerprints for 0.3.84–85, 0.3.86 and 0.3.87 onward. Older extensions receive
+strict request limits and projected results. Unsupported IDs and unrecognized
+base fingerprints fail closed. Existing join, identity and owner checks apply.
+
+`GET /v1/protocol` accepts a named profile or explicit versioned offer.
+`POST /v1/protocol/ack` stores the current profile digest in
+`protocol-receipt:<agent>` with ordinary idempotency receipts.
+The worker retains its manifest and receipt locally. These are observations
+only. `GET /v1/history` accepts optional `from` and `to`.
+`POST /v1/tasks/{id}/settle` uses the existing report request, transaction
+identity and run validation. Its reply contains the operation, task and run
+IDs, accepted/stale flags and run state. Work results sent to either endpoint
+share one operation receipt. Local SQL1 and server SQL18 are unchanged.

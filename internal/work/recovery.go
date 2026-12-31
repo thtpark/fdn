@@ -21,11 +21,10 @@ func (e *Engine) flushReports(ctx context.Context) error {
 		if err := e.phaseHealth(ctx, "reporting", nil, "", 120, false); err != nil {
 			return err
 		}
-		var outcome domain.ReportOutcome
-		if err := e.Client.Request(ctx, item.Method, item.Path, item.Body, &outcome); err != nil {
+		receipt, err := e.settle(ctx, item)
+		if err != nil {
 			return errors.Join(err, e.blockHealth(ctx, "report-pending"))
 		}
-		receipt := ReportReceipt{TaskID: outcome.Task.ID, RunID: outcome.Run.ID, Accepted: outcome.Accepted, Stale: outcome.Stale, State: outcome.Run.State}
 		if err := e.State.Put(ctx, "last-report", receipt); err != nil {
 			return err
 		}
@@ -35,7 +34,7 @@ func (e *Engine) flushReports(ctx context.Context) error {
 		}
 		for _, j := range journals {
 			if j.Report != nil && j.Report.OperationID == item.OperationID {
-				if outcome.Stale {
+				if receipt.Stale {
 					j.Problem = "stale run evidence retained; newer task generation was not completed"
 				}
 				j.State = "done"
@@ -44,8 +43,8 @@ func (e *Engine) flushReports(ctx context.Context) error {
 				}
 			}
 		}
-		if outcome.Stale {
-			e.Log.Warn("stale report reconciled without completing task", "task", outcome.Task.ID, "run", outcome.Run.ID)
+		if receipt.Stale {
+			e.Log.Warn("stale report reconciled without completing task", "task", receipt.TaskID, "run", receipt.RunID)
 		}
 		if err := e.State.Acknowledge(ctx, item.OperationID); err != nil {
 			return err

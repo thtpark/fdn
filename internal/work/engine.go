@@ -92,6 +92,7 @@ type Blocker struct {
 }
 
 type Status struct {
+	ProtocolNotices        []domain.ProtocolNotice `json:"protocol_notices,omitempty"`
 	State                  string                  `json:"state"`
 	Mode                   string                  `json:"mode"`
 	TaskID                 string                  `json:"task_id,omitempty"`
@@ -395,6 +396,9 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		return status, err
 	}
 	status.Mode = c.Mode
+	if c.Mode == "ai" {
+		status.ProtocolNotices = e.observeProtocol(ctx)
+	}
 	if handled, err := e.authenticationControl(ctx, c); err != nil {
 		return status, err
 	} else if handled {

@@ -1,11 +1,28 @@
 # S2 typed message sessions
 
-`message.NewSession(ctx, conn, handler)` takes ownership of an **already admitted**
-`net.Conn`. Both ends initialize concurrently, including with `net.Pipe`. Two
-simultaneous send/read handshake phases require exact protocol version **2** and
-the SHA-256 of `payload.proto`. There is no legacy fallback. Protocol/API/SQL
-versions are separate. Wire changes require a new protocol version. Changes to
-the base payload contract require both peers to upgrade together.
+Clients call `message.NewSession` on an already admitted connection.
+Foundation calls `message.AcceptSession` for join and ordinary traffic.
+Both require protocol 2. The server reads the offered Hello, selects an
+exact reviewed base (0.3.84/85, 0.3.86, or 0.3.87 onward) and returns its
+fingerprint before the Ready exchange. Arbitrary fingerprints are rejected.
+The client verifies the exact expected reply. Local IPC and operator-only
+maintenance keep the strict simultaneous exchange.
+
+## Discovery and continuity
+
+The frozen bootstrap and receipt types in `evolution.proto` import the base.
+`query.protocol` accepts a named profile or explicit list of versioned
+operations. A selection is valid only for the offered operation. An unknown
+operation remains unavailable. A pre-discovery implementation can reject
+the discovery read and continue using its original registered operation IDs.
+No mutation is retried or redirected after a denial or uncertain delivery.
+
+Registered v1 operations have independent names and bounded request and
+reply fields. Older readers receive a projection of server results. Each
+known legacy decoder rejects newer inputs recursively. A new required field
+or changed meaning needs a new operation revision and lifecycle entry.
+The server keeps lifecycle entries and the original report settlement path
+for offline agents. A warning is not an installation or execution grant.
 
 The session has no identity, authentication, operation authorization, discovery
 timer, business poller, HTTP path, HTTP server, gRPC or net/rpc implementation.
@@ -31,39 +48,20 @@ the session or attempting an older operation. Workers continue to receive
 existing preflight, request, lease and result messages. Those operations keep
 their original names, fields and handshake checks.
 
-## Task and project policy compatibility
+## Task, provider and responsibility compatibility
 
-The generated `task_policy.proto` imports the unchanged base descriptors.
-The task extension includes coordination, derived wait state and the
-`owner` and `depends_on` filters for task lists. The pre-coordination
-task extension cannot exchange these operations with the new service.
-The changed project, task, grant, report and ownership operations append
-the SHA-256 of this extension to the operation name. Both peers must accept
-the exact name before decoding. Receivers on 0.3.94 can still establish a
-session and use the unchanged maintenance and rollout operations.
-Regenerate and check all contracts together with `go run ./tools/protocol`
-and `go run ./tools/protocol --check`.
+Task and project methods also accept the reviewed unsuffixed base profile
+and the exact 0.3.95/96 task policy digest. Scoped fields, provider choices,
+dependencies and delegation rules remain enforced by the current handlers.
+`command.tasks.by_id.settle.v1` uses the original report command and
+returns only a receipt. The transaction identity is shared with earlier
+report commands, including when a reply was lost before an upgrade.
 
-## Provider catalog and preference compatibility
-
-The generated `provider_catalog.proto` imports the unchanged base descriptors
-and carries `suggested_models` and `allow_unverified_codex` for
-`GET /v1/agents/{id}/model-options`, `POST /v1/agents/{id}/model-options` and
-`POST /v1/agents/{id}/preferences`. Those operations append the SHA-256 of
-`provider_catalog.proto` to their operation names, while `task_policy.proto`
-carries the updated `allow_unverified_codex` binding on task changes. Existing
-receivers keep the frozen base S2 handshake and maintenance operations.
-
-## Responsibility compatibility
-
-The generated `responsibility_tools.proto` imports the frozen base and
-versions the responsibility definition, write request, list and page.
-List, show, set and report all return the definition. Each native operation
-appends the SHA-256 of this extension to its name. Both the identity proxy
-and server reject legacy or mismatched operation names before decoding.
-Upgrade the client, identity proxy and server together for responsibility
-access. A server-first deployment keeps existing sessions and upgrade
-operations available while workers catch up.
+Pre-discovery catalog calls without a suffix cannot request unverified
+Codex choices or read the later model suggestions. Project responsibility
+reads and existing result reports have bounded legacy aliases. Definition
+writes require a contract that includes scoped tools. All extension digests
+from 0.3.98 remain registered. Unrecognized suffixes are denied.
 
 ## API and lifetime
 
@@ -213,8 +211,8 @@ and then `go run ./tools/protocol`. Existing IDs are retained. Removed fields ar
 reserved and IDs are never recycled. Review the generated contract as a clean
 version change. Normal generation/check builds the pinned Go plugin locally in
 `tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`,
-`rollout.proto`, `task_policy.proto`, `provider_catalog.proto` and
-`responsibility_tools.proto` together. It installs nothing globally and removes its work
+`rollout.proto`, `task_policy.proto`, `provider_catalog.proto` `responsibility_tools.proto` and
+`evolution.proto` together. It installs nothing globally and removes its work
 directory. When the environment requires project-local scratch space, set
 `TMPDIR`/`GOTMPDIR` to an existing, separate project-owned directory before
 invoking Go.

@@ -413,6 +413,13 @@ func Contracts() (base, rollout string, err error) {
 	var extra []reflect.Type
 	for _, t := range Types {
 		switch t {
+		case reflect.TypeFor[domain.ProtocolManifest](), reflect.TypeFor[domain.Page[domain.ProtocolManifest]](),
+			reflect.TypeFor[domain.ProtocolNotice](), reflect.TypeFor[domain.Page[domain.ProtocolNotice]](),
+			reflect.TypeFor[domain.ProtocolAck](), reflect.TypeFor[domain.Page[domain.ProtocolAck]](),
+			reflect.TypeFor[domain.Settlement](), reflect.TypeFor[domain.Page[domain.Settlement]](),
+			reflect.TypeFor[domain.VersionHistory](), reflect.TypeFor[domain.Page[domain.VersionHistory]](),
+			reflect.TypeFor[domain.VersionEntry](), reflect.TypeFor[domain.Page[domain.VersionEntry]]():
+			continue
 		case reflect.TypeFor[domain.TaskCoordination](), reflect.TypeFor[domain.Page[domain.TaskCoordination]]():
 			// Task coordination is nested exclusively in the task extension.
 			// Do not register its standalone page, map and list in the base.
@@ -593,4 +600,19 @@ func operationContract(file *descriptorpb.FileDescriptorProto, names map[string]
 		}
 	}
 	return strings.TrimSuffix(renderContract(file, "internal/message/payload.proto"), "\n")
+}
+
+// EvolutionContract freezes the small bootstrap independently of ordinary
+// task, catalog, and rollout descriptors.
+func EvolutionContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.ProtocolManifest](), reflect.TypeFor[domain.ProtocolNotice](), reflect.TypeFor[domain.ProtocolAck](), reflect.TypeFor[domain.Settlement](), reflect.TypeFor[domain.VersionHistory](), reflect.TypeFor[domain.VersionEntry](),
+	})
+	if err != nil {
+		return "", err
+	}
+	return operationContract(file, map[string]bool{
+		"Go_ProtocolManifest": true, "Go_ProtocolNotice": true, "Go_ProtocolAck": true, "Go_Settlement": true, "Go_VersionHistory": true, "Go_VersionEntry": true,
+		"List_Go_ProtocolNotice": true, "List_Go_VersionEntry": true,
+	}, "Evolution_"), nil
 }

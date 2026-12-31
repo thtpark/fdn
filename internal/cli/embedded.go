@@ -34,7 +34,7 @@ func (e *Embedded) source() observationSource {
 }
 
 func EmbeddedOffline(ctx context.Context, q observe.Query) (json.RawMessage, error) {
-	if !slices.Contains([]string{"version", "help", "guides", "guide"}, q.Kind) {
+	if !slices.Contains([]string{"version", "help", "guides", "guide", "foundationHistory"}, q.Kind) {
 		return nil, domain.Fail(domain.Prerequisite, "an active enrolled mobile connection is required")
 	}
 	source := observationSource{app: &app{nonInteractive: true, json: true, diagnostic: io.Discard}}
@@ -51,7 +51,7 @@ func (e *Embedded) Events(ctx context.Context, cursor string, filter domain.Upda
 	return e.source().Events(ctx, cursor, filter, wait)
 }
 
-var embeddedReads = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation retention configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var embeddedReads = strings.Fields("foundationHistory serverHistory protocol version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory sessions session grants grant assistanceStatus sharing sharingSessions sharingStatus devices diagnostics operation retention configuration guides guide events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (e *Embedded) ValidateQuery(q observe.Query) error {
 	if err := q.Validate(); err != nil {

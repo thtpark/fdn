@@ -11,11 +11,15 @@ import (
 // Standard protobuf permits unknown fields and last-one-wins singular fields.
 // This clean protocol deliberately permits neither, including inside DTOs.
 func validateProtobuf(data []byte, descriptor protoreflect.MessageDescriptor) error {
-	remaining := MaxPayloadNodes
-	return validateMessage(data, descriptor, 0, &remaining)
+	return FieldLimits(nil).validateProtobuf(data, descriptor)
 }
 
-func validateMessage(data []byte, descriptor protoreflect.MessageDescriptor, depth int, remaining *int) error {
+func (limits FieldLimits) validateProtobuf(data []byte, descriptor protoreflect.MessageDescriptor) error {
+	remaining := MaxPayloadNodes
+	return limits.validateMessage(data, descriptor, 0, &remaining)
+}
+
+func (limits FieldLimits) validateMessage(data []byte, descriptor protoreflect.MessageDescriptor, depth int, remaining *int) error {
 	if depth > MaxPayloadDepth {
 		return invalid("protobuf nesting limit exceeded")
 	}
@@ -32,7 +36,7 @@ func validateMessage(data []byte, descriptor protoreflect.MessageDescriptor, dep
 		}
 		data = data[n:]
 		field := descriptor.Fields().ByNumber(number)
-		if field == nil {
+		if field == nil || !limits.allows(descriptor, number) {
 			return invalid("unknown protobuf field")
 		}
 		seen[number]++
@@ -62,7 +66,7 @@ func validateMessage(data []byte, descriptor protoreflect.MessageDescriptor, dep
 				return invalid("invalid protobuf string")
 			}
 			if field.Kind() == protoreflect.MessageKind {
-				if err := validateMessage(value, field.Message(), depth+1, remaining); err != nil {
+				if err := limits.validateMessage(value, field.Message(), depth+1, remaining); err != nil {
 					return err
 				}
 			}

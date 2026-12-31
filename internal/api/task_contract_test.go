@@ -17,10 +17,22 @@ func TestTaskPolicyOperationsFailClosedAndKeepMaintenance(t *testing.T) {
 		if !ok {
 			t.Fatal(name)
 		}
-		for _, old := range []string{base, base + "." + domain.Hash("stale")} {
-			if err := ValidateOrdinaryMessage(message.Request{Operation: old, Payload: []byte{0xff}}); err == nil || domain.AsFault(err).Code != domain.Denied {
-				t.Fatal(old, err)
+		for _, supported := range []string{base, base + "." + taskPolicy095, name} {
+			request := message.Request{Operation: supported}
+			if strings.Contains(pattern, "{id}") {
+				request.Target = "fixture"
 			}
+			if err := ValidateOrdinaryMessage(request); err != nil {
+				t.Fatal(supported, err)
+			}
+			request.Payload = []byte{0xff}
+			if err := ValidateOrdinaryMessage(request); err == nil || domain.AsFault(err).Code != domain.Invalid {
+				t.Fatal(supported, err)
+			}
+		}
+		unknown := base + "." + domain.Hash("stale")
+		if err := ValidateOrdinaryMessage(message.Request{Operation: unknown, Payload: []byte{0xff}}); err == nil || domain.AsFault(err).Code != domain.Denied {
+			t.Fatal(unknown, err)
 		}
 	}
 	for _, pattern := range []string{"GET /v1/agents/{id}/model-options", "POST /v1/agents/{id}/model-options", "POST /v1/agents/{id}/preferences"} {
@@ -29,7 +41,10 @@ func TestTaskPolicyOperationsFailClosedAndKeepMaintenance(t *testing.T) {
 		if !ok {
 			t.Fatal(name)
 		}
-		for _, old := range []string{base, base + "." + domain.Hash("stale")} {
+		if err := ValidateOrdinaryMessage(message.Request{Operation: base, Target: "fixture"}); err != nil {
+			t.Fatal(base, err)
+		}
+		for _, old := range []string{base + "." + domain.Hash("stale")} {
 			if err := ValidateOrdinaryMessage(message.Request{Operation: old, Payload: []byte{0xff}}); err == nil || domain.AsFault(err).Code != domain.Denied {
 				t.Fatal(old, err)
 			}

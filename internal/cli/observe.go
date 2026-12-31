@@ -78,6 +78,12 @@ func (s observationSource) snapshot(ctx context.Context, q observe.Query) (any, 
 		return a.deliveryCommand(ctx, r, "software", []string{"inventory"})
 	case "softwareConsumers":
 		return a.deliveryCommand(ctx, r, "software", []string{"consumers", "--project", q.Project})
+	case "foundationHistory":
+		return versionHistory(ctx, nil, q.Start, q.End)
+	case "serverHistory":
+		return versionHistory(ctx, r.client, q.Start, q.End)
+	case "protocol":
+		return r.client.Discover(ctx)
 	case "version":
 		return map[string]any{"version": domain.Version, "commit": domain.Commit, "api_version": domain.APIVersion, "schema_version": domain.SchemaVersion}, nil
 	case "help":

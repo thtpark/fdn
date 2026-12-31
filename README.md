@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.98`) uses server SQL **18**, preserving
+overwritten. Current source (`0.3.99`) uses server SQL **18**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -28,6 +28,16 @@ account; transactional policy still decides what that identity may do. Scoped
 durable push replaces fixed message/task/session/control discovery polling.
 Local harnesses exercise 1,000 logical identities and 1,000 stored tasks;
 native 1,000-agent fleet capacity remains separate qualification.
+
+## Continuity across releases
+
+Foundation records its [version history](COMMANDS.md#foundation-history) in
+each build. Run `agent-cli history --from 0.3.96 --to 0.3.99` offline or add
+`--server` to ask your instance. Apple clients use the same history.
+`agent-cli protocol` shows the operations selected for this client and their
+retirement notices. Review [upgrade guidance](DEPLOYMENT.md#upgrade-to-0399)
+before activating a release. A newer server can acknowledge an older agent's
+saved result even while the agent is waiting to upgrade.
 
 ## Task coordination
 

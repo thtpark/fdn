@@ -67,6 +67,8 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 	}
 	defer func() { err = errors.Join(err, r.close()) }()
 	switch group {
+	case "migration":
+		return a.migrationRegistry(ctx, r, tail)
 	case "repository", "software", "build", "release":
 		return a.deliveryCommand(ctx, r, group, tail)
 	case "observe":

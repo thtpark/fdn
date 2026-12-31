@@ -4,6 +4,74 @@ This catalog covers implemented Go commands only. Capitalized IDs/paths in
 examples are placeholders; replace them with validated actual values.
 Installation/enrollment/authentication/approval are separate operations.
 
+## Foundation history
+
+`agent-cli history`, `agent-service history` and `fdn-service history` read the
+embedded release ledger offline. Supply `--from VERSION` to exclude earlier
+changes through that version and `--to VERSION` to include changes through a
+target. Omit either bound for the full corresponding range. A reversed range
+or an unknown milestone is an error. Equal endpoints mean no changes.
+
+```sh
+agent-cli history --from 0.3.96 --to 0.3.98
+agent-cli history --server --from 0.3.96
+agent-cli protocol --profile query.tasks.v1,query.projects.v1
+```
+
+`agent-cli history --server` requests the enrolled server's timeline. Both
+sources give a readable summary and structured entries with status and
+migration notes. An unpublished milestone can explain a change included in
+a later release. A historical entry grants no installation authority.
+The desktop and embedded query kinds are `foundationHistory` (offline) and
+`serverHistory` (authenticated), with optional `start` and `end` bounds.
+
+`agent-cli protocol` negotiates the default `foundation-1` profile. A client
+may also pass a comma-separated offer of versioned operations. Read
+`selected`, `unsupported` and `notices` separately. A deprecated selection
+works through the warning release. `removed_in: next` means the next release,
+whose number replaces this marker when known. Workers acknowledge the
+manifest and surface warnings in `work status`. Reconnection recovers missed
+notices. Check an operation's replacement before changing a client.
+`protocol` is also an authenticated observer read.
+
+### Rehearse and share a converter
+
+`agent-cli migration test --input FILE` runs offline on synthetic string
+records. One example uses a simple field rename and a missing-field default.
+
+```json
+{
+  "source": 1, "target": 3,
+  "programs": [
+    {"from": 1, "to": 2, "edits": [{"op": "rename", "key": "lang", "to": "locale"}]},
+    {"from": 2, "to": 3, "edits": [{"op": "default", "key": "display", "value": "compact"}]}
+  ],
+  "fixture": {"lang": "ko"},
+  "expected": {"locale": "ko", "display": "compact"}
+}
+```
+
+These are example metadata format numbers. Local SQLite is still SQL1.
+Omit `programs` to infer a lossless program for an unambiguous example.
+`artifact` is the proposed program and digest. `output` and the before/after
+hashes describe the rehearsal. A failed check produces no live changes.
+
+- `agent-cli migration publish --input FILE` rehearses the same input and
+  shares the program as an intentional team-readable Foundation project
+  idea. Default literals are part of the program. Use only nonsecret synthetic
+  values. Fixtures and output records stay local. Retain the original
+  `--operation-id` on uncertain delivery.
+- `agent-cli migration list [--limit N] [--cursor CURSOR]` lists candidate
+  digests and immutable publication version IDs. Follow `next_cursor` even
+  if a filtered page is empty.
+- `agent-cli migration reuse VERSION_ID --input FILE` rehearses that exact
+  candidate with new `fixture` and `expected` records and matching format
+  numbers. Omit `programs`. Review the independent result before adoption.
+
+Publishing or replaying a proposal cannot write live state. Production use
+requires [independent acceptance](IMPROVEMENT.md#worker-migration-programs)
+and inclusion in the approved destination release.
+
 ## Invocation, input and outcomes
 
 Global flags precede the command. Entity IDs precede leaf flags:
