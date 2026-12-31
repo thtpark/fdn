@@ -62,6 +62,14 @@ Compatible workers can reclaim older verified rollbacks and cold Go and
 npm cache files when a capacity check fails before shutdown. Never assume
 the sole rollback can be spent to create space for its replacement.
 
+Compatible official Foundation servers automatically reclaim verified
+obsolete installer ZIPs during a fresh approved upgrade. Keep the current
+and previous downloads, extracted installers, receipts and backups. Set
+`keep_server_installer_zips` to `true` in the protected server policy to
+retain every download. If space is still short, allow for fresh staging
+and backup, free space on the affected volume and request a new plan.
+Status checks never delete files or retry a failed request.
+
 The paired receiver's 0.3.55+ protected `prune_obsolete_backups` option
 automatically retires proved obsolete archives before a fresh upgrade. Follow
 [backup retention](../../../DEPLOYMENT.md#retire-obsolete-paired-upgrade-backups).

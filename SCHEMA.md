@@ -1113,6 +1113,15 @@ paired retention, with the triggering official challenge ID and signature
 digest. Capacity estimates are local and transient. A pre-stop shortage uses
 the existing failed request result without writing a stopping journal.
 
+The optional protected server policy boolean `keep_server_installer_zips`
+disables automatic removal of verified obsolete downloads when set to
+`true`. Omission and `false` preserve the previous policy encoding. A
+change in the effective policy requires a fresh challenge. During official
+server preparation the receiver can unlink only an obsolete `release.zip`
+after checking the signed history, published digest and extracted files.
+The running and previous releases, backup archives and receipts stay in
+place. This local policy adds no remote cleanup command or wire fields.
+
 An agent `inspect` observation can use the existing native reply code
 `official-rollbacks.V.P.C`. V and P count archives with verified metadata
 and protected archives respectively, with a combined limit of 1024. C is

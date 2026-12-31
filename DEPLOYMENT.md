@@ -689,6 +689,26 @@ before extraction and activate that staged copy by switching a link.
 The backup writer rechecks remaining space at intervals of at most 8 MiB.
 The existing rollback stays in place throughout preparation.
 
+During a fresh, signed official Foundation server upgrade, a compatible
+receiver normally removes at most one obsolete `release.zip` before staging.
+If staging or backup space is short, it can remove more on that filesystem.
+It rechecks free space after each deletion and stops when the budget fits.
+Each pass starts with the oldest eligible downloads and reserves the final
+lookup for a more recent eligible release if the inventory exceeds the limit.
+Routine cleanup allows three lookups and 12 seconds. A shortage allows
+16 lookups and one minute per check. If space is still short, the receiver
+refuses the upgrade before stopping services.
+
+The receiver keeps the running version and its actual predecessor from
+signed installation history, including when releases were skipped. It
+requires a verified job, a matching published GitHub asset, the correct
+ZIP digest and an intact extracted bundle. Missing or ambiguous proof
+preserves the file. Cleanup leaves backups, extracted files, logs, receipts
+and incomplete attempts in place. Reading status never triggers cleanup.
+To keep all downloads, set `keep_server_installer_zips` to `true` in the
+compatible server's protected policy before requesting a new plan. Earlier
+receivers need enough space to install the first release with this feature.
+
 Workers omit only recognized compiler caches under the service HOME and
 selected generated subdirectories in the configured workspace, including
 `.build/go-cache`, `.build/clang-cache`, `node_modules/.vite` and `.next/cache`.
