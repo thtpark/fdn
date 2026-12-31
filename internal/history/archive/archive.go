@@ -23,13 +23,20 @@ var chapters []byte
 func Records() ([]history.Entry, error) {
 	var entries []history.Entry
 	for line := range bytes.Lines(records) {
-		var entry history.Entry
+		var entry struct {
+			history.Entry
+			Compatibility string `json:"compatibility,omitempty"`
+			Rationale     string `json:"rationale,omitempty"`
+		}
 		d := json.NewDecoder(bytes.NewReader(line))
 		d.DisallowUnknownFields()
 		if err := d.Decode(&entry); err != nil || !json.Valid(line) {
 			return nil, fmt.Errorf("invalid history record at line %d", len(entries)+1)
 		}
-		entries = append(entries, entry)
+		if entry.Rationale != "" {
+			entry.Summary += " " + entry.Rationale
+		}
+		entries = append(entries, entry.Entry)
 	}
 	return entries, nil
 }

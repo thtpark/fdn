@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "products": [
+    {
+      "id": "foundation",
+      "version_file": "VERSION",
+      "history_file": "internal/history/archive/releases.jsonl",
+      "require_compatibility": true,
+      "requirements": [
+        {"role": "author", "text": "Compare the release candidate to the last published version. Explain what changed, why it matters and how to upgrade. Keep private instance details out of the public history."},
+        {"role": "author", "text": "Declare compatibility and document each retiring operation, its replacement and migration path. Add a warning release before removal and retain the old client probes."},
+        {"role": "author", "text": "Follow DEVELOPMENT.md to regenerate the history bundle, overview and retirement index. Include the generated files in the reviewed commit. Run the static checks and pinned client tests."},
+        {"role": "reviewer", "text": "Compare the history and migration steps with the actual diff. Check offline recovery, pending reports, the warning period and old-client tests. Reject unsupported claims or missing upgrade guidance."},
+        {"role": "reviewer", "text": "Verify the reviewed source and required checks for the release PR. Only the publication workflow can confirm that the release was published."}
+      ]
+    }
+  ]
+}

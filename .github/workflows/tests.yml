@@ -38,6 +38,9 @@ jobs:
           unzip -q "$destination/protoc.zip" -d "$destination"
           echo "$destination/bin" >> "$GITHUB_PATH"
       - run: bash scripts/test.sh static
+      - name: Check the prepared candidate before release
+        if: github.base_ref == 'release'
+        run: go run ./tools/history --check --release
       - name: Preserve recorded release history
         env:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha }}

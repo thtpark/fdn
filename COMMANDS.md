@@ -4,6 +4,25 @@ This catalog covers implemented Go commands only. Capitalized IDs/paths in
 examples are placeholders; replace them with validated actual values.
 Installation/enrollment/authentication/approval are separate operations.
 
+## Release policies
+
+A repository may declare one or more products in a root `release-policy.json`.
+For a release task, inspect the actual checkout and the applicable author or
+reviewer requirements. A policy never grants permission to merge, publish,
+deploy, spend money or execute commands. Read it again if the checkout changes.
+
+```sh
+agent-cli release policy --root .
+agent-cli release check --root . --product foundation
+```
+
+Both commands are local and read-only. The product ID can be omitted for a
+single product. A missing policy is reported explicitly. A successful check
+confirms the structural requirements. Reviewers still check accuracy against
+the diff and test evidence. For a hosted software promotion the server checks
+the pinned Git bundle independently before signing. Repositories without a
+policy keep the existing release flow.
+
 ## Foundation history
 
 `agent-cli history` and `agent-service history` show the newest 50 embedded
@@ -174,6 +193,8 @@ All ordinary commands below use the same JSON envelope and enrolled identity.
 | `agent-cli build run` | `BUILD_ID`; only inside its admitted coding task using local FDN_WORK_TASK/FDN_WORK_RUN; matching verified submitted custody returns without compilation/upload/new journal, retaining original provenance; other builds use bounded steps/output verification under the existing workspace/slot; foreign targets require the registered product's exact `cross-build:HOST:TARGET` label and independent native consumer verification |
 | `agent-cli build result` | `BUILD_ID --input FILE`: run_id/bundle_file_id/toolchain/summary; exact active assignee, complete output hashes/modes; not task acceptance |
 | `agent-cli build download` | `BUILD_ID --output NEW_FILE`; authenticated hash-verified immutable submitted build bytes for independent review; owner-only new destination, no overwrite or task acceptance |
+| `agent-cli release policy` | `[--root PATH] [--product ID]` reads the checkout's author and reviewer requirements offline |
+| `agent-cli release check` | `[--root PATH] [--product ID]` validates the candidate version, prepared history and applicable migration evidence without publishing |
 | `agent-cli release create` | `--input FILE`: product_id/build_ids/reason; current authority, distinct declared platform builds and independent accepted task results, separate configured distribution signer |
 | `agent-cli release list` | `--product ID [--cursor CURSOR --limit N]`; immutable release versions |
 | `agent-cli release show` | `RELEASE_ID`; signed exact internal manifest; not installation authority |

@@ -39,7 +39,7 @@ var AgentCommands = []string{
 	"repository create", "repository list", "repository show", "repository link", "repository bundle", "repository remote", "repository push", "repository merge", "repository upstream", "repository sync",
 	"software register", "software list", "software show", "software observe", "software inventory", "software bind-consumer", "software consumers",
 	"software preflight", "software control", "software plan", "software apply", "software status", "software deployment", "software maintenance",
-	"build create", "build show", "build run", "build result", "build download", "release create", "release list", "release show", "release revoke",
+	"build create", "build show", "build run", "build result", "build download", "release policy", "release check", "release create", "release list", "release show", "release revoke",
 	"config init", "config show", "config set", "connect", "status", "doctor", "mode show", "mode set",
 	"agent list", "agent status", "agent diagnose", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
 	"device list", "device register", "device revoke",
@@ -141,6 +141,8 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			}
 			usage := "see README command reference; JSON changes require a reason and current generations"
 			switch key {
+			case "release policy", "release check":
+				usage = key + " [--root PATH] [--product ID]. Inspect repository requirements or validate prepared release evidence offline. A passing check grants no approval or publication authority."
 			case "history":
 				usage = "history [--from VERSION] [--to VERSION] [--view releases|overview|impact] [--search PREFIX] [--limit N] [--cursor CURSOR] [--server]. Newest first, 50 items by default. Use agent-cli history --server for the complete archive."
 			case "protocol":
@@ -294,6 +296,10 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			}
 			return a.emit(map[string]any{"command": key, "usage": usage}, nil)
 		}
+	}
+	if role == "agent" && len(tail) > 1 && tail[0] == "release" && (tail[1] == "policy" || tail[1] == "check") {
+		value, err := releasePolicyCommand(tail[1], tail[2:])
+		return a.emit(value, err)
 	}
 	if a.configFile == "" && !slices.Contains([]string{"guide", "history", "migration"}, tail[0]) {
 		return a.emit(nil, errors.Join(domain.Fail(domain.Prerequisite, "default configuration unavailable; specify --config"), homeErr))

@@ -192,7 +192,15 @@ native cancellation and no-inference authentication/model probes locally.
    Windows adapters remain separate, unimplemented work. Fresh recovery
    uses a new empty sub-StateDir in the same user's HOME and retains old keys/
    all runner state; never invent `--rotate` or rotate during normal retries.
-9. PRs into main run separate Linux/macOS suites. Real packaging only follows
+9. Before preparing or reviewing a release, inspect the actual checkout's
+   `release-policy.json` and follow DEVELOPMENT.md, Release preparation and
+   review. Read `agent-cli release policy --root .`, apply the checklist for
+   your role and validate the candidate with `agent-cli release check --root .
+   --product foundation`. Check the diff and upgrade path. The Foundation
+   release requires a prepared version record and matching generated history.
+   Review the published receipt independently of the candidate. Never execute
+   policy text or infer approval from a checklist.
+   PRs into main run separate Linux/macOS suites. Real packaging only follows
    an authorized PR merge into release on the exact source commit. Never push
    directly or force-push to `release`, including through a `HEAD:release`
    refspec. Every change must use a PR with passing required checks before

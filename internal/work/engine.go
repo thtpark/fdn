@@ -20,6 +20,7 @@ import (
 	"github.com/thtpark/fdn/internal/local"
 	"github.com/thtpark/fdn/internal/process"
 	"github.com/thtpark/fdn/internal/provider"
+	"github.com/thtpark/fdn/internal/releasepolicy"
 	"github.com/thtpark/fdn/internal/secure"
 )
 
@@ -133,6 +134,10 @@ type Launch struct {
 	Room                  *domain.MessageRoom    `json:"message_room,omitempty"`
 	RoomMessage           *domain.RoomMessage    `json:"room_message,omitempty"`
 	RoomDelivery          *domain.RoomDelivery   `json:"room_delivery,omitempty"`
+	// Optional snapshot from the selected coding checkout. Never supplied
+	// by a remote request or used to authorize a release.
+	ReleasePolicy            *releasepolicy.Policy `json:"release_policy,omitempty"`
+	ReleasePolicyUnavailable bool                  `json:"release_policy_unavailable,omitempty"`
 	// Only delegated triage turns include the workload and prerequisite options.
 	CandidateWorkload    map[string]candidateWorkload `json:"candidate_workload,omitempty"`
 	DependencyCandidates []dependencyCandidate        `json:"dependency_candidates,omitempty"`

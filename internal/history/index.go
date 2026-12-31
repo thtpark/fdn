@@ -96,7 +96,7 @@ func New(entries []Entry, groups Levels, prior string) (*Index, error) {
 			return nil, fmt.Errorf("invalid or unsorted history at %q", e.Version)
 		}
 		switch e.Status {
-		case "source", "unpublished", "tagged", "published":
+		case "source", "unpublished", "tagged", "prepared", "published":
 		case "unreleased":
 			if i != len(entries)-1 {
 				return nil, errors.New("only the final milestone can be unreleased")

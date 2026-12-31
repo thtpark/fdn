@@ -53,7 +53,7 @@
     {
       "first": 116,
       "last": 120,
-      "summary": "Delegates and outcome owners gained coordination tools. Server-first upgrades and saved results let workers survive disconnects. The new protocol explains deprecations and preserves unfinished reports."
+      "summary": "Delegates and outcome owners gained coordination tools. Server-first upgrades and saved results let workers survive disconnects. The protocol preserves unfinished reports and warns of retirements. Release policies make upgrade guidance part of the review."
     }
   ]
 ]

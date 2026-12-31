@@ -29,6 +29,14 @@ durable push replaces fixed message/task/session/control discovery polling.
 Local harnesses exercise 1,000 logical identities and 1,000 stored tasks;
 native 1,000-agent fleet capacity remains separate qualification.
 
+## Release policies
+
+A project can define author and reviewer requirements in a root
+`release-policy.json`. Agents see them in the selected checkout. Use
+`agent-cli release policy` to read them and `agent-cli release check` to
+validate a candidate offline. The signing service checks configured hosted
+products against the reviewed commit. See [release preparation and review](DEVELOPMENT.md#release-preparation-and-review).
+
 ## Continuity across releases
 
 Foundation keeps an append-only [version history](COMMANDS.md#foundation-history)

@@ -23,6 +23,7 @@ case "$suite" in
       CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build ./cmd/...
     done
     bash -n scripts/test.sh
+    bash -n scripts/confirm-publication.sh
     sh -n scripts/install.sh
     for script in scripts/dev-agent.sh scripts/agent-cli.sh scripts/agent-service.sh scripts/agent-identity.sh; do sh -n "$script"; done
     ;;
