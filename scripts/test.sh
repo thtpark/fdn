@@ -29,7 +29,9 @@ case "$suite" in
     ;;
   unit)
     go test -count=1 -v -timeout=3m -run "$fleet_scale" ./internal/foundation
-    go test -race -count=1 -timeout=15m -skip "$fleet_scale" . ./internal/... ./mobile/... ./tools/... ./tests/scenario ./tests/fixtureprovider
+    # Go applies this deadline to each entire package. The Foundation suite
+    # alone can exceed 15 minutes with race instrumentation on hosted runners.
+    go test -race -count=1 -timeout=30m -skip "$fleet_scale" . ./internal/... ./mobile/... ./tools/... ./tests/scenario ./tests/fixtureprovider
     ;;
   integration) go test -race -count=1 -timeout=15m -tags=integration ./tests/integration ;;
   e2e) go test -count=1 -tags=e2e ./tests/e2e ;;
