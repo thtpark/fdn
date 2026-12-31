@@ -39,5 +39,9 @@ func releasePolicyCommand(action string, args []string) (any, error) {
 	for _, requirement := range selected.Requirements {
 		review = review || requirement.Role == "reviewer"
 	}
-	return map[string]any{"product": selected.ID, "version": r.Version, "history": r, "requirements": selected.Requirements, "automated_checks": "passed", "review_required": review}, nil
+	result := map[string]any{"product": selected.ID, "version": r.Version, "history": r, "requirements": selected.Requirements, "automated_checks": "passed", "review_required": review}
+	if r.ClientCompatibility != nil {
+		result["client_compatibility"] = r.ClientCompatibility
+	}
+	return result, nil
 }

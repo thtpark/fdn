@@ -34,8 +34,11 @@ native 1,000-agent fleet capacity remains separate qualification.
 A project can define author and reviewer requirements in a root
 `release-policy.json`. Agents see them in the selected checkout. Use
 `agent-cli release policy` to read them and `agent-cli release check` to
-validate a candidate offline. The signing service checks configured hosted
-products against the reviewed commit. See [release preparation and review](DEVELOPMENT.md#release-preparation-and-review).
+validate a candidate offline. Each product can name its own clients and require
+evidence of support, intentional exclusions and follow-up for gaps. Foundation
+publishes these outcomes in release notes. The signing service checks configured
+hosted products against the reviewed commit. See
+[release preparation and review](DEVELOPMENT.md#release-preparation-and-review).
 
 ## Continuity across releases
 

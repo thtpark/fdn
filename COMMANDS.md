@@ -23,6 +23,14 @@ the diff and test evidence. For a hosted software promotion the server checks
 the pinned Git bundle independently before signing. Repositories without a
 policy keep the existing release flow.
 
+If a product declares `client_compatibility`, inspect its client list and
+assessment directory with `release policy`. For every change in the candidate,
+`release check` returns a `client_compatibility.changes` entry with one outcome
+per declared client. Review each `supported` claim and `excluded` rationale.
+Report every `gap` and its `next_step` even if automated checks passed.
+The [assessment format](DEVELOPMENT.md#client-compatibility-assessments)
+is repository-defined in scope and independent of the protocol verdict.
+
 ## Foundation history
 
 `agent-cli history` and `agent-service history` show the newest 50 embedded

@@ -349,7 +349,7 @@ func (s *Store) checkSoftwareReleasePolicy(ctx context.Context, q queryer, produ
 		selected = rule
 	}
 	if _, err := selected.Check(read, manifest.Version); err != nil {
-		return domain.Fail(domain.Prerequisite, "release history or version failed policy checks at the reviewed build commit")
+		return domain.Fail(domain.Prerequisite, "release history, client assessment or version failed policy checks at the reviewed build commit")
 	}
 	return nil
 }
