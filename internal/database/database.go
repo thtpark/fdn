@@ -16,6 +16,14 @@ import (
 )
 
 func Open(ctx context.Context, path string, migrations []string, minimumVersion int) (*sql.DB, error) {
+	return OpenWithConversion(ctx, path, migrations, minimumVersion, nil)
+}
+
+// Conversion updates records from an existing database in the same transaction
+// as the schema steps. Fresh and already current databases need no conversion.
+type Conversion func(context.Context, *sql.Tx, int, int) error
+
+func OpenWithConversion(ctx context.Context, path string, migrations []string, minimumVersion int, convert Conversion) (*sql.DB, error) {
 	if minimumVersion < 1 || minimumVersion > len(migrations) {
 		return nil, domain.Fail(domain.Invalid, "database requires a supported minimum schema version")
 	}
@@ -52,14 +60,14 @@ func Open(ctx context.Context, path string, migrations []string, minimumVersion 
 		return nil, err
 	}
 	db.SetMaxOpenConns(8)
-	if err := migrate(ctx, db, migrations, minimumVersion); err != nil {
+	if err := migrate(ctx, db, migrations, minimumVersion, convert); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
 
-func migrate(ctx context.Context, db *sql.DB, migrations []string, minimumVersion int) error {
+func migrate(ctx context.Context, db *sql.DB, migrations []string, minimumVersion int, convert Conversion) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -74,6 +82,11 @@ func migrate(ctx context.Context, db *sql.DB, migrations []string, minimumVersio
 	}
 	if version != 0 && version < minimumVersion {
 		return domain.Fail(domain.Prerequisite, "database schema predates the supported baseline; use a current-format database without resetting retained state")
+	}
+	if convert != nil && version > 0 && version < len(migrations) {
+		if err := convert(ctx, tx, version, len(migrations)); err != nil {
+			return err
+		}
 	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {

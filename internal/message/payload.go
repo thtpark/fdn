@@ -75,8 +75,22 @@ func payloadDescriptor(t reflect.Type) (protoreflect.MessageDescriptor, error) {
 }
 
 type payloadBudget struct {
-	nodes int
-	bytes int
+	nodes  int
+	bytes  int
+	limits FieldLimits
+}
+
+// FieldLimits specifies the last field number of each DTO that changed in an
+// append-only extension. Keys are payloadschema descriptor names. A nil map
+// keeps the current contract. Limits may only narrow the registered schema.
+type FieldLimits map[protoreflect.Name]protoreflect.FieldNumber
+
+func (limits FieldLimits) allows(descriptor protoreflect.MessageDescriptor, number protoreflect.FieldNumber) bool {
+	if limits == nil {
+		return true
+	}
+	last, restricted := limits[descriptor.Name()]
+	return !restricted || number <= last
 }
 
 func (b *payloadBudget) use(depth, size int) error {
@@ -94,6 +108,12 @@ func (b *payloadBudget) use(depth, size int) error {
 // Non-nil root pointers are equivalent to their values; nested pointers retain
 // presence. Untyped nil, nil root pointers and interface-typed fields are errors.
 func MarshalPayload(value any) ([]byte, error) {
+	return FieldLimits(nil).MarshalPayload(value)
+}
+
+// MarshalPayload projects a response to the selected wire contract, including
+// nested DTOs in collections, without modifying the original domain value.
+func (limits FieldLimits) MarshalPayload(value any) ([]byte, error) {
 	v := reflect.ValueOf(value)
 	for v.IsValid() && v.Kind() == reflect.Ptr {
 		if v.IsNil() {
@@ -108,7 +128,7 @@ func MarshalPayload(value any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := encodeValue(v, descriptor, 0, &payloadBudget{})
+	m, err := encodeValue(v, descriptor, 0, &payloadBudget{limits: limits})
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +145,12 @@ func MarshalPayload(value any) ([]byte, error) {
 // UnmarshalPayload rejects unknown fields, duplicates, overflow and malformed or
 // oversized data. Assignment is atomic: an error leaves target unchanged.
 func UnmarshalPayload(data []byte, target any) error {
+	return FieldLimits(nil).UnmarshalPayload(data, target)
+}
+
+// UnmarshalPayload rejects fields outside the selected contract before
+// decoding, even when a field explicitly carries its zero value.
+func (limits FieldLimits) UnmarshalPayload(data []byte, target any) error {
 	destination := reflect.ValueOf(target)
 	if !destination.IsValid() || destination.Kind() != reflect.Ptr || destination.IsNil() {
 		return invalid("protobuf target must be a non-nil pointer")
@@ -140,7 +166,7 @@ func UnmarshalPayload(data []byte, target any) error {
 	if err != nil {
 		return err
 	}
-	if err := validateProtobuf(data, descriptor); err != nil {
+	if err := limits.validateProtobuf(data, descriptor); err != nil {
 		return err
 	}
 	m := dynamicpb.NewMessage(descriptor)
@@ -200,13 +226,14 @@ func encodeValue(v reflect.Value, descriptor protoreflect.MessageDescriptor, dep
 		}
 		for _, field := range fields {
 			value := v.FieldByIndex(field.Index)
-			if value.IsZero() {
+			number := protoreflect.FieldNumber(field.Number.ID)
+			if value.IsZero() || !budget.limits.allows(descriptor, number) {
 				continue
 			}
 			if value.Kind() == reflect.Ptr {
 				value = value.Elem()
 			}
-			f := descriptor.Fields().ByNumber(protoreflect.FieldNumber(field.Number.ID))
+			f := descriptor.Fields().ByNumber(number)
 			child, err := encodeValue(value, f.Message(), depth+1, budget)
 			if err != nil {
 				return nil, err

@@ -13,6 +13,7 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/local"
 	"github.com/thtpark/fdn/internal/provider"
+	"github.com/thtpark/fdn/internal/releasepolicy"
 )
 
 // CodingLimits is a private snapshot of the exact watchdog policy applied
@@ -96,6 +97,9 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	initialTimeout, stallTimeout, maxTimeout := codingInvocationTimeouts(c, binding, launch)
 	launch.CodingLimits = codingLimits(initialTimeout, stallTimeout, maxTimeout)
+	// A retained launch may describe an earlier checkout. Only the selected
+	// workspace for this invocation may supply product requirements.
+	launch.ReleasePolicy, launch.ReleasePolicyUnavailable = nil, false
 	j, err := e.newJournal(launch, health, model)
 	if err != nil {
 		return err
@@ -164,6 +168,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 			return errors.Join(err, e.notStarted(ctx, &j, "source preparation could not be verified; existing files were preserved"))
 		}
 	}
+	prompt = workspacePolicyPrompt(workspace, launch, &j, prompt, domain.MaxPromptBytesForModel(j.Provider, j.Model))
 	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, launch.CodingLimits.FirstWindowSeconds), true); err != nil {
 		return err
 	}
@@ -274,6 +279,36 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		return err
 	}
 	return e.finishExecution(saveCtx, &j, launch, reply)
+}
+
+// SourceWorkspace resolves after the claim and may differ from the project
+// binding. Update the private pre-invocation evidence with the exact context
+// sent to the provider, without changing the claim or consulting other roots.
+func workspacePolicyPrompt(workspace string, launch Launch, j *local.Journal, original string, budget int) string {
+	policy, err := releasepolicy.Load(workspace)
+	if err == nil && policy == nil {
+		return original
+	}
+	if err != nil {
+		policy = nil // Omit parser diagnostics, paths and unvalidated contents.
+	}
+	for {
+		launch.ReleasePolicy, launch.ReleasePolicyUnavailable = policy, policy == nil
+		data, err := json.Marshal(launch)
+		if err == nil {
+			prompt, err := invocationPrompt(data)
+			if err == nil && len(prompt) <= budget {
+				j.Context, j.PromptHash = data, domain.Hash(prompt)
+				return prompt
+			}
+		}
+		if policy == nil {
+			// Even a warning would exceed the budget. The original phase
+			// contract still requires checking the actual release target.
+			return original
+		}
+		policy = nil
+	}
 }
 
 func (e *Engine) rejectCodingReply(saveCtx context.Context, j *local.Journal, inspectionErr error) error {

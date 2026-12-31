@@ -28,15 +28,20 @@ type Query struct {
 	Limit           int    `json:"limit,omitempty"`
 	Offset          int64  `json:"offset,omitempty"`
 	PublicationKind string `json:"publication_kind,omitempty"`
+	View            string `json:"view,omitempty"`
+	Search          string `json:"search,omitempty"`
 	Start           string `json:"start,omitempty"`
 	End             string `json:"end,omitempty"`
 }
 
-var kinds = strings.Fields("version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var kinds = strings.Fields("foundationHistory serverHistory protocol version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (q Query) Validate() error {
 	if !slices.Contains(kinds, q.Kind) || q.Limit < 0 || q.Limit > 200 || len(q.Cursor) > 512 || q.Offset < 0 || q.Offset > domain.MaxFileSize {
 		return domain.Fail(domain.Invalid, "unsupported observer query or page budget")
+	}
+	if (q.View != "" || q.Search != "") && q.Kind != "foundationHistory" && q.Kind != "serverHistory" || len(q.View) > 16 || len(q.Search) > 64 {
+		return domain.Fail(domain.Invalid, "invalid observer history query")
 	}
 	if (q.Kind == "responsibility" && !domain.ValidOperation(q.ID)) || (q.Kind == "responsibilities" && q.Limit > 100) {
 		return domain.Fail(domain.Invalid, "invalid responsibility ID or page size")

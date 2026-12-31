@@ -19,6 +19,7 @@ type peerContextKey struct{}
 
 var ordinaryRoutes = map[string][]string{
 	http.MethodGet: {
+		"/v1/protocol", "/v1/history", "/v1/version-history",
 		"/v1/repositories", "/v1/repositories/*", "/v1/repositories/*/file", "/v1/artifacts/*", "/v1/artifacts/*/chunks",
 		"/v1/software-products", "/v1/software-products/*", "/v1/software-builds/*", "/v1/software-releases", "/v1/software-releases/*",
 		"/v1/software-inventory", "/v1/software-consumers", "/v1/software-preflights/*", "/v1/software-preflight-requests",
@@ -43,6 +44,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/upgrades/rollouts/*", "/v1/upgrades/server", "/v1/upgrades/current/*", "/v1/upgrades/fleet",
 	},
 	http.MethodPost: {
+		"/v1/protocol/ack", "/v1/tasks/*/settle",
 		"/v1/repositories", "/v1/repositories/*/push", "/v1/repositories/*/merge", "/v1/repositories/*/upstream", "/v1/software-products",
 		"/v1/software-builds", "/v1/software-builds/*/result", "/v1/software-releases", "/v1/software-releases/*/revoke",
 		"/v1/software-observations", "/v1/software-consumers", "/v1/software-preflights", "/v1/software-preflight-results",
@@ -99,6 +101,19 @@ func ordinaryPath(method string, u *url.URL) bool {
 		}
 		if match {
 			switch pattern {
+			case "/v1/protocol", "/v1/history", "/v1/version-history", "/v1/protocol/ack", "/v1/tasks/*/settle":
+				q, err := url.ParseQuery(u.RawQuery)
+				if err != nil {
+					return false
+				}
+				for k, v := range q {
+					allowed := pattern == "/v1/protocol" && k == "profile" || pattern == "/v1/history" && (k == "from" || k == "to") ||
+						pattern == "/v1/version-history" && (k == "from" || k == "to" || k == "cursor" || k == "limit" || k == "view" || k == "search")
+					if len(v) != 1 || len(v[0]) > 512 || !allowed {
+						return false
+					}
+				}
+				return true
 			case "/v1/repositories", "/v1/software-products", "/v1/software-releases",
 				"/v1/repositories/*/file", "/v1/artifacts/*/chunks", "/v1/software-consumers":
 				query, err := url.ParseQuery(u.RawQuery)

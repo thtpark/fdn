@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -355,8 +356,9 @@ func validComponent(name []byte) error {
 }
 
 // File returns a copy of the exact regular-file bytes at a clean repository-
-// relative path. It never follows symlinks, reads gitlinks or truncates contents;
-// files larger than limit fail. A zero limit permits only an empty file.
+// relative path. Missing entries wrap fs.ErrNotExist. Invalid commits, paths,
+// symlinks, gitlinks and oversized files fail separately. A zero limit permits
+// only an empty file.
 func (b *Bundle) File(commit, path string, limit int64) ([]byte, error) {
 	o, err := b.commit(commit)
 	if err != nil {
@@ -389,7 +391,7 @@ func (b *Bundle) File(commit, path string, limit int64) ([]byte, error) {
 			}
 		}
 		if found == nil {
-			return nil, fmt.Errorf("git bundle: file path is not contained")
+			return nil, fmt.Errorf("git bundle: file path is not contained: %w", fs.ErrNotExist)
 		}
 		target := b.objects[found.id]
 		if i+1 < len(parts) {

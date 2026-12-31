@@ -15,12 +15,13 @@ import (
 )
 
 type messageClient struct {
-	dial     func(context.Context) (net.Conn, error)
-	mu       sync.Mutex
-	session  *message.Session
-	cancel   context.CancelFunc
-	closed   bool
-	terminal error
+	discovery discoveryCache
+	dial      func(context.Context) (net.Conn, error)
+	mu        sync.Mutex
+	session   *message.Session
+	cancel    context.CancelFunc
+	closed    bool
+	terminal  error
 }
 
 // NewMessageClient attaches to a fixed transport. The dialer is established by
@@ -156,6 +157,9 @@ func (c *Client) requestMessage(ctx context.Context, method, selector string, in
 	if len(request.Payload) > domain.MaxBody {
 		return domain.Fail(domain.Invalid, "command exceeds its encoded input limit")
 	}
+	if err := c.selectOperation(ctx, &request); err != nil {
+		return err
+	}
 	data, err := c.Message(ctx, request)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -200,7 +204,7 @@ func DecodeMessageInput(request message.Request) (any, error) {
 		return nil, nil
 	}
 	input := reflect.New(spec.inputType).Interface()
-	if err := message.UnmarshalPayload(request.Payload, input); err != nil {
+	if err := spec.fieldLimits.UnmarshalPayload(request.Payload, input); err != nil {
 		return nil, err
 	}
 	return input, nil

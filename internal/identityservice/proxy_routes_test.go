@@ -8,12 +8,15 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/evolution"
+	"github.com/thtpark/fdn/internal/history/ledger"
 )
 
 func TestPublicIdentityStatusAndFounderRevocationRemainOrdinaryRoutes(t *testing.T) {
@@ -221,6 +224,31 @@ func TestPublicIdentityStatusAndFounderRevocationRemainOrdinaryRoutes(t *testing
 	}
 }
 
+// Negotiation precedes the first versioned operation on a local session.
+// Keep it separate from the exact business requests recorded by these tests.
+func proxyDiscoveryReply(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/protocol?profile="+url.QueryEscape(evolution.Profile) {
+		return nil, domain.Fail(domain.Invalid, "unexpected protocol discovery request")
+	}
+	manifest, err := evolution.Negotiate(evolution.Profile, ledger.Latest, ledger.Successors)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := json.Marshal(api.Envelope{OK: true, Data: data, Warnings: []string{}})
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/json"}, "X-Fdn-Api-Version": {strconv.Itoa(domain.APIVersion)}},
+		Body:       io.NopCloser(bytes.NewReader(reply)), Request: r,
+	}, nil
+}
+
 func TestWorkerProxyForwardsExactDiagnosticAndOperationRoutes(t *testing.T) {
 	f := newFixture(t)
 	type recordedRequest struct {
@@ -229,6 +257,9 @@ func TestWorkerProxyForwardsExactDiagnosticAndOperationRoutes(t *testing.T) {
 	}
 	forwarded := make(chan recordedRequest, 1)
 	f.remote.ordinary = func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/v1/protocol" {
+			return proxyDiscoveryReply(request)
+		}
 		var body []byte
 		if request.Body != nil {
 			var err error
@@ -400,7 +431,12 @@ func TestEmbeddedFounderDeviceForwardsRolloutRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var discoveries atomic.Int32
 	f.remote.ordinary = func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/protocol" {
+			discoveries.Add(1)
+			return proxyDiscoveryReply(r)
+		}
 		data, err := io.ReadAll(r.Body)
 		if err != nil || r.Method != "POST" || r.URL.RequestURI() != path || !bytes.Equal(data, body) {
 			return nil, domain.Fail(domain.Invalid, "recovery scope changed while forwarding")
@@ -423,5 +459,8 @@ func TestEmbeddedFounderDeviceForwardsRolloutRecovery(t *testing.T) {
 	got, err := api.Call[domain.UpgradeRollout](ctx, client, "POST", path, request)
 	if err != nil || got.ID != fresh || got.FounderID != f.profile.Identity.AgentID || got.State != "running" {
 		t.Fatal("Founder device lost recovery acknowledgement", got, err)
+	}
+	if n := discoveries.Load(); n != 1 {
+		t.Fatalf("expected one discovery before rollout recovery, got %d", n)
 	}
 }

@@ -166,7 +166,7 @@ func (s *Server) serveJoinMessages(ctx context.Context, conn net.Conn, uid uint3
 		return result, nil
 	}
 	var err error
-	session, err = message.NewSession(ctx, conn, handler)
+	session, err = message.AcceptSession(ctx, conn, handler)
 	close(ready)
 	if err != nil {
 		return err

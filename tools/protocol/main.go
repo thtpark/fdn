@@ -172,12 +172,22 @@ func run(update, check bool) error {
 	if err != nil {
 		return err
 	}
+	evolution, err := payloadschema.EvolutionContract()
+	if err != nil {
+		return err
+	}
+	history, err := payloadschema.HistoryContract()
+	if err != nil {
+		return err
+	}
+	const historyPath = "internal/message/history.proto"
+	const evolutionPath = "internal/message/evolution.proto"
 	const responsibilityPath = "internal/message/responsibility_tools.proto"
 	const taskPath = "internal/message/task_policy.proto"
 	const catalogPath = "internal/message/provider_catalog.proto"
 	const basePath = "internal/message/payload.proto"
 	const rolloutPath = "internal/message/rollout.proto"
-	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout, taskPath: tasks, catalogPath: catalog, responsibilityPath: responsibilities} {
+	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout, taskPath: tasks, catalogPath: catalog, responsibilityPath: responsibilities, evolutionPath: evolution, historyPath: history} {
 		if check {
 			existing, err := os.ReadFile(path)
 			if err != nil || string(existing) != contract {
@@ -215,7 +225,7 @@ func run(update, check bool) error {
 	if err := command.Run(); err != nil {
 		return err
 	}
-	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), basePath, rolloutPath, taskPath, catalogPath, responsibilityPath)
+	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), basePath, rolloutPath, taskPath, catalogPath, responsibilityPath, evolutionPath, historyPath)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if err := command.Run(); err != nil {
 		return err

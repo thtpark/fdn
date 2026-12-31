@@ -20,6 +20,7 @@ import (
 	"github.com/thtpark/fdn/internal/local"
 	"github.com/thtpark/fdn/internal/process"
 	"github.com/thtpark/fdn/internal/provider"
+	"github.com/thtpark/fdn/internal/releasepolicy"
 	"github.com/thtpark/fdn/internal/secure"
 )
 
@@ -92,6 +93,7 @@ type Blocker struct {
 }
 
 type Status struct {
+	ProtocolNotices        []domain.ProtocolNotice `json:"protocol_notices,omitempty"`
 	State                  string                  `json:"state"`
 	Mode                   string                  `json:"mode"`
 	TaskID                 string                  `json:"task_id,omitempty"`
@@ -132,6 +134,10 @@ type Launch struct {
 	Room                  *domain.MessageRoom    `json:"message_room,omitempty"`
 	RoomMessage           *domain.RoomMessage    `json:"room_message,omitempty"`
 	RoomDelivery          *domain.RoomDelivery   `json:"room_delivery,omitempty"`
+	// Optional snapshot from the selected coding checkout. Never supplied
+	// by a remote request or used to authorize a release.
+	ReleasePolicy            *releasepolicy.Policy `json:"release_policy,omitempty"`
+	ReleasePolicyUnavailable bool                  `json:"release_policy_unavailable,omitempty"`
 	// Only delegated triage turns include the workload and prerequisite options.
 	CandidateWorkload    map[string]candidateWorkload `json:"candidate_workload,omitempty"`
 	DependencyCandidates []dependencyCandidate        `json:"dependency_candidates,omitempty"`
@@ -395,6 +401,9 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		return status, err
 	}
 	status.Mode = c.Mode
+	if c.Mode == "ai" {
+		status.ProtocolNotices = e.observeProtocol(ctx)
+	}
 	if handled, err := e.authenticationControl(ctx, c); err != nil {
 		return status, err
 	} else if handled {
