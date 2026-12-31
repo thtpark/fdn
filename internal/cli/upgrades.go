@@ -32,10 +32,11 @@ func (a *app) upgradeWith(ctx context.Context, r *resources, args []string, cata
 		return nil, domain.Fail(domain.Invalid, "upgrade requires check, plan, apply, status or fleet")
 	}
 	if args[0] == "fleet" {
-		if len(args) != 1 {
-			return nil, domain.Fail(domain.Invalid, "upgrade fleet takes no arguments")
+		details := len(args) == 2 && args[1] == "--details"
+		if len(args) != 1 && !details {
+			return nil, domain.Fail(domain.Invalid, "upgrade fleet accepts only --details")
 		}
-		return upgradeFleet(ctx, r.client)
+		return upgradeFleet(ctx, r.client, details)
 	}
 	if args[0] == "status" {
 		fs := flag.NewFlagSet("upgrade status", flag.ContinueOnError)

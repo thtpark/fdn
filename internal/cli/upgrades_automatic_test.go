@@ -196,6 +196,14 @@ func TestUpgradeFleetCountsOneSnapshot(t *testing.T) {
 		want[state]++
 	}
 	check(want)
+	const shortage = "Insufficient backup space before service shutdown (100 MiB available, 200 MiB budgeted). Free space and request a fresh upgrade."
+	rows[4].Text = shortage
+	calls = 0
+	res, err := f.app.upgradeWith(context.Background(), f.res, []string{"fleet", "--details"}, f.catalog, &f.operator)
+	observations, ok := res.([]domain.ActivitySummary)
+	if err != nil || !ok || calls != 1 || len(observations) != len(rows) || observations[4] != rows[4] || observations[0].Text != "" || observations[10].Text != "" || observations[1].ContextKey != rows[1].ContextKey {
+		t.Fatal("unexpected detailed snapshot", err)
+	}
 	rows[0].State = "total"
 	check(nil)
 	rows[0] = rows[1]

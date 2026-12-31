@@ -411,3 +411,34 @@ func TestAutomaticFailureIsLocal(t *testing.T) {
 		t.Fatal("blocked peer", err)
 	}
 }
+
+func TestUpgradeFleetLimitsMaintenanceDetail(t *testing.T) {
+	const capacity = "Insufficient backup space before service shutdown (4400 MiB available, 4714 MiB budgeted). Free space and request a fresh upgrade."
+	for _, reason := range []string{capacity, capacity + " private diagnostic"} {
+		f := newSecurityFixture(t)
+		ctx := context.Background()
+		a, _, _ := f.register(t, "Failed", 4101)
+		req := automaticRequest(t, f)
+		activateAutomatic(t, f, req)
+		if _, err := f.s.ClaimWorkerUpgrade(ctx, a.AgentID, automaticClaimFor(f, a, req.Proposals[0]), rolloutSign); err != nil {
+			t.Fatal(err)
+		}
+		inbox, err := f.s.NativeMessageRequests(ctx, a.AgentID)
+		if err != nil || len(inbox) != 1 {
+			t.Fatal(len(inbox), err)
+		}
+		msg := executeMaintenance(t, f, inbox[0])
+		if err := testRolloutLease(f, msg); err != nil {
+			t.Fatal(err)
+		}
+		maintenanceReport(t, f, msg, domain.MessageActionReport{Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: msg.Revision}, State: "failed", Reason: reason})
+		rows, err := f.s.UpgradeFleet(ctx, f.founder.AgentID)
+		want := "Maintenance needs attention"
+		if reason == capacity {
+			want = capacity
+		}
+		if err != nil || len(rows) != 1 || rows[0].ContextKey != a.AgentID || rows[0].State != "blocked" || rows[0].Text != want {
+			t.Fatal(err, rows)
+		}
+	}
+}

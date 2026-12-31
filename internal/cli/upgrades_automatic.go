@@ -43,7 +43,7 @@ func upgradeFounder(authority domain.UpgradeContext) string {
 
 // Count mutually exclusive observations from one Foundation snapshot. Never
 // print a partial total on an unknown state or duplicate identity.
-func upgradeFleet(ctx context.Context, client *api.Client) (map[string]int, error) {
+func upgradeFleet(ctx context.Context, client *api.Client, details bool) (any, error) {
 	rows, err := api.Call[[]domain.ActivitySummary](ctx, client, "GET", "/v1/upgrades/fleet", nil)
 	if err != nil {
 		return nil, err
@@ -56,6 +56,19 @@ func upgradeFleet(ctx context.Context, client *api.Client) (map[string]int, erro
 		}
 		seen[row.ContextKey] = true
 		totals[row.State]++
+	}
+	if details {
+		if rows == nil {
+			return []domain.ActivitySummary{}, nil
+		}
+		// Older servers provide the same per-worker states. Only pass through
+		// a recognized capacity measurement, never free-form controller text.
+		for i := range rows {
+			if rows[i].State != "blocked" || !upgrade.IsCapacityRefusal(rows[i].Text) {
+				rows[i].Text = ""
+			}
+		}
+		return rows, nil
 	}
 	totals["total"] = len(rows)
 	return totals, nil
