@@ -802,6 +802,9 @@ the release.
 
 Before submission, `upgrade apply` checks the retained age key against every
 planned recipient. Updated receivers check disk space before service shutdown.
+During an approved official server upgrade, compatible receivers can reclaim
+obsolete verified installer ZIPs on the staging or backup volume. They keep
+the running and previous downloads and all backups. Status checks are read-only.
 A space refusal leaves the existing service state intact. For a failure during
 the backup, inspect `upgrade status --input PLAN` and the original request.
 The worker may have restarted its identity service solely to deliver that

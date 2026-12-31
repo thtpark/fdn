@@ -366,7 +366,11 @@ func unchangedBackupCandidate(root *os.Root, candidate backupCandidate) error {
 }
 
 func openBackupArchive(root *os.Root) (*os.File, backupFileIdentity, error) {
-	file, stat, err := openBackupFile(root, coldBackupArchive)
+	return openPrivateArtifact(root, coldBackupArchive)
+}
+
+func openPrivateArtifact(root *os.Root, name string) (*os.File, backupFileIdentity, error) {
+	file, stat, err := openBackupFile(root, name)
 	if err != nil {
 		return nil, backupFileIdentity{}, err
 	}

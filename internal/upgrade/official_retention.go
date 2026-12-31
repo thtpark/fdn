@@ -261,16 +261,18 @@ func (n *Native) retireVerifiedRollbacks(ctx context.Context, directory string, 
 	return ctx.Err()
 }
 
-func (n *Native) officialBackupCandidate(dir *os.Root, name, legacyHash string, current nativeJob, ca []byte) backupCandidate {
+// verifiedOfficialJob validates signed native history independently of the
+// presence of a rollback file. Only backup retirement needs the archive itself.
+func (n *Native) verifiedOfficialJob(dir *os.Root, name, legacyHash string, current nativeJob, ca []byte) (nativeJob, string) {
 	var job nativeJob
 	raw, err := readBackupMetadata(dir, "job.json")
 	if err != nil || config.Decode(raw, &job) != nil || job.State != "verified" || !domain.ValidHash(job.Backup) {
-		return backupCandidate{}
+		return nativeJob{}, ""
 	}
 	// Foundation has no worker session fence. Worker receipts always carry
 	// the digest of the original, observed fence (including an idle one).
 	if n.Policy.Role == "foundation" && job.Fence != "" || n.Policy.Role != "foundation" && !domain.ValidHash(job.Fence) {
-		return backupCandidate{}
+		return nativeJob{}, ""
 	}
 	permit, trigger := job.Permit, current.Permit
 	c, next := permit.Proposal.Challenge, trigger.Proposal.Challenge
@@ -283,18 +285,26 @@ func (n *Native) officialBackupCandidate(dir *os.Root, name, legacyHash string, 
 		verifyPermit(permit, ca, n.Now(), true) != nil ||
 		!decodeBackupMetadata(dir, "challenge.json", &retained) || retained != c ||
 		!decodeBackupMetadata(dir, "backup-result.json", &result) || result.State != "complete" || result.Error != "" {
-		return backupCandidate{}
+		return nativeJob{}, ""
 	}
 	if name == next.ID {
 		if job != current {
-			return backupCandidate{}
+			return nativeJob{}, ""
 		}
 	} else {
 		previous := permit.Proposal.Release
 		order, err := CompareVersion(previous.Version, next.CurrentVersion)
 		if err != nil || order > 0 || order == 0 && previous.Commit != next.CurrentCommit || permit.IssuedAt >= trigger.IssuedAt {
-			return backupCandidate{}
+			return nativeJob{}, ""
 		}
+	}
+	return job, domain.Hash(string(raw))
+}
+
+func (n *Native) officialBackupCandidate(dir *os.Root, name, legacyHash string, current nativeJob, ca []byte) backupCandidate {
+	job, jobSHA := n.verifiedOfficialJob(dir, name, legacyHash, current, ca)
+	if jobSHA == "" {
+		return backupCandidate{}
 	}
 	file, identity, err := openBackupArchive(dir)
 	if err != nil {
@@ -307,5 +317,5 @@ func (n *Native) officialBackupCandidate(dir *os.Root, name, legacyHash string, 
 		identity.Bytes <= int64(len(header))+32 {
 		return backupCandidate{}
 	}
-	return backupCandidate{name: name, issuedAt: permit.IssuedAt, digest: job.Backup, jobSHA: domain.Hash(string(raw))}
+	return backupCandidate{name: name, issuedAt: job.Permit.IssuedAt, digest: job.Backup, jobSHA: jobSHA}
 }

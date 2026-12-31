@@ -28,7 +28,13 @@ func (n *Native) ensureUpgradeSpace(ctx context.Context, permit domain.UpgradePe
 	initial := check()
 	var short *spaceShortfall
 	p := n.Policy
-	if p.Role != "agent" || !errors.As(initial, &short) {
+	if !errors.As(initial, &short) {
+		return initial
+	}
+	if p.Role == "foundation" {
+		return n.recoverServerSpace(ctx, permit, check, initial, short)
+	}
+	if p.Role != "agent" {
 		return initial
 	}
 	c := permit.Proposal.Challenge

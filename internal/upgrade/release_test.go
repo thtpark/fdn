@@ -20,7 +20,11 @@ import (
 
 func fixtureBundle(t *testing.T, platform string, modify func(map[string][]byte)) (domain.UpgradeRelease, []byte) {
 	t.Helper()
-	version := "0.3.4"
+	return fixtureVersionedBundle(t, "0.3.4", strings.Repeat("a", 40), platform, modify)
+}
+
+func fixtureVersionedBundle(t *testing.T, version, commit, platform string, modify func(map[string][]byte)) (domain.UpgradeRelease, []byte) {
+	t.Helper()
 	files := map[string][]byte{"fdn-" + version + "-" + platform + ".tar.gz": []byte("synthetic archive")}
 	if strings.HasPrefix(platform, "linux-") {
 		architecture := strings.TrimPrefix(platform, "linux-")
@@ -31,7 +35,7 @@ func fixtureBundle(t *testing.T, platform string, modify func(map[string][]byte)
 	for name := range files {
 		artifacts = append(artifacts, name)
 	}
-	files["release.json"], _ = json.Marshal(map[string]any{"format_version": 1, "version": version, "commit": strings.Repeat("a", 40),
+	files["release.json"], _ = json.Marshal(map[string]any{"format_version": 1, "version": version, "commit": commit,
 		"platform": platform, "reproducible_binary_builds": true, "binaries": []string{"agent-cli", "agent-service", "agent-identity", "fdn-service"}, "artifacts": artifacts})
 	if modify != nil {
 		modify(files)
@@ -60,7 +64,7 @@ func fixtureBundle(t *testing.T, platform string, modify func(map[string][]byte)
 	}
 	data := output.Bytes()
 	sum := sha256.Sum256(data)
-	release := domain.UpgradeRelease{Version: version, Commit: strings.Repeat("a", 40), Platform: platform,
+	release := domain.UpgradeRelease{Version: version, Commit: commit, Platform: platform,
 		BundleURL:    "https://github.com/" + Repository + "/releases/download/v" + version + "/fdn-" + version + "-" + platform + ".zip",
 		BundleSHA256: hex.EncodeToString(sum[:]), BundleBytes: int64(len(data))}
 	return release, data
