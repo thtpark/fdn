@@ -35,8 +35,10 @@ func contentHash(task domain.Task) string {
 		InputFiles                                              []domain.FileReference
 		PublicationPins                                         []domain.PublicationPin
 		Recurrence                                              *domain.RecurrenceRule
-		SkipVerification                                        bool `json:",omitempty"`
-	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence, task.SkipsVerification()})
+		SkipVerification                                        bool                     `json:",omitempty"`
+		Coordination                                            *domain.TaskCoordination `json:",omitempty"`
+		DependencyRevision                                      int64                    `json:",omitempty"`
+	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence, task.SkipsVerification(), task.Coordination, task.DependencyRevision})
 	return domain.Hash(string(data) + improvementContent(task))
 }
 
@@ -49,6 +51,9 @@ func (e *Engine) prepare(ctx context.Context, c config.Worker, task domain.Task,
 }
 
 func (e *Engine) prepareTask(ctx context.Context, c config.Worker, task domain.Task, manual, allowExecute bool) (bool, error) {
+	if err := dependencyHold(task); err != nil {
+		return false, err
+	}
 	launch, err := e.launch(ctx, "scope", &task)
 	if err != nil {
 		return false, err
@@ -304,7 +309,17 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		if !slices.Contains([]string{"clear", "blocked", "paused"}, reply.Outcome) {
 			return domain.Fail(domain.Provider, "task review returned an execution outcome")
 		}
-		current, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", launch.Task.ID), nil)
+		// A prerequisite may be withdrawn and accepted again without
+		// changing the specification or discussion. Check every refreshed
+		// snapshot, including replays, before adopting its newer revision.
+		readReviewedTask := func() (domain.Task, error) {
+			current, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", launch.Task.ID), nil)
+			if err == nil && current.DependencyRevision != launch.Task.DependencyRevision {
+				return domain.Task{}, domain.Fail(domain.Conflict, "prerequisites changed during task review")
+			}
+			return current, err
+		}
+		current, err := readReviewedTask()
 		if err != nil {
 			return err
 		}
@@ -337,7 +352,7 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 			if err != nil {
 				return err
 			}
-			task, err = api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", task.ID), nil)
+			task, err = readReviewedTask()
 			if err != nil {
 				return err
 			}
@@ -356,7 +371,7 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 			if reply.Outcome != "clear" {
 				return domain.Fail(domain.Provider, "blocked review must publish actionable questions")
 			}
-			task, err = api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", task.ID), nil)
+			task, err = readReviewedTask()
 			if err != nil {
 				return err
 			}

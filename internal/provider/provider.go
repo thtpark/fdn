@@ -139,6 +139,17 @@ func (r Reply) Validate() error {
 		if (r.Triage.Decision == "defer" || r.Triage.Decision == "decline") && (r.Triage.AssigneeID != "" || r.Triage.Source != nil) {
 			return domain.Fail(domain.Provider, "deferred or declined task triage cannot assign work or bind source")
 		}
+		if ids := r.Triage.DependsOn; len(ids) != 0 {
+			if len(ids) > domain.MaxTaskDependencies || r.Triage.Decision != "defer" || r.Triage.Priority != 0 || r.Triage.Importance != 0 ||
+				len(r.Questions) != 0 || r.Description != nil || r.AcceptanceCriteria != nil || r.Decision != "" || r.Preferences != nil {
+				return domain.Fail(domain.Provider, "prerequisites require a bounded, standalone defer decision")
+			}
+			for i, id := range ids {
+				if !domain.ValidOperation(id) || slices.Contains(ids[:i], id) {
+					return domain.Fail(domain.Provider, "prerequisites must be distinct task IDs")
+				}
+			}
+		}
 		if r.Triage.Priority != 0 && (r.Triage.Priority < 1 || r.Triage.Priority > 4) {
 			return domain.Fail(domain.Provider, "triage priority must be 1-4")
 		}

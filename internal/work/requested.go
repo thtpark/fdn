@@ -63,7 +63,7 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 	launches := []Launch{}
 	for index := range tasks {
 		task := &tasks[index]
-		if task.Status != domain.Todo || task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil {
+		if task.Status != domain.Todo || len(task.PendingDependencies) != 0 || task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil {
 			continue
 		}
 		project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", task.ProjectID), nil)

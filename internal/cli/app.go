@@ -149,9 +149,9 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "project delegate":
 				usage = "project delegate PROJECT --input FILE with agent_id and revoke. Founder can use verification_only:true to manage backup reviewers without invalidating readiness."
 			case "task create":
-				usage = "task create --input FILE with project_id, title, description and acceptance_criteria. Eligible recurring tasks default to skip_verification:true. Ordinary tasks require verification by default."
+				usage = "task create --input FILE with project_id, title, description and acceptance_criteria. Optional coordination sets owner_id, depends_on, escalate_after_minutes and escalate_to. Eligible recurring tasks default to skip_verification:true. Ordinary tasks require verification by default."
 			case "task change":
-				usage = "task change ID --input FILE; narrow kind, reason, current revision and required generations. verification-policy sets skip_verification before execution. requeue-verification requires explicit expected_revision, spec_generation, result_generation, project_epoch, latest stopped verification run_id and external_effects_inspected:true. It permits independent review again without accepting the result or reopening execution. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
+				usage = "task change ID --input FILE; coordinate replaces coordination (owner_id, depends_on, escalate_after_minutes, escalate_to) or clears it with {}. Supply narrow kind, reason, current revision and required generations. verification-policy sets skip_verification before execution. requeue-verification requires explicit expected_revision, spec_generation, result_generation, project_epoch, latest stopped verification run_id and external_effects_inspected:true. It permits independent review again without accepting the result or reopening execution. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
 			case "task recurrence":
 				usage = "task recurrence TASK_ID; read-only recurrence status, next eligible period, due period, last generated child, schedule/policy revisions and exact blocked reason"
 			case "task occurrences":
@@ -264,6 +264,8 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "local-model init [AGENT_ID] [--agent AGENT_ID] [--model qwen3.8:27b] [--quantized] [--quantization auto|q4_K_M|q8_0|bf16] [--set-preference] [--reason REASON] [--input FILE]; initialize Qwen 3.8 27B locally on this computer or, when Founder specifies AGENT_ID, queue a 60-minute local-model-init AgentOperation so the target downloads verified runtime/weights, checks memory constraints, publishes model-options and optionally sets its preference"
 			case "local-model status":
 				usage = "local-model status [AGENT_ID|OPERATION_ID]; inspect local runtime/memory/initialized models on this computer, an agent's published local model-options and preferences, or a local-model-init AgentOperation"
+			case "task list":
+				usage = "task list [--project ID --assignee ID --owner ID --depends-on TASK_ID --status STATUS --include-archived --cursor CURSOR --limit N]. Owner follows the outcome across assignments. Depends-on selects direct dependents."
 			case "task summary":
 				usage = "task summary [--project ID --assignee ID --include-archived]; read-only server counts across all matching tasks grouped by status and Kanban lane, independent of page limits"
 			case "comment add", "comment edit", "worklog add":

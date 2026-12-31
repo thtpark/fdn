@@ -60,6 +60,9 @@ func (e *Engine) execute(ctx context.Context, c config.Worker, task domain.Task,
 }
 
 func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, launch Launch, manual bool) (err error) {
+	if err := dependencyHold(task); err != nil {
+		return err
+	}
 	ctx, launch = actionContext(ctx, launch)
 	if !domain.CodingRun(launch.Phase) {
 		return domain.Fail(domain.Internal, "coding invocation requires its explicit execution, verification or recovery phase")

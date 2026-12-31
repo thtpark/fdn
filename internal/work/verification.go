@@ -33,7 +33,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 			}
 			for _, task := range page.Items {
 				if task.ProjectID != project.ID || task.Status != domain.Completed || task.ArchivedAt != 0 ||
-					task.AssigneeID == me.ID || task.ActiveRun != nil || task.Repetitive || task.Result == nil ||
+					task.AssigneeID == me.ID || task.ActiveRun != nil || task.Repetitive || task.Result == nil || len(task.PendingDependencies) != 0 ||
 					task.Result.SpecGeneration != task.SpecGeneration || !domain.EligibleApprover(me, project, task, true) {
 					continue
 				}

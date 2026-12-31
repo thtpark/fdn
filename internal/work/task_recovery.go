@@ -30,6 +30,9 @@ type TaskRecoveryContext struct {
 // Reject known holds before fetching project notes, task history or private
 // recovery evidence. Recheck at admission, including the backoff timer.
 func (e *Engine) taskRecoveryEligibility(ctx context.Context, task domain.Task) error {
+	if err := dependencyHold(task); err != nil {
+		return err
+	}
 	if task.Status != domain.Paused || !task.UnsafeRetry || task.Waiting == nil || task.Waiting.Kind != "retry" ||
 		task.ActiveRun != nil || task.LastRunID == "" || task.Readiness == nil {
 		return domain.Fail(domain.Prerequisite, "task is not awaiting recovery under current readiness")

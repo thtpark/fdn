@@ -13,12 +13,13 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.97`) uses server SQL **17**, preserving
+overwritten. Current source (`0.3.98`) uses server SQL **18**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
 SQL14 credit usage ledgers, SQL15 recurring `task_occurrences` and retention
-indexes, SQL16 standing responsibilities and SQL17 worker update indexes. Source-bound acceptance and native deployment qualification remain
+indexes, SQL16 standing responsibilities and SQL17 worker update indexes.
+Source-bound acceptance and native deployment qualification remain
 separate; no hardware adapter or attestation is claimed.
 
 Native coordination uses version-2 protobuf message sessions over pinned SSH
@@ -27,6 +28,15 @@ account; transactional policy still decides what that identity may do. Scoped
 durable push replaces fixed message/task/session/control discovery polling.
 Local harnesses exercise 1,000 logical identities and 1,000 stored tasks;
 native 1,000-agent fleet capacity remains separate qualification.
+
+## Task coordination
+
+An owner can follow an outcome across assignments. A project delegate can
+see who has capacity, set prerequisites and direct overdue work to a reviewer.
+When the last prerequisite reaches Done, Foundation wakes the waiting task
+for review under its existing approval rules. See the
+[dispatch example](COMMANDS.md#task-coordination) and
+[server upgrade notes](DEPLOYMENT.md#upgrade-to-0398).
 
 ## Standing responsibilities
 
@@ -40,13 +50,12 @@ run periodically or after project activity. Owners
 use the existing work slot and project guidance. Only a normal, separately
 authorized task can change code or merge a pull request.
 
-See [commands and examples](COMMANDS.md#standing-responsibilities). In `0.3.97`,
+See [commands and examples](COMMANDS.md#standing-responsibilities). In `0.3.98`,
 responsibility listing, inspection, updates and reporting use a separately
-versioned native extension while keeping the base S2 handshake, rollout
-operations and SQL17 schema unchanged. Existing assignments keep their triggers
-and gain no reader access automatically; configure trusted local readers
-explicitly on each worker. Follow the
-[0.3.97 upgrade notes](DEPLOYMENT.md#upgrade-to-0397) for server-first rollout
+versioned native extension. The base S2 handshake and rollout operations are
+unchanged. Existing assignments keep their triggers. Configure trusted local
+readers explicitly on each worker. Follow the
+[0.3.98 upgrade notes](DEPLOYMENT.md#upgrade-to-0398) for server-first rollout
 compatibility, mixed-version limits and remaining client updates (use the
 [0.3.86 responsibilities cutover](DEPLOYMENT.md#responsibilities-upgrade) only
 when upgrading from `0.3.85`).

@@ -143,7 +143,21 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
-## Upgrade to 0.3.97
+## Upgrade to 0.3.98
+
+This release includes the responsibility readers and model preferences
+prepared for 0.3.97. You can upgrade directly from 0.3.96. Take a verified
+pre-upgrade backup and retain its recovery key. Upgrade the server first.
+SQL18 indexes direct task dependencies and outcome owners without changing
+existing task JSON. SQL17 binaries cannot open SQL18. Rollback requires
+restoring the matching pre-upgrade state with its compatible binaries.
+
+[Task coordination](COMMANDS.md#task-coordination) is opt-in. Existing tasks
+gain no owner, waits or notifications automatically. Project and task operations
+require the new `task_policy.proto` extension on both peers, including when
+upgrading from a 0.3.97 build. Update the CLI, identity proxy, service and
+embedded clients before using these operations. The S2 session handshake,
+maintenance and rollout operations and local SQL1 remain unchanged.
 
 Upgrade Foundation from 0.3.96 using the standard server-first rollout (the
 automatic server update in the Founder app or a
@@ -154,22 +168,15 @@ when idle after server verification. Servers still on 0.3.94 or 0.3.95 keep
 their existing drain-before-cutover behavior. Update the local Founder CLI and
 `agent-identity` as well.
 
-The base S2 session handshake (`payload.proto`), maintenance and rollout
-operations (`rollout.proto`), server **SQL17** and local **SQL1** schemas stay
-unchanged. No database migration is required, and existing receivers keep
-connectivity and upgrade operations available while workers catch up. Do not
-downgrade a live database that has recorded `tools` responsibility definitions
-or `allow_unverified_codex` catalog bindings to an older service.
-
 ### Native extension compatibility and mixed-version limits
 
-0.3.97 adds the separately versioned `responsibility_tools.proto` extension for
+0.3.98 includes the separately versioned `responsibility_tools.proto` extension for
 `GET /v1/responsibilities`, `GET /v1/responsibilities/{id}`,
 `POST /v1/responsibilities` and `POST /v1/responsibilities/{id}/report`. Both
 the identity proxy and server reject legacy or mismatched extension names
 before decoding. Upgrade the server, identity proxies (`agent-identity`),
 workers (`agent-service`), CLI (`agent-cli`) and clients using responsibility
-operations to matching 0.3.97 builds before assigning or reporting `tools`
+operations to matching 0.3.98 builds before assigning or reporting `tools`
 responsibilities; responsibility operations between mismatched versions are
 unavailable during the transition.
 
@@ -206,16 +213,16 @@ environment. See [local reader configuration](COMMANDS.md#using-local-readers).
 
 ### Remaining client updates and separate rollout
 
-Merging 0.3.97 on `main` prepares source only; official package publication
-(`v0.3.97`) and live host upgrades remain separate authorized steps. Matching
-client updates outside `thtpark/fdn` are also separate:
+Merging 0.3.98 on `main` prepares source. Publication of `v0.3.98` through
+the release branch and live host upgrades remain separate authorized steps.
+Client repositories need the corresponding transport updates.
 
-- **Web and Electron (`thtpark/fdn-ui-webapp`)**: update the bundled 0.3.97
+- **Web and Electron (`thtpark/fdn-ui-webapp`)**: update the bundled 0.3.98
   CLI/core transport binaries for matching responsibility, provider-catalog and
   task-policy extensions, and add UI controls for `tools` responsibilities
   separately.
 - **Apple clients (`thtpark/fdn-ui-ios`, `thtpark/fdn-ui-macos`)**: rebuild
-  against the 0.3.97 embedded runtime (`mobile/capi`) for matching native
+  against the 0.3.98 embedded runtime (`mobile/capi`) for matching native
   extension support, and add native UI controls separately.
 
 ## Upgrade to 0.3.96
@@ -467,14 +474,14 @@ and prior modes. Rebuild embedded clients against the same contract.
 
 ## Responsibilities upgrade
 
-In 0.3.97, the `tools` trigger adds a separately versioned contract for listing,
-showing, setting and reporting responsibilities. The base S2 handshake,
-rollout operations and SQL17 schema stay unchanged. Upgrade the server,
+In 0.3.98, the `tools` trigger uses a separately versioned contract for listing,
+showing, setting and reporting responsibilities. This release also migrates
+the server to SQL18. Upgrade the server,
 identity proxies, workers and clients using those operations to matching
 builds before assigning readers. Responsibility operations between mismatched
 versions are unavailable during the transition. Existing assignments keep
 their triggers. No reader is installed or enabled by upgrading. See the
-[0.3.97 upgrade notes](#upgrade-to-0397) and
+[0.3.98 upgrade notes](#upgrade-to-0398) and
 [local reader configuration](COMMANDS.md#using-local-readers).
 
 0.3.86 adds SQL16 and changes the S2 payload fingerprint. Upgrading only

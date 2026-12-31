@@ -34,6 +34,9 @@ their original names, fields and handshake checks.
 ## Task and project policy compatibility
 
 The generated `task_policy.proto` imports the unchanged base descriptors.
+The task extension includes coordination, derived wait state and the
+`owner` and `depends_on` filters for task lists. The pre-coordination
+task extension cannot exchange these operations with the new service.
 The changed project, task, grant, report and ownership operations append
 the SHA-256 of this extension to the operation name. Both peers must accept
 the exact name before decoding. Receivers on 0.3.94 can still establish a

@@ -84,7 +84,7 @@ WHERE json_extract(data, '$.active_run.agent_id')=?)`, id).Scan(&w.busy)
 // Return only actionable queues. Paused automation, deliberate task pauses,
 // unresolved questions and ordinary backoff are not management failures.
 func projectDuty(t domain.Task, p domain.Project, now int64) string {
-	if t.ActiveRun != nil || t.ArchivedAt != 0 || t.Status.Terminal() || t.NextAttemptAt > now {
+	if t.ActiveRun != nil || t.ArchivedAt != 0 || t.Status.Terminal() || t.NextAttemptAt > now || len(t.PendingDependencies) > 0 {
 		return ""
 	}
 	if t.Waiting != nil && (len(t.Waiting.QuestionIDs) > 0 || len(t.Waiting.RequestedIDs) > 0 ||
@@ -246,7 +246,9 @@ func (s *Store) observeProjectQueue(ctx context.Context, tx *sql.Tx, roster proj
 	var batch []domain.Task
 	if !p.Archived {
 		rows, err := tx.QueryContext(ctx, `SELECT data FROM tasks WHERE project_id=? AND archived=0 AND id>?
-AND status IN ('completed','paused','todo','backlogged') ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
+AND (status IN ('completed','paused','todo','backlogged')
+ OR (status='draft' AND json_extract(data,'$.coordination.escalate_after_minutes')>0))
+ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
 		if err != nil {
 			return err
 		}
@@ -261,6 +263,15 @@ AND status IN ('completed','paused','todo','backlogged') ORDER BY id LIMIT ?`, p
 		state.Cursor = batch[len(batch)-1].ID
 	}
 	for _, t := range batch {
+		// A project-wide alert can coalesce ordinary notices, but must not
+		// prevent evaluation of individual timers later in the same page.
+		configured, err := s.observeTaskEscalation(ctx, tx, founder, p, t, now)
+		if err != nil {
+			return err
+		}
+		if configured || state.Pending {
+			continue
+		}
 		duty := projectDuty(t, p, now)
 		if duty == "" || now-t.UpdatedAt < noReviewerGrace {
 			continue
@@ -268,7 +279,6 @@ AND status IN ('completed','paused','todo','backlogged') ORDER BY id LIMIT ?`, p
 		if state.NotifiedAt != 0 {
 			if t.UpdatedAt <= state.NotifiedAt {
 				state.Pending = true
-				break
 			}
 			continue
 		}
@@ -294,7 +304,6 @@ AND status IN ('completed','paused','todo','backlogged') ORDER BY id LIMIT ?`, p
 			return err
 		}
 		state.NotifiedAt, state.Pending = now, true
-		break
 	}
 	if state.Cursor == "" {
 		if !state.Pending {

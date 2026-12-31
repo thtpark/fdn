@@ -47,6 +47,9 @@ func invocationPrompt(context []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if launch.Task != nil && launch.Task.Coordination != nil {
+		contract += "Task coordination keeps the outcome owner accountable through delegation. Check the actual outcome against the acceptance criteria. Escalation signals a need for attention and never grants approval, permission, or retry authority.\n"
+	}
 	if launch.isPreparation() {
 		review, err := json.Marshal(clarificationReview(*launch.Task, launch.Discussion))
 		if err != nil {
@@ -129,6 +132,9 @@ type Launch struct {
 	Room                  *domain.MessageRoom    `json:"message_room,omitempty"`
 	RoomMessage           *domain.RoomMessage    `json:"room_message,omitempty"`
 	RoomDelivery          *domain.RoomDelivery   `json:"room_delivery,omitempty"`
+	// Only delegated triage turns include the workload and prerequisite options.
+	CandidateWorkload    map[string]candidateWorkload `json:"candidate_workload,omitempty"`
+	DependencyCandidates []dependencyCandidate        `json:"dependency_candidates,omitempty"`
 	// Older journal snapshots used the entire room as a thread. Never
 	// reinterpret a blocked legacy plan as authorization for a new task.
 	ScopedRoomReferences bool                               `json:"scoped_room_references,omitempty"`
@@ -528,6 +534,10 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 	}
 	sortTasksByPriority(tasks)
 	for _, task := range tasks {
+		if err := dependencyHold(task); err != nil {
+			status.Blockers = append(status.Blockers, Blocker{TaskID: task.ID, Code: domain.Prerequisite, Reason: domain.AsFault(err).Message})
+			continue
+		}
 		var conversation string
 		managed, err := e.State.Get(ctx, "conversation-task:"+task.ID, &conversation)
 		if err != nil {

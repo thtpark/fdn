@@ -120,7 +120,7 @@ func operationQueries(pattern string) map[string]bool {
 	case "GET /v1/announcements/audience":
 		names = []string{"scope", "project"}
 	case "GET /v1/tasks":
-		names = []string{"project", "assignee", "status", "include_archived", "limit", "cursor"}
+		names = []string{"project", "assignee", "owner", "depends_on", "status", "include_archived", "limit", "cursor"}
 	case "GET /v1/task-summary":
 		names = []string{"project", "assignee", "include_archived"}
 	case "GET /v1/events":

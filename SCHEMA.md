@@ -5,8 +5,11 @@ Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
 Native message protocol version is **2**. Server SQLite migration version is
-**17**. Local-worker SQLite remains **1**. Existing SQL5-SQL16 databases advance
-through ordered SQL17 after verified SQL10 filesystem materialization.
+**18**. Local-worker SQLite remains **1**. Existing SQL5-SQL17 databases advance
+through ordered SQL18 after verified SQL10 filesystem materialization.
+SQL18 adds `task_dependencies(task_id, prerequisite_id)`, the reverse index
+`task_dependents` and a partial `tasks_outcome_owner` index. SQL17 binaries
+cannot open SQL18. Existing tasks have no implicit policy or dependencies.
 SQL17 indexes target preflights, maintenance reservations, executing upgrades,
 active Founders and unleased permit hashes. SQL16 binaries cannot open SQL17.
 Earlier server-state formats below SQL5 remain unsupported.
@@ -1648,6 +1651,29 @@ The `suggested_models` and `allow_unverified_codex` fields travel on the
 versioned provider-catalog and task-policy schema extensions without changing
 the frozen base S2 session contract, so existing native receivers retain
 connectivity while peers agree on the exact extension digest before decoding.
+
+## Task coordination
+
+The optional `coordination` object on a task records `owner_id`, sorted
+`depends_on` and an optional pair of `escalate_after_minutes` and
+`escalate_to`. Only the task carries authority over its policy. Edge rows
+index that policy for direct lookups and cycle detection. Policy changes,
+edge updates, accepted-state transitions, affected task revisions, history
+and scoped updates commit together. The owner participates in the task
+update feed independently of the assignee.
+
+The server derives `pending_dependencies` from direct prerequisites outside
+`done`. A change stamps `dependency_revision` with the resulting task revision
+so a worker can distinguish repeated acceptance even in the same second.
+Running and completed work keep their admitted snapshot. New claims check
+current prerequisites. Withdrawing acceptance clears waiting work's clarity
+and ordinary readiness. A retry fence retains the approval needed to inspect
+prior effects. Recovery also waits for prerequisites.
+
+`coordination_since` records the current wait in Unix seconds. A policy,
+status or pending-set change resets this and clears `escalated_at`. Each
+due private escalation and its receipt are committed together. See
+[task coordination](COMMANDS.md#task-coordination) for authority and filters.
 
 ## Standing responsibilities
 

@@ -137,7 +137,7 @@ func (s *Store) prepareCommentFeedback(ctx context.Context, tx *sql.Tx, a domain
 	if task.Result == nil || task.Result.SpecGeneration != task.SpecGeneration || task.ActiveRun != nil {
 		return false, nil
 	}
-	if task.Status != domain.Completed && task.Status != domain.Todo {
+	if len(task.PendingDependencies) != 0 || (task.Status != domain.Completed && task.Status != domain.Todo) {
 		return false, nil
 	}
 	if task.Waiting != nil {

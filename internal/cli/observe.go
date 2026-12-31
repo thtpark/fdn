@@ -122,7 +122,7 @@ func (s observationSource) snapshot(ctx context.Context, q observe.Query) (any, 
 		return a.projectCommand(ctx, r, []string{"list"})
 	case "tasks":
 		args := append([]string{"list"}, page...)
-		for _, option := range []struct{ name, value string }{{"project", q.Project}, {"assignee", q.Assignee}, {"status", q.Status}} {
+		for _, option := range []struct{ name, value string }{{"project", q.Project}, {"assignee", q.Assignee}, {"owner", q.Owner}, {"depends-on", q.DependsOn}, {"status", q.Status}} {
 			if option.value != "" {
 				args = append(args, "--"+option.name, option.value)
 			}
