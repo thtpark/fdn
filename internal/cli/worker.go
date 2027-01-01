@@ -245,6 +245,9 @@ func (a *app) write(ctx context.Context, r *resources, path string, input any, r
 		if command.ExpectedRevision == 0 && revisionSource != "" {
 			var current struct {
 				Revision int64 `json:"revision"`
+				Budget   *struct {
+					Revision int64 `json:"revision"`
+				} `json:"budget"`
 			}
 			currentData, err := api.Call[json.RawMessage](ctx, r.client, "GET", revisionSource, nil)
 			if err != nil {
@@ -253,11 +256,15 @@ func (a *app) write(ctx context.Context, r *resources, path string, input any, r
 			if err := json.Unmarshal(currentData, &current); err != nil {
 				return nil, err
 			}
+			rev := current.Revision
+			if rev == 0 && current.Budget != nil {
+				rev = current.Budget.Revision
+			}
 			var fields map[string]json.RawMessage
 			if err := json.Unmarshal(data, &fields); err != nil {
 				return nil, err
 			}
-			fields["expected_revision"], err = json.Marshal(current.Revision)
+			fields["expected_revision"], err = json.Marshal(rev)
 			if err != nil {
 				return nil, err
 			}

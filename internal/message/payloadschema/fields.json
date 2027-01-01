@@ -189,6 +189,86 @@
       "name": "ticket"
     }
   },
+  "AgentCreditBudget": {
+    "AgentID": {
+      "id": 1,
+      "name": "agent_id"
+    },
+    "DailyCredits": {
+      "id": 6,
+      "name": "daily_credits"
+    },
+    "DailyMicroCredits": {
+      "id": 3,
+      "name": "daily_micro_credits"
+    },
+    "MonthlyCredits": {
+      "id": 8,
+      "name": "monthly_credits"
+    },
+    "MonthlyMicroCredits": {
+      "id": 5,
+      "name": "monthly_micro_credits"
+    },
+    "Reason": {
+      "id": 11,
+      "name": "reason"
+    },
+    "Revision": {
+      "id": 2,
+      "name": "revision"
+    },
+    "UpdatedAt": {
+      "id": 9,
+      "name": "updated_at"
+    },
+    "UpdatedBy": {
+      "id": 10,
+      "name": "updated_by"
+    },
+    "WeeklyCredits": {
+      "id": 7,
+      "name": "weekly_credits"
+    },
+    "WeeklyMicroCredits": {
+      "id": 4,
+      "name": "weekly_micro_credits"
+    }
+  },
+  "AgentCreditBudgetStatus": {
+    "ActiveExceptions": {
+      "id": 8,
+      "name": "active_exceptions"
+    },
+    "ActiveReservations": {
+      "id": 7,
+      "name": "active_reservations"
+    },
+    "AgentID": {
+      "id": 1,
+      "name": "agent_id"
+    },
+    "Budget": {
+      "id": 4,
+      "name": "budget"
+    },
+    "HasActiveCap": {
+      "id": 5,
+      "name": "has_active_cap"
+    },
+    "ObservedAt": {
+      "id": 2,
+      "name": "observed_at"
+    },
+    "Periods": {
+      "id": 6,
+      "name": "periods"
+    },
+    "Timezone": {
+      "id": 3,
+      "name": "timezone"
+    }
+  },
   "AgentCreditUsage": {
     "AgentID": {
       "id": 1,
@@ -1507,6 +1587,448 @@
     "URL": {
       "id": 2,
       "name": "url"
+    }
+  },
+  "CreditBudgetAuditEvent": {
+    "ActorID": {
+      "id": 4,
+      "name": "actor_id"
+    },
+    "ActualCredits": {
+      "id": 19,
+      "name": "actual_credits"
+    },
+    "ActualMicroCredits": {
+      "id": 18,
+      "name": "actual_micro_credits"
+    },
+    "AgentID": {
+      "id": 3,
+      "name": "agent_id"
+    },
+    "BlockingPeriod": {
+      "id": 12,
+      "name": "blocking_period"
+    },
+    "BlockingPeriods": {
+      "id": 13,
+      "name": "blocking_periods"
+    },
+    "CreatedAt": {
+      "id": 29,
+      "name": "created_at"
+    },
+    "DailyMicroCredits": {
+      "id": 24,
+      "name": "daily_micro_credits"
+    },
+    "EventType": {
+      "id": 5,
+      "name": "event_type"
+    },
+    "ExceptionID": {
+      "id": 9,
+      "name": "exception_id"
+    },
+    "ExpiresAt": {
+      "id": 27,
+      "name": "expires_at"
+    },
+    "ExtraCredits": {
+      "id": 23,
+      "name": "extra_credits"
+    },
+    "ExtraMicroCredits": {
+      "id": 22,
+      "name": "extra_micro_credits"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "InvocationID": {
+      "id": 7,
+      "name": "invocation_id"
+    },
+    "MonthlyMicroCredits": {
+      "id": 26,
+      "name": "monthly_micro_credits"
+    },
+    "OperationScope": {
+      "id": 6,
+      "name": "operation_scope"
+    },
+    "Periods": {
+      "id": 11,
+      "name": "periods"
+    },
+    "Provider": {
+      "id": 10,
+      "name": "provider"
+    },
+    "Reason": {
+      "id": 28,
+      "name": "reason"
+    },
+    "RemainingCredits": {
+      "id": 21,
+      "name": "remaining_credits"
+    },
+    "RemainingMicroCredits": {
+      "id": 20,
+      "name": "remaining_micro_credits"
+    },
+    "RequestedCredits": {
+      "id": 15,
+      "name": "requested_credits"
+    },
+    "RequestedMicroCredits": {
+      "id": 14,
+      "name": "requested_micro_credits"
+    },
+    "ReservationID": {
+      "id": 8,
+      "name": "reservation_id"
+    },
+    "ReservedCredits": {
+      "id": 17,
+      "name": "reserved_credits"
+    },
+    "ReservedMicroCredits": {
+      "id": 16,
+      "name": "reserved_micro_credits"
+    },
+    "Sequence": {
+      "id": 2,
+      "name": "sequence"
+    },
+    "WeeklyMicroCredits": {
+      "id": 25,
+      "name": "weekly_micro_credits"
+    }
+  },
+  "CreditBudgetException": {
+    "AffectedPeriods": {
+      "id": 4,
+      "name": "affected_periods"
+    },
+    "AgentID": {
+      "id": 2,
+      "name": "agent_id"
+    },
+    "ConsumedAt": {
+      "id": 12,
+      "name": "consumed_at"
+    },
+    "ExpiresAt": {
+      "id": 11,
+      "name": "expires_at"
+    },
+    "ExtraCredits": {
+      "id": 6,
+      "name": "extra_credits"
+    },
+    "ExtraMicroCredits": {
+      "id": 5,
+      "name": "extra_micro_credits"
+    },
+    "GrantedAt": {
+      "id": 10,
+      "name": "granted_at"
+    },
+    "GrantedBy": {
+      "id": 9,
+      "name": "granted_by"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "InvocationID": {
+      "id": 14,
+      "name": "invocation_id"
+    },
+    "OperationScope": {
+      "id": 3,
+      "name": "operation_scope"
+    },
+    "Reason": {
+      "id": 7,
+      "name": "reason"
+    },
+    "ReservationID": {
+      "id": 13,
+      "name": "reservation_id"
+    },
+    "RevokeReason": {
+      "id": 17,
+      "name": "revoke_reason"
+    },
+    "RevokedAt": {
+      "id": 16,
+      "name": "revoked_at"
+    },
+    "RevokedBy": {
+      "id": 15,
+      "name": "revoked_by"
+    },
+    "Status": {
+      "id": 8,
+      "name": "status"
+    }
+  },
+  "CreditBudgetExceptionRequest": {
+    "AffectedPeriods": {
+      "id": 4,
+      "name": "affected_periods"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "ExpiresAt": {
+      "id": 7,
+      "name": "expires_at"
+    },
+    "ExtraMicroCredits": {
+      "id": 5,
+      "name": "extra_micro_credits"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "OperationScope": {
+      "id": 3,
+      "name": "operation_scope"
+    },
+    "Reason": {
+      "id": 6,
+      "name": "reason"
+    }
+  },
+  "CreditBudgetExceptionRevokeRequest": {
+    "ExceptionID": {
+      "id": 3,
+      "name": "exception_id"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Reason": {
+      "id": 4,
+      "name": "reason"
+    }
+  },
+  "CreditBudgetSetRequest": {
+    "DailyMicroCredits": {
+      "id": 3,
+      "name": "daily_micro_credits"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "MonthlyMicroCredits": {
+      "id": 5,
+      "name": "monthly_micro_credits"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Reason": {
+      "id": 6,
+      "name": "reason"
+    },
+    "WeeklyMicroCredits": {
+      "id": 4,
+      "name": "weekly_micro_credits"
+    }
+  },
+  "CreditReservation": {
+    "AgentID": {
+      "id": 2,
+      "name": "agent_id"
+    },
+    "Bounded": {
+      "id": 11,
+      "name": "bounded"
+    },
+    "ExceptionExtraMicroCredits": {
+      "id": 19,
+      "name": "exception_extra_micro_credits"
+    },
+    "ExceptionID": {
+      "id": 17,
+      "name": "exception_id"
+    },
+    "ExceptionPeriods": {
+      "id": 18,
+      "name": "exception_periods"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "InvocationID": {
+      "id": 3,
+      "name": "invocation_id"
+    },
+    "Model": {
+      "id": 9,
+      "name": "model"
+    },
+    "OperationScope": {
+      "id": 4,
+      "name": "operation_scope"
+    },
+    "Phase": {
+      "id": 7,
+      "name": "phase"
+    },
+    "Provider": {
+      "id": 8,
+      "name": "provider"
+    },
+    "Reason": {
+      "id": 20,
+      "name": "reason"
+    },
+    "ReservedAt": {
+      "id": 21,
+      "name": "reserved_at"
+    },
+    "ReservedCredits": {
+      "id": 13,
+      "name": "reserved_credits"
+    },
+    "ReservedMicroCredits": {
+      "id": 12,
+      "name": "reserved_micro_credits"
+    },
+    "RunID": {
+      "id": 6,
+      "name": "run_id"
+    },
+    "SettledCredits": {
+      "id": 15,
+      "name": "settled_credits"
+    },
+    "SettledMicroCredits": {
+      "id": 14,
+      "name": "settled_micro_credits"
+    },
+    "Status": {
+      "id": 10,
+      "name": "status"
+    },
+    "TaskID": {
+      "id": 5,
+      "name": "task_id"
+    },
+    "UpdatedAt": {
+      "id": 22,
+      "name": "updated_at"
+    },
+    "UsageEventID": {
+      "id": 16,
+      "name": "usage_event_id"
+    }
+  },
+  "CreditReservationOutcome": {
+    "Budget": {
+      "id": 2,
+      "name": "budget"
+    },
+    "Reservation": {
+      "id": 1,
+      "name": "reservation"
+    }
+  },
+  "CreditReservationRequest": {
+    "Bounded": {
+      "id": 10,
+      "name": "bounded"
+    },
+    "ExceptionID": {
+      "id": 12,
+      "name": "exception_id"
+    },
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "InvocationID": {
+      "id": 3,
+      "name": "invocation_id"
+    },
+    "MaxMicroCredits": {
+      "id": 11,
+      "name": "max_micro_credits"
+    },
+    "Model": {
+      "id": 9,
+      "name": "model"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "OperationScope": {
+      "id": 4,
+      "name": "operation_scope"
+    },
+    "Phase": {
+      "id": 7,
+      "name": "phase"
+    },
+    "Provider": {
+      "id": 8,
+      "name": "provider"
+    },
+    "Reason": {
+      "id": 13,
+      "name": "reason"
+    },
+    "RunID": {
+      "id": 6,
+      "name": "run_id"
+    },
+    "TaskID": {
+      "id": 5,
+      "name": "task_id"
+    }
+  },
+  "CreditReservationUpdateRequest": {
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "InvocationID": {
+      "id": 4,
+      "name": "invocation_id"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Reason": {
+      "id": 6,
+      "name": "reason"
+    },
+    "ReservationID": {
+      "id": 3,
+      "name": "reservation_id"
+    },
+    "Status": {
+      "id": 5,
+      "name": "status"
     }
   },
   "CreditUsageTotals": {
@@ -3661,6 +4183,76 @@
     "Proof": {
       "id": 3,
       "name": "proof"
+    }
+  },
+  "PeriodCreditBalance": {
+    "ByProvider": {
+      "id": 17,
+      "name": "by_provider"
+    },
+    "CommittedCredits": {
+      "id": 12,
+      "name": "committed_credits"
+    },
+    "CommittedMicroCredits": {
+      "id": 11,
+      "name": "committed_micro_credits"
+    },
+    "LimitCredits": {
+      "id": 6,
+      "name": "limit_credits"
+    },
+    "LimitMicroCredits": {
+      "id": 5,
+      "name": "limit_micro_credits"
+    },
+    "OverageCredits": {
+      "id": 16,
+      "name": "overage_credits"
+    },
+    "OverageMicroCredits": {
+      "id": 15,
+      "name": "overage_micro_credits"
+    },
+    "Period": {
+      "id": 1,
+      "name": "period"
+    },
+    "PeriodKey": {
+      "id": 2,
+      "name": "period_key"
+    },
+    "RemainingCredits": {
+      "id": 14,
+      "name": "remaining_credits"
+    },
+    "RemainingMicroCredits": {
+      "id": 13,
+      "name": "remaining_micro_credits"
+    },
+    "ReservedCredits": {
+      "id": 10,
+      "name": "reserved_credits"
+    },
+    "ReservedMicroCredits": {
+      "id": 9,
+      "name": "reserved_micro_credits"
+    },
+    "ResetAt": {
+      "id": 4,
+      "name": "reset_at"
+    },
+    "UsedCredits": {
+      "id": 8,
+      "name": "used_credits"
+    },
+    "UsedMicroCredits": {
+      "id": 7,
+      "name": "used_micro_credits"
+    },
+    "WindowStartAt": {
+      "id": 3,
+      "name": "window_start_at"
     }
   },
   "PeriodWindow": {

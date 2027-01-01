@@ -291,6 +291,41 @@ func (s *Server) routes() {
 		q := r.URL.Query()
 		return s.Store.QueryUsage(r.Context(), a.ID, q.Get("start"), q.Get("end"), q.Get("agent"), q.Get("cursor"), limit)
 	})
+	read(s, "GET /v1/agents/{id}/budget", func(r *operationRequest, a domain.Agent) (domain.AgentCreditBudgetStatus, error) {
+		if err := monitoringRead(r, false); err != nil {
+			return domain.AgentCreditBudgetStatus{}, err
+		}
+		return s.Store.AgentCreditBudget(r.Context(), a.ID, r.PathValue("id"))
+	})
+	body(s, "POST /v1/agents/{id}/budget", false, func(r *operationRequest, a domain.Agent, q domain.CreditBudgetSetRequest) (domain.AgentCreditBudgetStatus, error) {
+		return s.Store.SetAgentCreditBudget(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	body(s, "POST /v1/agents/{id}/budget/reservations", false, func(r *operationRequest, a domain.Agent, q domain.CreditReservationRequest) (domain.CreditReservationOutcome, error) {
+		if a.ID != r.PathValue("id") {
+			return domain.CreditReservationOutcome{}, domain.Fail(domain.Denied, "agents may only reserve their own credit allowance")
+		}
+		return s.Store.ReserveAgentCredits(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	body(s, "POST /v1/agents/{id}/budget/reservation-state", false, func(r *operationRequest, a domain.Agent, q domain.CreditReservationUpdateRequest) (domain.CreditReservation, error) {
+		return s.Store.UpdateCreditReservation(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	body(s, "POST /v1/agents/{id}/budget/exceptions", false, func(r *operationRequest, a domain.Agent, q domain.CreditBudgetExceptionRequest) (domain.CreditBudgetException, error) {
+		return s.Store.GrantCreditBudgetException(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	body(s, "POST /v1/agents/{id}/budget/exception-revoke", false, func(r *operationRequest, a domain.Agent, q domain.CreditBudgetExceptionRevokeRequest) (domain.CreditBudgetException, error) {
+		return s.Store.RevokeCreditBudgetException(r.Context(), a.ID, r.PathValue("id"), q)
+	})
+	read(s, "GET /v1/agents/{id}/budget/audit", func(r *operationRequest, a domain.Agent) (domain.Page[domain.CreditBudgetAuditEvent], error) {
+		if err := budgetAuditQueryRead(r); err != nil {
+			return domain.Page[domain.CreditBudgetAuditEvent]{}, err
+		}
+		limit, err := queryLimit(r)
+		if err != nil {
+			return domain.Page[domain.CreditBudgetAuditEvent]{}, err
+		}
+		q := r.URL.Query()
+		return s.Store.QueryCreditBudgetAudit(r.Context(), a.ID, r.PathValue("id"), q.Get("event_type"), q.Get("cursor"), limit)
+	})
 	body(s, "POST /v1/agents/{id}/status", false, func(r *operationRequest, a domain.Agent, q domain.AgentStatusRequest) (domain.AgentStatusReceipt, error) {
 		return s.Store.PublishAgentStatus(r.Context(), a.ID, r.PathValue("id"), q)
 	})

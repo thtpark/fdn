@@ -66,6 +66,12 @@ reads and existing result reports have bounded legacy aliases. Definition
 writes require a contract that includes scoped tools. All extension digests
 from 0.3.98 remain registered. Unrecognized suffixes are denied.
 
+Per-agent credit budget operations use `budget.proto`, which imports the frozen
+base contract and defines only the budget limit, reservation, exception and
+audit payload types (`Budget_*`). Its operation names are suffixed with the
+lowercase SHA-256 hex digest of `budget.proto` (`BudgetSchemaSHA256()`), leaving
+`payload.proto` and existing legacy base profiles byte-identical.
+
 ## API and lifetime
 
 * `Call(ctx, Request)` multiplexes both directions. Calls run concurrently and

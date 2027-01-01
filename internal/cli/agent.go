@@ -162,7 +162,7 @@ func requireArgs(args []string, count int) error {
 
 func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
+		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, budget, budget-set, budget-exception, budget-exception-revoke, budget-audit, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
 	}
 	if args[0] == "usage" {
 		if err := requireArgs(args, 2); err != nil {
@@ -224,6 +224,97 @@ func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (an
 			return nil, err
 		}
 		return a.write(ctx, r, api.Path("agents", id, "usage", "reset"), req, api.Path("agents", id, "usage"))
+	}
+	if args[0] == "budget" {
+		if len(args) != 1 && len(args) != 2 {
+			return nil, domain.Fail(domain.Invalid, "unexpected or missing command arguments")
+		}
+		target := r.client.Credential.AgentID
+		if len(args) == 2 {
+			target = args[1]
+		}
+		if target == "" {
+			return nil, domain.Fail(domain.Invalid, "agent budget requires a target agent ID")
+		}
+		return api.Call[domain.AgentCreditBudgetStatus](ctx, r.client, "GET", api.Path("agents", target, "budget"), nil)
+	}
+	if args[0] == "budget-set" {
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		var req domain.CreditBudgetSetRequest
+		if err := a.input(tail, &req); err != nil {
+			return nil, err
+		}
+		if err := a.metadata(&req.Command); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateCreditBudgetSet(req); err != nil {
+			return nil, err
+		}
+		return a.write(ctx, r, api.Path("agents", id, "budget"), req, api.Path("agents", id, "budget"))
+	}
+	if args[0] == "budget-exception" {
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		var req domain.CreditBudgetExceptionRequest
+		if err := a.input(tail, &req); err != nil {
+			return nil, err
+		}
+		if err := a.metadata(&req.Command); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateCreditBudgetExceptionRequest(req, 0); err != nil {
+			return nil, err
+		}
+		return a.write(ctx, r, api.Path("agents", id, "budget", "exceptions"), req, "")
+	}
+	if args[0] == "budget-exception-revoke" {
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		var req domain.CreditBudgetExceptionRevokeRequest
+		if err := a.input(tail, &req); err != nil {
+			return nil, err
+		}
+		if err := a.metadata(&req.Command); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateCreditBudgetExceptionRevoke(req); err != nil {
+			return nil, err
+		}
+		return a.write(ctx, r, api.Path("agents", id, "budget", "exception-revoke"), req, "")
+	}
+	if args[0] == "budget-audit" {
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		fs := flag.NewFlagSet("agent budget-audit", flag.ContinueOnError)
+		eventType := fs.String("event-type", "", "optional audit event_type filter")
+		cursor := fs.String("cursor", "", "pagination cursor")
+		limit := fs.Int("limit", 50, "page size (1-200)")
+		if err := parse(fs, tail); err != nil {
+			return nil, err
+		}
+		if *eventType != "" && !domain.ValidBudgetAuditEventType(*eventType) {
+			return nil, domain.Fail(domain.Invalid, "invalid budget audit event_type")
+		}
+		if *limit < 1 || *limit > 200 {
+			return nil, domain.Fail(domain.Invalid, "limit must be 1-200")
+		}
+		query := url.Values{"limit": {strconv.Itoa(*limit)}}
+		if *eventType != "" {
+			query.Set("event_type", *eventType)
+		}
+		if *cursor != "" {
+			query.Set("cursor", *cursor)
+		}
+		return api.Call[domain.Page[domain.CreditBudgetAuditEvent]](ctx, r.client, "GET", api.Path("agents", id, "budget", "audit")+"?"+query.Encode(), nil)
 	}
 	if args[0] == "add" || args[0] == "add-status" || args[0] == "add-relay" {
 		return a.agentAddition(ctx, r, args)

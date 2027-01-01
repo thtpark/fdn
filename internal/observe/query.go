@@ -32,9 +32,10 @@ type Query struct {
 	Search          string `json:"search,omitempty"`
 	Start           string `json:"start,omitempty"`
 	End             string `json:"end,omitempty"`
+	EventType       string `json:"event_type,omitempty"`
 }
 
-var kinds = strings.Fields("foundationHistory serverHistory protocol version help status identity work agents agent environment modelOptions usage usageQuery announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
+var kinds = strings.Fields("foundationHistory serverHistory protocol version help status identity work agents agent environment modelOptions usage usageQuery budget budgetAudit announcementAudience projects project tasks taskSummary task taskRecurrence taskOccurrences taskHistory runs run discussion entry inbox message messageHistory thread threadPage messageDiagnostics rooms room roomMessages roomMessage mentions responsibilities responsibility note noteHistory noteContext files file fileChunk publications publication publicationVersions publicationVersion knowledge knowledgeItem knowledgeHistory workspaces inventory inventoryRefresh preferences provider sessions session grants grant screens sharing sharingSessions sharingStatus devices diagnostics operation retention upgrade configuration guides guide doctor events repositories repository products product build releases release softwareInventory softwareConsumers softwareControl softwareDeployment softwareMaintenance")
 
 func (q Query) Validate() error {
 	if !slices.Contains(kinds, q.Kind) || q.Limit < 0 || q.Limit > 200 || len(q.Cursor) > 512 || q.Offset < 0 || q.Offset > domain.MaxFileSize {
@@ -46,10 +47,13 @@ func (q Query) Validate() error {
 	if (q.Kind == "responsibility" && !domain.ValidOperation(q.ID)) || (q.Kind == "responsibilities" && q.Limit > 100) {
 		return domain.Fail(domain.Invalid, "invalid responsibility ID or page size")
 	}
-	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Owner, q.DependsOn, q.Peer, q.Product, q.Start, q.End} {
+	for _, value := range []string{q.ID, q.Project, q.Assignee, q.Owner, q.DependsOn, q.Peer, q.Product, q.Start, q.End, q.EventType} {
 		if len(value) > 512 || strings.ContainsAny(value, "\x00\r\n") || strings.HasPrefix(value, "-") {
 			return domain.Fail(domain.Invalid, "invalid observer query target")
 		}
+	}
+	if q.EventType != "" && q.Kind != "budgetAudit" {
+		return domain.Fail(domain.Invalid, "event_type is only supported for budgetAudit queries")
 	}
 	return nil
 }
@@ -69,7 +73,7 @@ func (q Query) SampleInterval() time.Duration {
 		return 5 * time.Second
 	case "work", "knowledge", "knowledgeItem", "knowledgeHistory", "workspaces", "inventory", "preferences", "configuration", "screens", "upgrade", "diagnostics", "messageDiagnostics":
 		return 5 * time.Second
-	case "agents", "agent", "environment", "modelOptions", "usage", "retention":
+	case "agents", "agent", "environment", "modelOptions", "usage", "budget", "retention":
 		return 30 * time.Second
 	default:
 		return 0
@@ -106,6 +110,10 @@ func (q Query) Matches(u domain.Update, actor string) bool {
 		return u.SourceID == q.ID && (u.Topic == "agent-usage" || u.Topic == "agent")
 	case "usageQuery":
 		return u.Topic == "agent-usage" && (q.ID == "" || u.SourceID == q.ID)
+	case "budget":
+		return u.SourceID == q.ID && (u.Topic == "agent-budget" || u.Topic == "agent-usage" || u.Topic == "agent")
+	case "budgetAudit":
+		return u.SourceID == q.ID && u.Topic == "agent-budget"
 	case "projects":
 		return u.Topic == "project" || u.Topic == "project-creation"
 	case "project":
@@ -221,7 +229,7 @@ func Filters(queries []Query, actor string) (domain.UpdateFilter, domain.UpdateF
 			}
 		case "agents":
 			public.Topics = append(public.Topics, "agent", "agent-mode", "agent-status", "agent-usage")
-		case "agent", "diagnostics", "modelOptions", "environment", "usage":
+		case "agent", "diagnostics", "modelOptions", "environment", "usage", "budget", "budgetAudit":
 			public.Sources = append(public.Sources, q.ID)
 		case "usageQuery":
 			public.Topics = append(public.Topics, "agent-usage")

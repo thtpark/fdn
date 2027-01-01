@@ -43,9 +43,9 @@ func (e *Engine) recordInvocationUsage(
 	invokeErr error,
 	runCtxErr error,
 	duration time.Duration,
-) {
+) bool {
 	if e.State == nil {
-		return
+		return false
 	}
 	u := observed
 	if u == nil && reply.ObservedUsage != nil {
@@ -55,7 +55,7 @@ func (e *Engine) recordInvocationUsage(
 	durationMS := max(0, duration.Milliseconds())
 	if u == nil {
 		if invokeErr != nil {
-			return
+			return false
 		}
 		replyLen := len(reply.Summary)
 		for _, ev := range reply.Evidence {
@@ -126,13 +126,13 @@ func (e *Engine) recordInvocationUsage(
 		if e.Log != nil {
 			e.Log.Warn("skipping invalid invocation usage report", "invocation", j.ID, "error", err)
 		}
-		return
+		return false
 	}
 	if err := e.enqueueUsageReport(ctx, req); err != nil {
 		if e.Log != nil {
 			e.Log.Warn("failed to persist invocation usage report locally", "invocation", j.ID, "error", err)
 		}
-		return
+		return false
 	}
 	// The coding result still has to reach the private journal. A slow or
 	// offline Foundation must not exhaust its save deadline sending usage.
@@ -140,6 +140,7 @@ func (e *Engine) recordInvocationUsage(
 	if !domain.CodingRun(j.Kind) {
 		e.flushUsageReports(ctx)
 	}
+	return true
 }
 
 func (e *Engine) enqueueUsageReport(ctx context.Context, req domain.UsageReportRequest) error {

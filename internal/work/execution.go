@@ -108,17 +108,28 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if err != nil {
 		return err
 	}
+	var capturedUsage *provider.ObservedUsage
+	inv := provider.Invocation{
+		ID: j.ID, Provider: j.Provider, Path: health.Path, Model: model,
+		Prompt: prompt, Workspace: binding.Path, Coding: true, TaskID: task.ID,
+		Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
+	}
+	if err := e.reserveInvocationBudget(ctx, launch, &j, &inv); err != nil {
+		return err
+	}
 	j.State, j.WorkspaceRef, j.Token = "claim-prepared", binding.Ref, domain.NewToken()
 	j.Claim = &domain.ClaimRequest{Command: domain.Command{OperationID: j.ID + ".claim", ExpectedRevision: task.Revision}, SpecGeneration: task.SpecGeneration, TokenHash: domain.Hash(j.Token), Provider: health.Provider, Model: model}
 	if verification {
 		j.Claim.Kind, j.Claim.ResultGeneration, j.Claim.ProjectEpoch = domain.VerificationRun, task.ResultGeneration, launch.Project.Epoch
 	} else if recovery {
 		if launch.Recovery == nil || launch.Project == nil {
+			e.releaseUnusedReservation(ctx, &j, "recovery invocation missing prior run or project before claim")
 			return domain.Fail(domain.Internal, "recovery invocation omitted its exact prior run or project")
 		}
 		j.Claim.Kind, j.Claim.SourceRunID, j.Claim.ProjectEpoch = domain.RecoveryRun, launch.Recovery.SourceRun.ID, launch.Project.Epoch
 	}
 	if err := e.State.SaveJournal(ctx, j); err != nil {
+		e.releaseUnusedReservation(ctx, &j, "claim journal save failed before provider launch")
 		return err
 	}
 	run, err := api.Call[domain.Run](ctx, e.Client, "POST", api.Path("tasks", task.ID, "claim"), j.Claim)
@@ -126,6 +137,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		if domain.AsFault(err).Code != domain.Unavailable {
 			j.State = "stale"
 			j.Problem = "claim was not accepted"
+			e.releaseUnusedReservation(context.WithoutCancel(ctx), &j, "task claim was not accepted before provider launch")
 			err = errors.Join(err, e.State.SaveJournal(context.WithoutCancel(ctx), j))
 		}
 		return err
@@ -182,22 +194,22 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	go e.guardMode(runCtx, cancel, manual, binding.Ref)
 	stopProgress := e.startCodingProgress(runCtx, task, run, launch, j.ID)
 	startedInvoke := e.Now()
-	var capturedUsage *provider.ObservedUsage
-	reply, invokeErr := e.Executor.Invoke(runCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: health.Path, Model: model,
-		Prompt: prompt, Workspace: workspace, Coding: true, TaskID: task.ID, RunID: run.ID,
-		Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
-		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(runCtx, j.ID, deadline) },
-		OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
-		Started: func(pid int) error {
-			j.PID = pid
-			if err := e.State.SaveJournal(runCtx, j); err != nil {
-				return err
-			}
-			if pid > 0 {
-				execution.started.Store(true)
-			}
-			return context.Cause(runCtx)
-		}})
+	inv.Prompt = prompt
+	inv.Workspace = workspace
+	inv.RunID = run.ID
+	inv.OnProgress = func(deadline time.Time) { _ = e.extendInvocationDeadline(runCtx, j.ID, deadline) }
+	inv.OnUsage = func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal }
+	inv.Started = func(pid int) error {
+		j.PID = pid
+		if err := e.State.SaveJournal(runCtx, j); err != nil {
+			return err
+		}
+		if pid > 0 {
+			execution.started.Store(true)
+		}
+		return context.Cause(runCtx)
+	}
+	reply, invokeErr := e.Executor.Invoke(runCtx, inv)
 	stopProgress()
 	invokeDuration := e.Now().Sub(startedInvoke)
 	if invokeErr == nil {
@@ -209,8 +221,14 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
-	e.recordInvocationUsage(saveCtx, j, len(prompt), reply, capturedUsage, invokeErr, runCtx.Err(), invokeDuration)
+	reportedUsage := e.recordInvocationUsage(saveCtx, j, len(prompt), reply, capturedUsage, invokeErr, runCtx.Err(), invokeDuration)
+	if !reportedUsage {
+		e.markReservationUncertain(saveCtx, &j, "coding invocation ended without settled usage telemetry")
+	}
 	if checkCleanup(invokeErr) {
+		if reportedUsage {
+			e.flushUsageReports(saveCtx)
+		}
 		j.State, j.Problem = "uncertain", "provider process-tree cleanup is unproven; confirm it stopped before recovery"
 		saveErr := e.State.SaveJournal(saveCtx, j)
 		return errors.Join(invokeErr, saveErr, e.invocationBlocked(saveCtx, c, j, launch, invokeErr))
@@ -482,6 +500,7 @@ func (e *Engine) notStarted(ctx context.Context, j *local.Journal, reason string
 		}
 		deferWorkUntil(ctx, e.Now().Add(time.Duration(c.PollSeconds)*time.Second))
 	}
+	e.releaseUnusedReservation(ctx, j, reason)
 	if err := e.queueReport(ctx, j); err != nil {
 		return err
 	}

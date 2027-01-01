@@ -425,6 +425,19 @@ func Contracts() (base, rollout string, err error) {
 			// Task coordination is nested exclusively in the task extension.
 			// Do not register its standalone page, map and list in the base.
 			continue
+		case reflect.TypeFor[domain.AgentCreditBudget](), reflect.TypeFor[domain.Page[domain.AgentCreditBudget]](),
+			reflect.TypeFor[domain.PeriodCreditBalance](), reflect.TypeFor[domain.Page[domain.PeriodCreditBalance]](),
+			reflect.TypeFor[domain.CreditReservation](), reflect.TypeFor[domain.Page[domain.CreditReservation]](),
+			reflect.TypeFor[domain.CreditBudgetException](), reflect.TypeFor[domain.Page[domain.CreditBudgetException]](),
+			reflect.TypeFor[domain.AgentCreditBudgetStatus](), reflect.TypeFor[domain.Page[domain.AgentCreditBudgetStatus]](),
+			reflect.TypeFor[domain.CreditBudgetSetRequest](), reflect.TypeFor[domain.Page[domain.CreditBudgetSetRequest]](),
+			reflect.TypeFor[domain.CreditReservationRequest](), reflect.TypeFor[domain.Page[domain.CreditReservationRequest]](),
+			reflect.TypeFor[domain.CreditReservationOutcome](), reflect.TypeFor[domain.Page[domain.CreditReservationOutcome]](),
+			reflect.TypeFor[domain.CreditReservationUpdateRequest](), reflect.TypeFor[domain.Page[domain.CreditReservationUpdateRequest]](),
+			reflect.TypeFor[domain.CreditBudgetExceptionRequest](), reflect.TypeFor[domain.Page[domain.CreditBudgetExceptionRequest]](),
+			reflect.TypeFor[domain.CreditBudgetExceptionRevokeRequest](), reflect.TypeFor[domain.Page[domain.CreditBudgetExceptionRevokeRequest]](),
+			reflect.TypeFor[domain.CreditBudgetAuditEvent](), reflect.TypeFor[domain.Page[domain.CreditBudgetAuditEvent]]():
+			continue
 		}
 		if rolloutRoot(t) {
 			extra = append(extra, t)
@@ -628,4 +641,42 @@ func HistoryContract() (string, error) {
 	return operationContract(file, map[string]bool{
 		"Go_HistoryPage": true, "Go_VersionEntry": true, "List_Go_VersionEntry": true,
 	}, "History_"), nil
+}
+
+// BudgetContract binds per-agent credit budget configuration, reservation,
+// Founder exception, and audit operations independently of the frozen base.
+func BudgetContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.AgentCreditBudgetStatus](),
+		reflect.TypeFor[domain.CreditBudgetSetRequest](),
+		reflect.TypeFor[domain.CreditReservationRequest](),
+		reflect.TypeFor[domain.CreditReservationOutcome](),
+		reflect.TypeFor[domain.CreditReservationUpdateRequest](),
+		reflect.TypeFor[domain.CreditBudgetExceptionRequest](),
+		reflect.TypeFor[domain.CreditBudgetExceptionRevokeRequest](),
+		reflect.TypeFor[domain.Page[domain.CreditBudgetAuditEvent]](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_AgentCreditBudget":                  true,
+		"Go_PeriodCreditBalance":                true,
+		"List_Go_PeriodCreditBalance":           true,
+		"Go_CreditReservation":                  true,
+		"List_Go_CreditReservation":             true,
+		"Go_CreditBudgetException":              true,
+		"List_Go_CreditBudgetException":         true,
+		"Go_AgentCreditBudgetStatus":            true,
+		"Go_CreditBudgetSetRequest":             true,
+		"Go_CreditReservationRequest":           true,
+		"Go_CreditReservationOutcome":           true,
+		"Go_CreditReservationUpdateRequest":     true,
+		"Go_CreditBudgetExceptionRequest":       true,
+		"Go_CreditBudgetExceptionRevokeRequest": true,
+		"Go_CreditBudgetAuditEvent":             true,
+		"List_Go_CreditBudgetAuditEvent":        true,
+		"Page_Go_CreditBudgetAuditEvent":        true,
+	}
+	return operationContract(file, names, "Budget_"), nil
 }

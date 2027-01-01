@@ -286,22 +286,23 @@ type Health struct {
 }
 
 type Invocation struct {
-	TaskID       string
-	RunID        string
-	ID           string
-	Provider     string
-	Model        string
-	Path         string
-	Prompt       string
-	Workspace    string
-	Coding       bool
-	Preparation  bool
-	Timeout      time.Duration
-	StallTimeout time.Duration
-	MaxTimeout   time.Duration
-	OnProgress   func(time.Time)
-	OnUsage      func(ObservedUsage)
-	Started      func(int) error
+	TaskID          string
+	RunID           string
+	ID              string
+	Provider        string
+	Model           string
+	Path            string
+	Prompt          string
+	Workspace       string
+	Coding          bool
+	Preparation     bool
+	MaxMicroCredits int64
+	Timeout         time.Duration
+	StallTimeout    time.Duration
+	MaxTimeout      time.Duration
+	OnProgress      func(time.Time)
+	OnUsage         func(ObservedUsage)
+	Started         func(int) error
 }
 
 type Executor interface {
@@ -314,6 +315,7 @@ type Manager struct {
 	Runner              process.Runner
 	MemoryProbe         func(context.Context) (LocalMemory, error)
 	LocalReleaseBaseURL string
+	InvocationBounder   func(context.Context, Invocation) InvocationBound
 }
 
 func New(c config.Worker) *Manager { return &Manager{Config: c, Runner: process.Native{}} }

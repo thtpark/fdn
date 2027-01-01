@@ -315,6 +315,66 @@ func (f *pushFixture) RoundTrip(request *http.Request) (*http.Response, error) {
 			},
 		}, nil)
 	}
+	if request.Method == http.MethodPost && path == "/v1/agents/"+f.me.ID+"/budget/reservations" {
+		var body domain.CreditReservationRequest
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateCreditReservationRequest(body); err != nil {
+			return nil, err
+		}
+		reserved := int64(0)
+		if body.MaxMicroCredits != nil {
+			reserved = *body.MaxMicroCredits
+		}
+		now := time.Now().Unix()
+		res := domain.CreditReservation{
+			ID:                   "cres_fixture_" + body.InvocationID,
+			AgentID:              f.me.ID,
+			InvocationID:         body.InvocationID,
+			OperationScope:       body.OperationScope,
+			TaskID:               body.TaskID,
+			RunID:                body.RunID,
+			Phase:                body.Phase,
+			Provider:             body.Provider,
+			Model:                body.Model,
+			Status:               domain.ReservationStatusActive,
+			Bounded:              body.Bounded,
+			ReservedMicroCredits: reserved,
+			ReservedAt:           now,
+			UpdatedAt:            now,
+		}
+		res.Normalize()
+		return f.response(domain.CreditReservationOutcome{
+			Reservation: res,
+			Budget: domain.AgentCreditBudgetStatus{
+				AgentID:    f.me.ID,
+				ObservedAt: now,
+				Timezone:   domain.BudgetTimezoneUTC,
+				Budget:     domain.AgentCreditBudget{AgentID: f.me.ID, Revision: 1},
+			},
+		}, nil)
+	}
+	if request.Method == http.MethodPost && path == "/v1/agents/"+f.me.ID+"/budget/reservation-state" {
+		var body domain.CreditReservationUpdateRequest
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		if err := domain.ValidateCreditReservationUpdate(body); err != nil {
+			return nil, err
+		}
+		now := time.Now().Unix()
+		res := domain.CreditReservation{
+			ID:           body.ReservationID,
+			AgentID:      f.me.ID,
+			InvocationID: body.InvocationID,
+			Status:       body.Status,
+			Reason:       body.Reason,
+			UpdatedAt:    now,
+		}
+		res.Normalize()
+		return f.response(res, nil)
+	}
 	if request.Method == http.MethodPost && strings.HasPrefix(path, "/v1/messages") {
 		body, err := io.ReadAll(request.Body)
 		if err != nil {

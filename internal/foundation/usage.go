@@ -254,6 +254,9 @@ INSERT INTO agent_usage_events(
 		if err := saveAgentUsageRow(ctx, tx, usage, resetSeq); err != nil {
 			return out, err
 		}
+		if err := s.settleCreditReservationTx(ctx, tx, a.ID, event, now); err != nil {
+			return out, err
+		}
 		out = domain.UsageReportOutcome{Event: event, Usage: usage}
 		return out, s.event(ctx, tx, "agent-usage", a.ID, "", "")
 	})

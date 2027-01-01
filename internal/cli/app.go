@@ -46,6 +46,7 @@ var AgentCommands = []string{
 	"agent add", "agent add-status", "agent add-relay",
 	"agent preferences", "agent model-options", "agent model-options-report",
 	"agent usage", "agent usage-report", "agent usage-query", "agent usage-reset",
+	"agent budget", "agent budget-set", "agent budget-exception", "agent budget-exception-revoke", "agent budget-audit",
 	"agent environment", "agent environment-report", "announcement audience", "announcement send",
 	"task list", "task summary", "task show", "task create", "task change", "task history", "task runs", "task run", "task recurrence", "task occurrences", "task generate",
 	"retention status", "retention prune",
@@ -207,6 +208,16 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "agent usage-query --start START --end END [--agent AGENT --cursor CURSOR --limit 1..200]; Founder-only date-range credit usage totals, per-agent/per-provider breakdowns and paginated ledger events; preserves historical events across resets"
 			case "agent usage-reset":
 				usage = "agent usage-reset AGENT --input FILE; Founder-only reset of an agent's current displayed credit usage counter with a nonsecret reason; preserves historical usage events for date-range queries"
+			case "agent budget":
+				usage = "agent budget [AGENT]; Founder or self read-only daily/weekly/monthly UTC credit limits, ledger-backed usage, active/uncertain reservations, remaining allowance, next reset timestamps, and active Founder exceptions"
+			case "agent budget-set":
+				usage = "agent budget-set AGENT --input FILE; Founder-only independent daily_micro_credits, weekly_micro_credits and monthly_micro_credits configuration (omit or null for unset, 0 for zero cap) with current revision and nonsecret reason"
+			case "agent budget-exception":
+				usage = "agent budget-exception AGENT --input FILE; Founder-only scoped single-use credit exception bound to agent, operation_scope, affected_periods, extra_micro_credits, reason and expires_at; leaves other caps and task approvals intact"
+			case "agent budget-exception-revoke":
+				usage = "agent budget-exception-revoke AGENT --input FILE; Founder-only revocation of an unconsumed credit budget exception by exception_id with a nonsecret reason"
+			case "agent budget-audit":
+				usage = "agent budget-audit AGENT [--event-type TYPE --cursor CURSOR --limit 1..200]; Founder or self paginated durable audit history of credit cap changes, blocks, reservation transitions, usage settlements and exception lifecycle"
 			case "announcement audience":
 				usage = "announcement audience [--scope global|project --project PROJECT]; Founder/current active-project delegate only; exact recipient IDs and project epoch, no message sending"
 			case "announcement send":

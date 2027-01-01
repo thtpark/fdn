@@ -330,7 +330,7 @@ func (e *Engine) tryRecoverTextInvocation(
 		candJournal := local.Journal{
 			ID:                   domain.NewID("invocation"),
 			Kind:                 launch.Phase,
-			State:                "invoking",
+			State:                "prepared",
 			Provider:             cand.Provider,
 			ProviderVersion:      cand.Version,
 			Model:                cand.Model,
@@ -341,22 +341,29 @@ func (e *Engine) tryRecoverTextInvocation(
 			SpecGeneration:       j.SpecGeneration,
 			DiscussionGeneration: j.DiscussionGeneration,
 		}
-		if err := e.State.SaveJournal(invocationCtx, candJournal); err != nil {
-			return false, nil
-		}
-		_ = e.providerHealth(invocationCtx, cand.Provider, cand.Model, cand.Health, nil)
-		_ = e.phaseHealth(invocationCtx, "invoking", &launch, candJournal.ID, max(1, int(initialTimeout/time.Second)), true)
-
-		startedInvoke := e.Now()
 		var capturedUsage *provider.ObservedUsage
-		reply, invokeErr := e.Executor.Invoke(invocationCtx, provider.Invocation{
+		candInv := provider.Invocation{
 			ID: candJournal.ID, Provider: cand.Provider, Path: cand.Path, Model: cand.Model,
 			Preparation: launch.isPreparation(),
 			Prompt:      prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 			OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(invocationCtx, candJournal.ID, deadline) },
 			OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
 			Started:    func(pid int) error { candJournal.PID = pid; return e.State.SaveJournal(invocationCtx, candJournal) },
-		})
+		}
+		if err := e.reserveInvocationBudget(invocationCtx, launch, &candJournal, &candInv); err != nil {
+			continue
+		}
+		candJournal.State = "invoking"
+		if err := e.State.SaveJournal(invocationCtx, candJournal); err != nil {
+			candJournal.State = "prepared"
+			e.releaseUnusedReservation(saveCtx, &candJournal, "fallback invocation journal save failed before launch")
+			return false, nil
+		}
+		_ = e.providerHealth(invocationCtx, cand.Provider, cand.Model, cand.Health, nil)
+		_ = e.phaseHealth(invocationCtx, "invoking", &launch, candJournal.ID, max(1, int(initialTimeout/time.Second)), true)
+
+		startedInvoke := e.Now()
+		reply, invokeErr := e.Executor.Invoke(invocationCtx, candInv)
 		invokeDuration := e.Now().Sub(startedInvoke)
 		if invokeErr == nil {
 			if validateErr := reply.Validate(); validateErr != nil {
@@ -365,7 +372,9 @@ func (e *Engine) tryRecoverTextInvocation(
 				invokeErr = provider.WithFailureStage(provider.StageReplyInvalid, phaseErr)
 			}
 		}
-		e.recordInvocationUsage(saveCtx, candJournal, len(prompt), reply, capturedUsage, invokeErr, invocationCtx.Err(), invokeDuration)
+		if !e.recordInvocationUsage(saveCtx, candJournal, len(prompt), reply, capturedUsage, invokeErr, invocationCtx.Err(), invokeDuration) {
+			e.markReservationUncertain(saveCtx, &candJournal, "fallback text invocation ended without settled usage telemetry")
+		}
 		if checkCleanup(invokeErr) {
 			candJournal.State = "uncertain"
 			candJournal.Problem = "fallback text invocation interrupted with unproved cleanup; confirm its process stopped before recovery"

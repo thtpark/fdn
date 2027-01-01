@@ -1060,37 +1060,49 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	}); err != nil {
 		return err
 	}
-	if launch.Phase == "message" || launch.Phase == "request" {
-		if launch.RoomMessage != nil {
-			if err := e.acknowledgeProcessingRoomMessage(invocationCtx, *launch.RoomMessage); err != nil {
-				return err
-			}
-		} else {
-			if launch.Message == nil {
-				return domain.Fail(domain.Internal, "message processing requires its exact recipient-owned ordinary source")
-			}
-			if err := e.acknowledgeProcessingMessage(invocationCtx, *launch.Message); err != nil {
-				return err
-			}
-		}
-	}
 	initialTimeout, stallTimeout, maxTimeout := textInvocationTimeouts(c, launch)
-	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, int(initialTimeout/time.Second)), true); err != nil {
-		return err
-	}
-	j.State = "invoking"
-	if err := e.State.SaveJournal(ctx, *j); err != nil {
-		return err
-	}
-	go e.guardMode(invocationCtx, cancel, manual, "")
-	startedInvoke := e.Now()
 	var capturedUsage *provider.ObservedUsage
-	reply, err := e.Executor.Invoke(invocationCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: path, Model: j.Model,
+	inv := provider.Invocation{
+		ID: j.ID, Provider: j.Provider, Path: path, Model: j.Model,
 		Preparation: launch.isPreparation(),
 		Prompt:      prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(invocationCtx, j.ID, deadline) },
 		OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
-		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(invocationCtx, *j) }})
+		Started:    func(pid int) error { j.PID = pid; return e.State.SaveJournal(invocationCtx, *j) },
+	}
+	if err := e.reserveInvocationBudget(invocationCtx, launch, j, &inv); err != nil {
+		return err
+	}
+	if launch.Phase == "message" || launch.Phase == "request" {
+		if launch.RoomMessage != nil {
+			if err := e.acknowledgeProcessingRoomMessage(invocationCtx, *launch.RoomMessage); err != nil {
+				e.releaseUnusedReservation(ctx, j, "room message processing acknowledgement failed before provider launch")
+				return err
+			}
+		} else {
+			if launch.Message == nil {
+				e.releaseUnusedReservation(ctx, j, "message source missing before provider launch")
+				return domain.Fail(domain.Internal, "message processing requires its exact recipient-owned ordinary source")
+			}
+			if err := e.acknowledgeProcessingMessage(invocationCtx, *launch.Message); err != nil {
+				e.releaseUnusedReservation(ctx, j, "message processing acknowledgement failed before provider launch")
+				return err
+			}
+		}
+	}
+	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, int(initialTimeout/time.Second)), true); err != nil {
+		e.releaseUnusedReservation(ctx, j, "phase health update failed before provider launch")
+		return err
+	}
+	j.State = "invoking"
+	if err := e.State.SaveJournal(ctx, *j); err != nil {
+		j.State = "prepared"
+		e.releaseUnusedReservation(ctx, j, "invocation journal save failed before provider launch")
+		return err
+	}
+	go e.guardMode(invocationCtx, cancel, manual, "")
+	startedInvoke := e.Now()
+	reply, err := e.Executor.Invoke(invocationCtx, inv)
 	invokeDuration := e.Now().Sub(startedInvoke)
 	if err == nil {
 		if validateErr := reply.Validate(); validateErr != nil {
@@ -1099,7 +1111,9 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
-	e.recordInvocationUsage(saveCtx, *j, len(prompt), reply, capturedUsage, err, invocationCtx.Err(), invokeDuration)
+	if !e.recordInvocationUsage(saveCtx, *j, len(prompt), reply, capturedUsage, err, invocationCtx.Err(), invokeDuration) {
+		e.markReservationUncertain(saveCtx, j, "text invocation ended without settled usage telemetry")
+	}
 	if err != nil {
 		if !checkCleanup(err) {
 			if invocationCtx.Err() == nil {

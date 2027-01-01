@@ -99,6 +99,8 @@ COALESCE(sum(CASE WHEN `+protectedAuditSQL+` THEN 1 ELSE 0 END),0) FROM audit`).
 		{"messages", "SELECT count(*), COALESCE(sum(length(data)),0), 0, 0 FROM messages", "retained private message and operation threads", true},
 		{"publication_versions", "SELECT count(*), COALESCE(sum(length(data)),0), 0, 0 FROM publication_versions", "immutable versioned shared publications", true},
 		{"agent_usage_events", "SELECT count(*), COALESCE(sum(length(data)),0), COALESCE(min(recorded_at),0), COALESCE(max(recorded_at),0) FROM agent_usage_events", "immutable usage accounting ledger", true},
+		{"agent_credit_reservations", "SELECT count(*), COALESCE(sum(length(data)),0), COALESCE(min(reserved_at),0), COALESCE(max(reserved_at),0) FROM agent_credit_reservations", "retained credit budget reservations and settlement history", true},
+		{"agent_credit_budget_audit", "SELECT count(*), COALESCE(sum(length(data)),0), COALESCE(min(created_at),0), COALESCE(max(created_at),0) FROM agent_credit_budget_audit", "durable credit budget policy, block, exception and settlement audit", true},
 	} {
 		var summary domain.RetentionClassSummary
 		summary.Name = spec.name
