@@ -119,6 +119,9 @@ func updateRoutes(update domain.Update, actor string) updateTargets {
 		if domain.IsHealthMessageID(update.SourceID) {
 			return 0
 		}
+		if domain.IsSupervisionMessageID(update.SourceID) {
+			return updateWork
+		}
 		return updateWork | updateAuthentication
 	case "session", "assistance":
 		return updateWork | updateSessions
@@ -181,6 +184,9 @@ func (e *Engine) receiveUpdates(ctx context.Context, page domain.Page[domain.Upd
 	e.setFeedOnline(true)
 	for _, update := range page.Items {
 		e.invalidateAuthority(update)
+		if update.Topic == "message" && domain.IsSupervisionMessageID(update.SourceID) {
+			e.nextManagementAt.Store(0)
+		}
 	}
 	if targets&updateWork != 0 {
 		signalUpdate(wake)

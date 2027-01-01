@@ -1731,7 +1731,10 @@ observation. The service reads them at startup.
 At five minutes the server records a diagnostic. At ten minutes it checks
 independent delegate coverage and privately notifies an available delegate
 when authorized. If the queue still has no progress at twenty minutes, it
-escalates to another eligible delegate or the active Founder. A blocked,
+escalates to another eligible delegate or the active Founder. Delegate
+coverage notices route to the recipient controller for one deduplicated,
+server-scoped inspection task while keeping ordinary informational health
+notices suppressed; Founder escalations remain informational. A blocked,
 paused, busy or unobserved delegate cannot receive this notice. Each
 notice is recorded with the observation so restarting the service cannot
 repeat it. These observations grant no approval, retry or reassignment.

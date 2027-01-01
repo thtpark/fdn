@@ -258,6 +258,11 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		}
 		return err
 	}
+	defer func() {
+		if err == nil {
+			err = e.resolveTextRetry(ctx, launch)
+		}
+	}()
 	if j.State == "reply-prepared" {
 		// Previously saved replies may predate the current envelope.
 		// Conversation continuations have a separate reconciliation path.
@@ -272,9 +277,6 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		if handled, err := e.preflightAcceptance(ctx, j, launch, reply); handled || err != nil {
 			return err
 		}
-	}
-	if err := e.resolveTextRetry(ctx, launch); err != nil {
-		return err
 	}
 	if err := e.phaseHealth(ctx, "applying", &launch, j.ID, 30, true); err != nil {
 		return err

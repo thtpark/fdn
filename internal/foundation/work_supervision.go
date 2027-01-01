@@ -11,6 +11,8 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
+const workSupervisionNoticeKey = "health.work-supervision:"
+
 // One durable observation per active worker. It carries no prompt, raw
 // provider response, local journal ID or transferable task authority.
 type workWatch struct {
@@ -19,7 +21,24 @@ type workWatch struct {
 	LastActionAt int64                 `json:"last_action_at"`
 	Incident     domain.HealthIncident `json:"incident"`
 	Recipients   []string              `json:"recipients,omitempty"`
+	Notices      []string              `json:"notices,omitempty"`
 	Escalated    bool                  `json:"escalated,omitempty"`
+}
+
+// Durable server-side authorization context for one delegate supervision
+// notice. Never exposes private messages, prompts or responsibility findings.
+type workSupervisionNotice struct {
+	IncidentID          string `json:"incident_id"`
+	WorkerID            string `json:"worker_id"`
+	Generation          int64  `json:"generation"`
+	Scope               string `json:"scope"`
+	LastActionAt        int64  `json:"last_action_at"`
+	ProjectID           string `json:"project_id"`
+	ProjectEpoch        int64  `json:"project_epoch"`
+	TaskID              string `json:"task_id,omitempty"`
+	RecipientID         string `json:"recipient_id"`
+	RecipientGeneration int64  `json:"recipient_generation"`
+	Escalated           bool   `json:"escalated,omitempty"`
 }
 
 type waitingWork struct {
@@ -49,7 +68,7 @@ func watchingWork(agent domain.Agent, a healthAssessment) bool {
 // Use indexed owner queues. Outstanding requests still need an explicit
 // decision, even when the only valid decision is a deferral or refusal.
 // Never expose a message ID or a responsibility's private findings.
-func (s *Store) waitingWork(ctx context.Context, tx *sql.Tx, id string, now int64) (waitingWork, error) {
+func (s *Store) waitingWork(ctx context.Context, tx queryer, id string, now int64) (waitingWork, error) {
 	var w waitingWork
 	var key, projectID, taskID string
 	err := tx.QueryRowContext(ctx, `SELECT m.id,coalesce(p.id,''),coalesce(json_extract(m.data,'$.request.action.task_id'),'') FROM messages m
@@ -92,7 +111,7 @@ ORDER BY json_extract(r.data,'$.next_check_at'),r.id LIMIT 1`, id, now).Scan(&ke
 	return w, nil
 }
 
-func (s *Store) waitingAssignment(ctx context.Context, tx *sql.Tx, id string, now int64) (waitingWork, error) {
+func (s *Store) waitingAssignment(ctx context.Context, tx queryer, id string, now int64) (waitingWork, error) {
 	// Skip deliberate holds and scheduled templates. Use keyset pagination
 	// so stale approvals cannot hide a later eligible item.
 	after := ""
@@ -132,8 +151,50 @@ ORDER BY t.id LIMIT 1`, id, after, now).Scan(&data)
 	}
 }
 
+func settleSupervisionMessage(ctx context.Context, tx *sql.Tx, id, state string, fromDeferred bool) error {
+	m, err := get[domain.Message](ctx, tx, "messages", id)
+	if err != nil {
+		if domain.AsFault(err).Code == domain.NotFound {
+			return nil
+		}
+		return err
+	}
+	if m.State == "handled" || m.State == "stale" || m.State == state {
+		return nil
+	}
+	if fromDeferred && m.State != "pending" && m.State != "deferred" {
+		return nil
+	}
+	m.State = state
+	m.Revision++
+	data, err := encode(m)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE messages SET data=?, state=? WHERE id=?", data, m.State, m.ID)
+	return err
+}
+
+func (s *Store) expireWorkSupervision(ctx context.Context, tx *sql.Tx, w *workWatch) error {
+	if w == nil {
+		return nil
+	}
+	for _, id := range w.Notices {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", workSupervisionNoticeKey+id); err != nil {
+			return err
+		}
+		if err := settleSupervisionMessage(ctx, tx, id, "stale", false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) superviseWork(ctx context.Context, tx *sql.Tx, agent domain.Agent, a healthAssessment, episodes *healthEpisodes, now int64) error {
 	if !watchingWork(agent, a) {
+		if err := s.expireWorkSupervision(ctx, tx, episodes.Work); err != nil {
+			return err
+		}
 		episodes.Work = nil
 		return nil
 	}
@@ -142,6 +203,9 @@ func (s *Store) superviseWork(ctx context.Context, tx *sql.Tx, agent domain.Agen
 		return err
 	}
 	if wait.scope == "" {
+		if err := s.expireWorkSupervision(ctx, tx, episodes.Work); err != nil {
+			return err
+		}
 		episodes.Work = nil
 		return nil
 	}
@@ -151,6 +215,9 @@ func (s *Store) superviseWork(ctx context.Context, tx *sql.Tx, agent domain.Agen
 	w := episodes.Work
 	last := a.diagnostics.Health.LastActionAt
 	if w == nil || w.Generation != a.generation || w.Scope != wait.scope || last > w.LastActionAt {
+		if err := s.expireWorkSupervision(ctx, tx, w); err != nil {
+			return err
+		}
 		episodes.Work = &workWatch{Generation: a.generation, Scope: wait.scope, LastActionAt: last,
 			Incident: domain.HealthIncident{Since: now}}
 		return nil
@@ -174,24 +241,35 @@ func (s *Store) superviseWork(ctx context.Context, tx *sql.Tx, agent domain.Agen
 	// Re-evaluate current authority and health at each stage. A live
 	// heartbeat alone does not make another stalled worker suitable.
 	to := ""
-	for _, id := range wait.project.Delegates {
-		if id == agent.ID || id == wait.task.AssigneeID || slices.Contains(w.Recipients, id) {
-			continue
-		}
-		a, err := get[domain.Agent](ctx, tx, "agents", id)
-		if err != nil {
-			return err
-		}
-		if a.Founder || a.Mode != "ai" || !domain.EligibleApprover(a, wait.project, wait.task, false) {
-			continue
-		}
-		available, err := s.availableSupervisor(ctx, tx, a, now)
-		if err != nil {
-			return err
-		}
-		if available {
-			to = id
-			break
+	var recipientGeneration int64
+	delegateNotice := false
+	if wait.project.ID != "" && wait.project.ID != domain.FoundationProjectID && wait.project.ID != domain.AdhocProjectID {
+		for _, id := range wait.project.Delegates {
+			if id == agent.ID || id == wait.task.AssigneeID || slices.Contains(w.Recipients, id) {
+				continue
+			}
+			a, err := get[domain.Agent](ctx, tx, "agents", id)
+			if err != nil {
+				return err
+			}
+			if a.Founder || a.Mode != "ai" || !domain.EligibleApprover(a, wait.project, wait.task, false) {
+				continue
+			}
+			gen, active, err := healthIdentity(ctx, tx, a)
+			if err != nil {
+				return err
+			}
+			if !active {
+				continue
+			}
+			available, err := s.availableSupervisor(ctx, tx, a, now)
+			if err != nil {
+				return err
+			}
+			if available {
+				to, recipientGeneration, delegateNotice = id, gen, true
+				break
+			}
 		}
 	}
 	if to == "" && !escalating {
@@ -215,8 +293,29 @@ func (s *Store) superviseWork(ctx context.Context, tx *sql.Tx, agent domain.Agen
 	if wait.project.ID != "" {
 		body += " Check project @" + wait.project.ID + "."
 	}
+	msgID := domain.HealthMessageID(w.Incident.ID, "active", to)
+	if delegateNotice {
+		msgID = domain.SupervisionMessageID(w.Incident.ID, to)
+		notice := workSupervisionNotice{
+			IncidentID:          w.Incident.ID,
+			WorkerID:            agent.ID,
+			Generation:          w.Generation,
+			Scope:               w.Scope,
+			LastActionAt:        w.LastActionAt,
+			ProjectID:           wait.project.ID,
+			ProjectEpoch:        wait.project.Epoch,
+			TaskID:              wait.task.ID,
+			RecipientID:         to,
+			RecipientGeneration: recipientGeneration,
+			Escalated:           escalating,
+		}
+		if err := saveHealthSetting(ctx, tx, workSupervisionNoticeKey+msgID, notice); err != nil {
+			return err
+		}
+		w.Notices = append(w.Notices, msgID)
+	}
 	if _, err := insertMessage(ctx, tx, domain.Message{
-		ID: domain.HealthMessageID(w.Incident.ID, "active", to), SenderID: to, RecipientID: to, Origin: "service",
+		ID: msgID, SenderID: to, RecipientID: to, Origin: "service",
 		Kind: "health", Body: body, Urgent: true, State: "pending", CreatedAt: now, Revision: 1,
 	}); err != nil {
 		return err
@@ -230,7 +329,7 @@ func (s *Store) superviseWork(ctx context.Context, tx *sql.Tx, agent domain.Agen
 	return nil
 }
 
-func (s *Store) availableSupervisor(ctx context.Context, tx *sql.Tx, a domain.Agent, now int64) (bool, error) {
+func (s *Store) availableSupervisor(ctx context.Context, tx queryer, a domain.Agent, now int64) (bool, error) {
 	observation, err := s.assessHealth(ctx, tx, a, now)
 	if err != nil || !observation.fresh || (observation.diagnostics.State != "healthy" && observation.diagnostics.State != "queued") {
 		return false, err
@@ -245,4 +344,96 @@ func (s *Store) availableSupervisor(ctx context.Context, tx *sql.Tx, a domain.Ag
 	var busy bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE json_extract(data,'$.active_run.agent_id')=?)`, a.ID).Scan(&busy)
 	return !busy, err
+}
+
+func (s *Store) currentSupervisionNotice(ctx context.Context, q queryer, a domain.Agent, p domain.Project, messageID, key, subject string) (domain.Task, error) {
+	var t domain.Task
+	stale := domain.Fail(domain.Conflict, "management condition changed or is outside this delegate's scope")
+	if subject != "" || key != domain.SupervisionKey(p, messageID, a.ID) {
+		return t, stale
+	}
+	notice, err := healthSetting[workSupervisionNotice](ctx, q, workSupervisionNoticeKey+messageID)
+	if err != nil {
+		return t, err
+	}
+	if notice.IncidentID == "" || notice.RecipientID != a.ID || notice.ProjectID != p.ID || notice.ProjectEpoch != p.Epoch ||
+		notice.WorkerID == "" || notice.WorkerID == a.ID {
+		return t, stale
+	}
+	now := s.timestamp()
+	recObs, err := s.assessHealth(ctx, q, a, now)
+	if err != nil {
+		return t, err
+	}
+	if !recObs.fresh || recObs.generation != notice.RecipientGeneration || recObs.diagnostics.Health == nil ||
+		recObs.diagnostics.Health.PendingReports != 0 ||
+		(recObs.diagnostics.State != "healthy" && recObs.diagnostics.State != "queued" && recObs.diagnostics.State != "working") ||
+		slices.Contains([]string{"invoking", "applying", "reporting"}, recObs.diagnostics.Health.Phase) {
+		return t, stale
+	}
+	recEpisodes, err := healthSetting[healthEpisodes](ctx, q, healthIncidentKey+a.ID)
+	if err != nil {
+		return t, err
+	}
+	if recEpisodes.Work != nil && recEpisodes.Work.Generation == recObs.generation && recEpisodes.Work.Incident.ID != "" {
+		return t, stale
+	}
+	var busy bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE json_extract(data,'$.active_run.agent_id')=?)`, a.ID).Scan(&busy); err != nil {
+		return t, err
+	}
+	if busy {
+		return t, stale
+	}
+	m, err := get[domain.Message](ctx, q, "messages", messageID)
+	if err != nil {
+		if domain.AsFault(err).Code == domain.NotFound {
+			return t, stale
+		}
+		return t, err
+	}
+	if m.Origin != "service" || m.Kind != "health" || m.RecipientID != a.ID || m.SenderID != a.ID ||
+		(m.State != "pending" && m.State != "deferred") {
+		return t, stale
+	}
+	worker, err := get[domain.Agent](ctx, q, "agents", notice.WorkerID)
+	if err != nil {
+		if domain.AsFault(err).Code == domain.NotFound {
+			return t, stale
+		}
+		return t, err
+	}
+	workerObs, err := s.assessHealth(ctx, q, worker, now)
+	if err != nil {
+		return t, err
+	}
+	if !watchingWork(worker, workerObs) || workerObs.generation != notice.Generation || workerObs.diagnostics.Health.LastActionAt > notice.LastActionAt {
+		return t, stale
+	}
+	episodes, err := healthSetting[healthEpisodes](ctx, q, healthIncidentKey+worker.ID)
+	if err != nil {
+		return t, err
+	}
+	if episodes.Work == nil || episodes.Work.Generation != notice.Generation || episodes.Work.Scope != notice.Scope ||
+		episodes.Work.Incident.ID != notice.IncidentID || !slices.Contains(episodes.Work.Recipients, a.ID) {
+		return t, stale
+	}
+	wait, err := s.waitingWork(ctx, q, worker.ID, now)
+	if err != nil {
+		return t, err
+	}
+	if wait.scope != notice.Scope || wait.project.ID != p.ID || wait.project.Epoch != p.Epoch || wait.task.ID != notice.TaskID {
+		return t, stale
+	}
+	if !eligibleApprover(a, p, wait.task, false) {
+		return t, stale
+	}
+	t.IncidentID = notice.IncidentID
+	t.RelatedTaskID = notice.TaskID
+	t.Title = "Check stalled worker " + notice.WorkerID
+	t.Description = "Inspect stalled worker " + notice.WorkerID + " in project " + p.ID + " for incident " + notice.IncidentID + ". Review current task, dependency, readiness, and health status within existing authority. Coordinate unblocking or independent coverage without executing the worker's task, accepting or completing results, clearing safety or retry holds, or repeating uncertain work."
+	if notice.TaskID != "" {
+		t.Description += " Check related task " + notice.TaskID + " without taking over execution."
+	}
+	return t, nil
 }

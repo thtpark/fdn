@@ -40,6 +40,7 @@ type TextResponseBlock struct {
 	RetryAt           int64  `json:"retry_at,omitempty"`
 	Basis             string `json:"basis,omitempty"`
 	Subject           string `json:"subject,omitempty"`
+	PriorFailures     int    `json:"prior_failures,omitempty"`
 }
 
 func phaseOutcomes(phase string) []string {
@@ -318,8 +319,14 @@ func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, ca
 		return "", domain.Fail(domain.Prerequisite, "unknown retained text-response fence state")
 	}
 	if block.Failure == "prerequisite" {
-		if domain.ValidHash(block.Basis) && launch.Task != nil && block.Basis != e.prerequisiteBasis(launch) {
-			return "", nil
+		if domain.ValidHash(block.Basis) && launch.Task != nil {
+			basis, err := e.prerequisiteBasis(ctx, launch)
+			if err != nil {
+				return "", err
+			}
+			if block.Basis != basis {
+				return "", nil
+			}
 		}
 		return "", e.prerequisiteHold(ctx, launch)
 	}

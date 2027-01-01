@@ -35,6 +35,10 @@ func (e *Engine) nextTextAttempt(ctx context.Context, block *TextResponseBlock) 
 			block.Attempts += previous.Attempts
 			block.CreatedAt = previous.CreatedAt
 			block.AutoRecoveredBy = previous.AutoRecoveredBy
+		} else if previous.State == "blocked" && previous.Failure == "prerequisite" && previous.PriorFailures > 0 {
+			block.Attempts += previous.PriorFailures
+			block.CreatedAt = previous.CreatedAt
+			block.AutoRecoveredBy = previous.AutoRecoveredBy
 		}
 		if previous.State == "retry-authorized" {
 			block.AutoRecoveredBy = previous.AutoRecoveredBy

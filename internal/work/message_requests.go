@@ -55,8 +55,16 @@ func (e *Engine) preflightAcceptance(ctx context.Context, j *local.Journal, laun
 		launch.Project == nil || m.Request.Action.TaskID != t.ID {
 		return true, e.rejectTextResponse(ctx, j, launch, domain.Fail(domain.Provider, "execution requests require an existing linked task"))
 	}
+	ready := currentReadiness(*t, *launch.Project)
+	if ready && t.Readiness.Inherited {
+		parentReadiness, err := e.inheritedReadiness(ctx, *t, *launch.Project)
+		if err != nil {
+			return true, err
+		}
+		ready = parentReadiness != nil
+	}
 	if !t.Repetitive && t.AssigneeID == e.Client.Credential.AgentID && t.Status == domain.Todo &&
-		currentReadiness(*t, *launch.Project) && t.ActiveRun == nil && t.Waiting == nil && len(t.PendingDependencies) == 0 &&
+		ready && t.ActiveRun == nil && t.Waiting == nil && len(t.PendingDependencies) == 0 &&
 		t.NextAttemptAt <= e.Now().Unix() && (!t.UnsafeRetry || t.RetryApproval != nil) && !domain.HasOpenQuestions(launch.Discussion) {
 		return false, nil
 	}

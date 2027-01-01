@@ -143,7 +143,7 @@ func TestWorkSupervisionRetriesDoNotRenewProgress(t *testing.T) {
 		t.Fatal(d2)
 	}
 	msgs := healthMessages(t, f.s, f.other.ID, f.other.ID)
-	if len(msgs) != 1 || !msgs[0].Urgent || msgs[0].ResponseRequest || strings.Contains(msgs[0].Body, r.Title) || strings.Contains(msgs[0].Body, r.ID) || !strings.Contains(msgs[0].Body, p.ID) {
+	if len(msgs) != 1 || !domain.IsSupervisionMessageID(msgs[0].ID) || !msgs[0].Urgent || msgs[0].ResponseRequest || strings.Contains(msgs[0].Body, r.Title) || strings.Contains(msgs[0].Body, r.ID) || !strings.Contains(msgs[0].Body, p.ID) {
 		t.Fatal(msgs)
 	}
 	path := f.s.dbPath
@@ -161,7 +161,8 @@ func TestWorkSupervisionRetriesDoNotRenewProgress(t *testing.T) {
 	}
 	check(20*time.Minute, false)
 	check(21*time.Minute, false)
-	if len(healthMessages(t, f.s, f.founder.ID, f.founder.ID)) != 1 || len(healthMessages(t, f.s, f.other.ID, f.other.ID)) != 1 {
+	founderMsgs := healthMessages(t, f.s, f.founder.ID, f.founder.ID)
+	if len(founderMsgs) != 1 || !domain.IsHealthMessageID(founderMsgs[0].ID) || len(healthMessages(t, f.s, f.other.ID, f.other.ID)) != 1 {
 		t.Fatal("repeated polling duplicated or lost coverage")
 	}
 	if d := check(22*time.Minute, true); d.Incident != nil {
@@ -347,4 +348,211 @@ func TestHealthDirectReplyOverdueWhileBlocked(t *testing.T) {
 	if msgs := healthMessages(t, f.s, f.worker.ID, f.founder.ID); len(msgs) != 1 || strings.Contains(msgs[0].Body, m.ID) || strings.Contains(msgs[0].Body, m.Body) {
 		t.Fatal("duplicate or unredacted notice", msgs)
 	}
+}
+
+func TestWorkSupervisionNoticeAuthorizationLifecycleAndExpiry(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	task := f.ready(t)
+	p := noteDelegate(t, f, task.ProjectID)
+	backup := f.enroll(t, "backup")
+	var err error
+	p, err = f.s.Delegate(ctx, f.founder.ID, p.ID, domain.GrantRequest{
+		Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision}, AgentID: backup.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Re-approve task at the new project epoch after appointing delegates.
+	task = f.change(t, f.founder.ID, task.ID, "approve", func(r *domain.TaskChange) { r.SpecGeneration = task.SpecGeneration; r.ProjectEpoch = p.Epoch })
+	var delegates []domain.Agent
+	for _, id := range p.Delegates {
+		if id == f.other.ID {
+			delegates = append(delegates, f.other)
+		} else if id == backup.ID {
+			delegates = append(delegates, backup)
+		}
+	}
+	if len(delegates) != 2 {
+		t.Fatalf("expected 2 delegates, got %+v", p.Delegates)
+	}
+	first, second := delegates[0], delegates[1]
+	respReq := responsibilityInput(f, p.ID)
+	respReq.OwnerID = first.ID
+	r, err := f.s.SetResponsibility(ctx, f.founder.ID, respReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq int64
+	publish := func(lastAction int64) {
+		t.Helper()
+		seq++
+		wh := observedHealth(f.now.Unix())
+		wh.Sequence, wh.LastActionAt = seq, lastAction
+		publishHealth(t, f.s, f.worker.ID, wh)
+		for _, id := range []string{first.ID, second.ID} {
+			dh := observedHealth(f.now.Unix())
+			dh.Sequence = seq
+			publishHealth(t, f.s, id, dh)
+		}
+		if err := f.s.sweepAgentHealth(ctx, f.worker.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lastAction := f.now.Unix() - 30
+	publish(lastAction)
+	f.now = f.now.Add(10 * time.Minute)
+	publish(lastAction)
+
+	msgs := healthMessages(t, f.s, first.ID, first.ID)
+	if len(msgs) != 1 || !domain.IsSupervisionMessageID(msgs[0].ID) || msgs[0].State != "pending" {
+		t.Fatal("missing supervision notice", msgs)
+	}
+	msg1 := msgs[0]
+	diag := diagnoseHealth(t, f.s, f.founder.ID, f.worker.ID)
+	if diag.Incident == nil || diag.Incident.Kind != "work-stalled" {
+		t.Fatal("missing incident", diag)
+	}
+
+	// Ordinary informational HealthMessageID cannot authorize a management inspection.
+	healthID := domain.HealthMessageID(diag.Incident.ID, "active", first.ID)
+	_, err = f.s.CreateTask(ctx, first.ID, domain.TaskRequest{
+		Command:       domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision},
+		ProjectID:     p.ID,
+		ManagementKey: healthID + "." + domain.Hash("forged"),
+	})
+	assertCode(t, err, domain.Invalid)
+
+	// Cross-delegate use of another delegate's supervision notice is rejected.
+	key1 := domain.SupervisionKey(p, msg1.ID, first.ID)
+	_, err = f.s.CreateTask(ctx, second.ID, domain.TaskRequest{
+		Command:       domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision},
+		ProjectID:     p.ID,
+		ManagementKey: domain.SupervisionKey(p, msg1.ID, second.ID),
+	})
+	assertCode(t, err, domain.Conflict)
+
+	// Busy delegate (pending report) cannot create inspection.
+	seq++
+	busyHealth := observedHealth(f.now.Unix())
+	busyHealth.Sequence, busyHealth.PendingReports = seq, 1
+	publishHealth(t, f.s, first.ID, busyHealth)
+	_, err = f.s.CreateTask(ctx, first.ID, domain.TaskRequest{
+		Command:       domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision},
+		ProjectID:     p.ID,
+		ManagementKey: key1,
+	})
+	assertCode(t, err, domain.Conflict)
+
+	// Paused delegate cannot create inspection.
+	seq++
+	okHealth := observedHealth(f.now.Unix())
+	okHealth.Sequence = seq
+	publishHealth(t, f.s, first.ID, okHealth)
+	paused, err := f.s.SetMode(ctx, f.founder.ID, first.ID, domain.ModeRequest{
+		Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: first.Revision}, Mode: "manual", Reason: "Pause check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.CreateTask(ctx, first.ID, domain.TaskRequest{
+		Command:       domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision},
+		ProjectID:     p.ID,
+		ManagementKey: key1,
+	})
+	assertCode(t, err, domain.Denied)
+	first, err = f.s.SetMode(ctx, f.founder.ID, first.ID, domain.ModeRequest{
+		Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: paused.Revision}, Mode: "ai", Reason: "Resume check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Authorized healthy delegate schedules a single scoped inspection; message moves pending -> deferred.
+	insp1, err := f.s.CreateTask(ctx, first.ID, domain.TaskRequest{
+		Command:       domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision},
+		ProjectID:     p.ID,
+		ManagementKey: key1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insp1.IncidentID != diag.Incident.ID || insp1.RelatedTaskID != task.ID || insp1.AssigneeID != first.ID ||
+		insp1.SkipVerification == nil || !*insp1.SkipVerification || insp1.RetryPolicy.MaxRetries != 0 {
+		t.Fatalf("unexpected inspection task %+v", insp1)
+	}
+	if strings.Contains(insp1.Title+insp1.Description, r.Title) || strings.Contains(insp1.Title+insp1.Description, r.ID) || strings.Contains(insp1.Description, msg1.ID) {
+		t.Fatalf("inspection leaked private source details: %+v", insp1)
+	}
+	gotMsg1, err := f.s.Message(ctx, first.ID, msg1.ID)
+	if err != nil || gotMsg1.State != "deferred" {
+		t.Fatalf("expected deferred supervision notice, got %+v err=%v", gotMsg1, err)
+	}
+
+	// Duplicate creation with a new operation ID returns the exact same task without duplicating.
+	dup, err := f.s.CreateTask(ctx, first.ID, domain.TaskRequest{
+		Command:       domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision},
+		ProjectID:     p.ID,
+		ManagementKey: key1,
+	})
+	if err != nil || dup.ID != insp1.ID {
+		t.Fatalf("expected idempotent inspection %s, got %+v err=%v", insp1.ID, dup, err)
+	}
+
+	// Claim transitions the supervision notice deferred -> handled and leaves worker's task untouched.
+	insp1 = f.change(t, first.ID, insp1.ID, "workspace", func(r *domain.TaskChange) { r.WorkspaceRef = "workspace_supervision" })
+	insp1 = f.change(t, first.ID, insp1.ID, "clarity", func(r *domain.TaskChange) { r.SpecGeneration = insp1.SpecGeneration })
+	token := domain.Hash("supervision-claim-token")
+	run, err := f.s.Claim(ctx, first.ID, insp1.ID, domain.ClaimRequest{
+		Command:        domain.Command{OperationID: op().OperationID, ExpectedRevision: insp1.Revision},
+		SpecGeneration: insp1.SpecGeneration,
+		TokenHash:      token, Provider: "codex",
+	})
+	if err != nil || run.TaskID != insp1.ID {
+		t.Fatalf("claim failed: %+v err=%v", run, err)
+	}
+	gotMsg1, err = f.s.Message(ctx, first.ID, msg1.ID)
+	if err != nil || gotMsg1.State != "handled" {
+		t.Fatalf("expected handled supervision notice after claim, got %+v err=%v", gotMsg1, err)
+	}
+	origTask, err := f.s.Task(ctx, f.founder.ID, task.ID)
+	if err != nil || origTask.ActiveRun != nil || origTask.Attempts != 0 || origTask.Status != domain.Todo {
+		t.Fatalf("original task was altered: %+v err=%v", origTask, err)
+	}
+
+	// Advance to 20m: alternate delegate gets its own supervision notice; resolving the stall expires it to stale.
+	f.now = f.now.Add(10 * time.Minute)
+	publish(lastAction)
+	secondMsgs := healthMessages(t, f.s, second.ID, second.ID)
+	if len(secondMsgs) != 1 || !domain.IsSupervisionMessageID(secondMsgs[0].ID) || secondMsgs[0].State != "pending" {
+		t.Fatalf("expected alternate delegate supervision notice, got %+v", secondMsgs)
+	}
+	msg2 := secondMsgs[0]
+	key2 := domain.SupervisionKey(p, msg2.ID, second.ID)
+	insp2, err := f.s.CreateTask(ctx, second.ID, domain.TaskRequest{
+		Command:       domain.Command{OperationID: op().OperationID, ExpectedRevision: p.Revision},
+		ProjectID:     p.ID,
+		ManagementKey: key2,
+	})
+	if err != nil || insp2.ID == insp1.ID {
+		t.Fatalf("expected distinct alternate inspection, got %+v err=%v", insp2, err)
+	}
+
+	// Worker completes an action: unstarted msg2 expires to stale, already-handled msg1 stays handled, and insp2 claim is rejected.
+	f.now = f.now.Add(1 * time.Minute)
+	publish(f.now.Unix())
+	gotMsg2, err := f.s.Message(ctx, second.ID, msg2.ID)
+	if err != nil || gotMsg2.State != "stale" {
+		t.Fatalf("expected expired msg2=stale, got %+v err=%v", gotMsg2, err)
+	}
+	gotMsg1, err = f.s.Message(ctx, first.ID, msg1.ID)
+	if err != nil || gotMsg1.State != "handled" {
+		t.Fatalf("handled msg1 should stay handled, got %+v err=%v", gotMsg1, err)
+	}
+	_, err = f.s.Claim(ctx, second.ID, insp2.ID, domain.ClaimRequest{
+		Command:        domain.Command{OperationID: op().OperationID, ExpectedRevision: insp2.Revision},
+		SpecGeneration: insp2.SpecGeneration,
+		TokenHash:      domain.Hash("stale-claim"), Provider: "codex",
+	})
+	assertCode(t, err, domain.Conflict)
 }
