@@ -54,6 +54,11 @@
       "first": 116,
       "last": 120,
       "summary": "Delegates and outcome owners gained coordination tools. Server-first upgrades and saved results let workers survive disconnects. The protocol preserves unfinished reports and warns of retirements. Release policies make upgrade guidance part of the review."
+    },
+    {
+      "first": 121,
+      "last": 121,
+      "summary": "Release policies can require version-matched per-client compatibility assessments with evidence, exclusions and gap follow-up. Founder-only upgrade fleet --details exposes per-worker rollout states and validated capacity refusals. Official server updaters reclaim verified obsolete installer ZIPs before staging. Negotiated command.tasks.by_id.report.v1 retires in favor of command.tasks.by_id.settle.v1. Per-client assessments keep companion apps aligned with each release and surface real gaps for review. Validated fleet details and verified server installer cleanup keep autonomous rollouts observable and resilient under disk pressure without leaking private faults, while retiring command.tasks.by_id.report.v1 completes the move to compact settlement receipts."
     }
   ]
 ]
