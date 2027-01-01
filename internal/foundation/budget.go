@@ -1137,7 +1137,7 @@ func (s *Store) settleCreditReservationTx(ctx context.Context, tx *sql.Tx, agent
 	if !domain.AuthoritativeCreditSource(event.CreditSource, event.Provider) {
 		if res.Status == domain.ReservationStatusActive {
 			res.Status = domain.ReservationStatusUncertain
-			res.Reason = "usage report is estimated rather than authoritative; retaining reserved bound"
+			res.Reason = "usage report is estimated or partial rather than authoritative final billing; retaining reserved bound"
 			res.UpdatedAt = now
 			res.Normalize()
 			updated, err := encode(res)

@@ -53,16 +53,18 @@ func (e *Engine) recordInvocationUsage(
 		u = &copyVal
 	}
 	durationMS := max(0, duration.Milliseconds())
+	synthesized := false
 	if u == nil {
-		if invokeErr != nil {
+		if invokeErr != nil || runCtxErr != nil {
 			return false
 		}
 		replyLen := len(reply.Summary)
 		for _, ev := range reply.Evidence {
 			replyLen += len(ev)
 		}
-		synthesized := provider.SynthesizeInvocationUsage(j.Provider, j.Model, promptLen, replyLen, durationMS)
-		u = &synthesized
+		synth := provider.SynthesizeInvocationUsage(j.Provider, j.Model, promptLen, replyLen, durationMS)
+		u = &synth
+		synthesized = true
 	}
 
 	model := u.Model
@@ -93,9 +95,24 @@ func (e *Engine) recordInvocationUsage(
 		}
 	}
 	microCredits := u.MicroCredits
+	authoritativeFinal := false
 	if j.Provider == "local" {
 		creditSource = domain.CreditSourceLocal
 		microCredits = 0
+		authoritativeFinal = true
+	} else {
+		authoritativeFinal = invokeErr == nil &&
+			runCtxErr == nil &&
+			!synthesized &&
+			!u.Partial &&
+			domain.AuthoritativeCreditSource(creditSource, j.Provider)
+		if !authoritativeFinal {
+			// Partial or non-final telemetry from a failed, timed-out, stopped,
+			// or unproved-cleanup invocation cannot settle the reserved credit
+			// bound. Retain the observed metrics as non-authoritative so the
+			// full reservation stays uncertain until final billing arrives once.
+			creditSource = domain.CreditSourceEstimated
+		}
 	}
 
 	req := domain.UsageReportRequest{
@@ -140,7 +157,7 @@ func (e *Engine) recordInvocationUsage(
 	if !domain.CodingRun(j.Kind) {
 		e.flushUsageReports(ctx)
 	}
-	return domain.AuthoritativeCreditSource(req.CreditSource, req.Provider)
+	return authoritativeFinal
 }
 
 func (e *Engine) enqueueUsageReport(ctx context.Context, req domain.UsageReportRequest) error {

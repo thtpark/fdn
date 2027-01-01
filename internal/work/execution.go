@@ -224,13 +224,13 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	settledUsage := e.recordInvocationUsage(saveCtx, j, len(prompt), reply, capturedUsage, invokeErr, runCtx.Err(), invokeDuration)
 	if !settledUsage {
 		defer func() {
-			e.markReservationUncertain(saveCtx, &j, "coding invocation ended without authoritative usage telemetry")
+			e.markReservationUncertain(saveCtx, &j, "coding invocation ended without authoritative final usage telemetry")
 		}()
 	}
 	if checkCleanup(invokeErr) {
-		e.flushUsageReports(saveCtx)
 		j.State, j.Problem = "uncertain", "provider process-tree cleanup is unproven; confirm it stopped before recovery"
 		saveErr := e.State.SaveJournal(saveCtx, j)
+		e.flushUsageReports(saveCtx)
 		return errors.Join(invokeErr, saveErr, e.invocationBlocked(saveCtx, c, j, launch, invokeErr))
 	}
 	if invokeErr != nil {

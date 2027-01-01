@@ -256,6 +256,9 @@ func (s *Store) RecordAgentUsage(ctx context.Context, actor, target string, req 
 				if existing.Provider != req.Provider {
 					return out, domain.Fail(domain.Conflict, "authoritative usage report provider does not match recorded invocation")
 				}
+				if existing.Phase != "" && existing.Phase != req.Phase {
+					return out, domain.Fail(domain.Conflict, "authoritative usage report phase does not match recorded invocation")
+				}
 				if existing.TaskID != "" && req.TaskID != "" && existing.TaskID != req.TaskID {
 					return out, domain.Fail(domain.Conflict, "authoritative usage report task_id does not match recorded invocation")
 				}

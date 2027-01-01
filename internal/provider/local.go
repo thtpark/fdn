@@ -1074,6 +1074,7 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 		if chatCallsCompleted > 0 {
 			durationMS := max(0, time.Since(startedAt).Milliseconds())
 			u := extractOllamaUsage(rawResponses.Bytes(), model, len(inv.Prompt), len(finalText), durationMS)
+			u.Partial = err != nil
 			reply.ObservedUsage = &u
 			if inv.OnUsage != nil {
 				inv.OnUsage(u)

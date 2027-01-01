@@ -1338,3 +1338,194 @@ func TestEstimatedUsageKeepsReservedBoundAndAllowsSingleAuthoritativeSettlement(
 		t.Fatalf("expected 2 authoritative ledger rows totaling 450,000, got %+v", ledger)
 	}
 }
+
+func TestStorePartialUsageRetainsBoundWithoutDoubleCountingAndSettlesOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.now = time.Date(2027, 2, 14, 9, 0, 0, 0, time.UTC)
+
+	if _, err := f.s.SetAgentCreditBudget(ctx, f.founder.ID, f.worker.ID, domain.CreditBudgetSetRequest{
+		Command:           domain.Command{OperationID: op().OperationID, ExpectedRevision: 1},
+		DailyMicroCredits: domain.Int64Ptr(1_000_000),
+		Reason:            "daily 1.0 cap for partial telemetry retention test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reserve 600,000 for invocation 1 and 300,000 for invocation 2.
+	if _, err := f.s.ReserveAgentCredits(ctx, f.worker.ID, f.worker.ID, domain.CreditReservationRequest{
+		Command:         op(),
+		InvocationID:    "inv_partial_1",
+		OperationScope:  "execution:task_partial_1",
+		Phase:           domain.ExecutionRun,
+		Provider:        "copilot",
+		Bounded:         true,
+		MaxMicroCredits: domain.Int64Ptr(600_000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ReserveAgentCredits(ctx, f.worker.ID, f.worker.ID, domain.CreditReservationRequest{
+		Command:         op(),
+		InvocationID:    "inv_partial_same",
+		OperationScope:  "message:room_partial_same",
+		Phase:           "message",
+		Provider:        "copilot",
+		Bounded:         true,
+		MaxMicroCredits: domain.Int64Ptr(300_000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both invocations report non-final partial telemetry (100,000 micro-credits, outcome=failed, credit_source=estimated).
+	partial1, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, domain.UsageReportRequest{
+		Command:              op(),
+		InvocationID:         "inv_partial_1",
+		Phase:                domain.ExecutionRun,
+		Provider:             "copilot",
+		Model:                "gpt-6.1-sol",
+		Outcome:              "failed",
+		CreditSource:         domain.CreditSourceEstimated,
+		TokenSource:          domain.TokenSourceProvider,
+		Invocations:          1,
+		InputTokens:          900,
+		OutputTokens:         150,
+		TotalTokens:          1050,
+		PremiumRequestsMicro: 100_000,
+		MicroCredits:         100_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialSame, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, domain.UsageReportRequest{
+		Command:              op(),
+		InvocationID:         "inv_partial_same",
+		Phase:                "message",
+		Provider:             "copilot",
+		Model:                "gpt-6.1-sol",
+		Outcome:              "failed",
+		CreditSource:         domain.CreditSourceEstimated,
+		TokenSource:          domain.TokenSourceProvider,
+		Invocations:          1,
+		InputTokens:          500,
+		OutputTokens:         100,
+		TotalTokens:          600,
+		PremiumRequestsMicro: 100_000,
+		MicroCredits:         100_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Full unresolved bounds (600,000 + 300,000 = 900,000) MUST remain held with zero double-counting of the 200,000 partial telemetry.
+	status, err := f.s.AgentCreditBudget(ctx, f.worker.ID, f.worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily := periodBalance(t, status, domain.BudgetPeriodDaily)
+	if daily.UsedMicroCredits != 0 || daily.ReservedMicroCredits != 900_000 || *daily.RemainingMicroCredits != 100_000 {
+		t.Fatalf("expected 0 used + 900,000 uncertain reserved + 100,000 remaining, got %+v", daily)
+	}
+	if len(status.ActiveReservations) != 2 ||
+		status.ActiveReservations[0].Status != domain.ReservationStatusUncertain ||
+		status.ActiveReservations[1].Status != domain.ReservationStatusUncertain {
+		t.Fatalf("expected 2 uncertain reservations, got %+v", status.ActiveReservations)
+	}
+
+	// Wrong-phase authoritative upgrade must fail with Conflict.
+	if _, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, domain.UsageReportRequest{
+		Command:      op(),
+		InvocationID: "inv_partial_1",
+		Phase:        "message",
+		Provider:     "copilot",
+		Outcome:      "failed",
+		CreditSource: domain.CreditSourceProvider,
+		TokenSource:  domain.TokenSourceProvider,
+		Invocations:  1,
+		MicroCredits: 350_000,
+	}); domain.AsFault(err).Code != domain.Conflict {
+		t.Fatalf("expected Conflict on mismatched phase authoritative upgrade, got %v", err)
+	}
+
+	// Final authoritative provider report with the EXACT SAME micro-credits (100,000) upgrades inv_partial_same cleanly.
+	authSame, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, domain.UsageReportRequest{
+		Command:              op(),
+		InvocationID:         "inv_partial_same",
+		Phase:                "message",
+		Provider:             "copilot",
+		Model:                "gpt-6.1-sol",
+		Outcome:              "failed",
+		CreditSource:         domain.CreditSourceProvider,
+		TokenSource:          domain.TokenSourceProvider,
+		Invocations:          1,
+		InputTokens:          500,
+		OutputTokens:         100,
+		TotalTokens:          600,
+		PremiumRequestsMicro: 100_000,
+		MicroCredits:         100_000,
+	})
+	if err != nil {
+		t.Fatalf("same-amount authoritative settlement failed: %v", err)
+	}
+	if authSame.Event.ID != partialSame.Event.ID || authSame.Event.CreditSource != domain.CreditSourceProvider || authSame.Event.MicroCredits != 100_000 {
+		t.Fatalf("expected in-place upgrade for same-amount authoritative report, got %+v", authSame.Event)
+	}
+
+	// Final authoritative provider report with a LARGER charge (350,000) upgrades inv_partial_1 cleanly.
+	authLargerReq := domain.UsageReportRequest{
+		Command:              op(),
+		InvocationID:         "inv_partial_1",
+		Phase:                domain.ExecutionRun,
+		Provider:             "copilot",
+		Model:                "gpt-6.1-sol",
+		Outcome:              "failed",
+		CreditSource:         domain.CreditSourceProvider,
+		TokenSource:          domain.TokenSourceProvider,
+		Invocations:          1,
+		InputTokens:          2100,
+		OutputTokens:         450,
+		TotalTokens:          2550,
+		PremiumRequestsMicro: 350_000,
+		MicroCredits:         350_000,
+	}
+	authLarger, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, authLargerReq)
+	if err != nil {
+		t.Fatalf("larger authoritative settlement failed: %v", err)
+	}
+	if authLarger.Event.ID != partial1.Event.ID || authLarger.Event.CreditSource != domain.CreditSourceProvider || authLarger.Event.MicroCredits != 350_000 {
+		t.Fatalf("expected in-place upgrade for larger authoritative report, got %+v", authLarger.Event)
+	}
+	// Display totals must equal 100,000 + 350,000 = 450,000 (never 550,000 or 650,000).
+	if authLarger.Usage.Totals.MicroCredits != 450_000 || authLarger.Usage.Totals.Invocations != 2 {
+		t.Fatalf("display usage double-counted after partial upgrades: %+v", authLarger.Usage)
+	}
+
+	// Replay is idempotent; divergent second authoritative report returns Conflict.
+	replayReq := authLargerReq
+	replayReq.Command = op()
+	if _, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, replayReq); err != nil {
+		t.Fatalf("authoritative replay failed: %v", err)
+	}
+	divergentReq := authLargerReq
+	divergentReq.Command = op()
+	divergentReq.MicroCredits = 400_000
+	if _, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, divergentReq); domain.AsFault(err).Code != domain.Conflict {
+		t.Fatalf("expected Conflict on second divergent authoritative settlement, got %v", err)
+	}
+
+	// Final budget and ledger both show exact 450,000 settled spend and 550,000 remaining.
+	finalStatus, err := f.s.AgentCreditBudget(ctx, f.worker.ID, f.worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily = periodBalance(t, finalStatus, domain.BudgetPeriodDaily)
+	if daily.UsedMicroCredits != 450_000 || daily.ReservedMicroCredits != 0 || *daily.RemainingMicroCredits != 550_000 || len(finalStatus.ActiveReservations) != 0 {
+		t.Fatalf("unexpected final budget after partial settlements: %+v", finalStatus)
+	}
+	ledger, err := f.s.QueryUsage(ctx, f.founder.ID, "2027-02-14", "2027-02-15", f.worker.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ledger.Totals.MicroCredits != 450_000 || ledger.Totals.Invocations != 2 || len(ledger.Events) != 2 {
+		t.Fatalf("unexpected final usage ledger after partial settlements: %+v", ledger)
+	}
+}

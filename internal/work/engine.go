@@ -1112,7 +1112,7 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
 	if !e.recordInvocationUsage(saveCtx, *j, len(prompt), reply, capturedUsage, err, invocationCtx.Err(), invokeDuration) {
-		e.markReservationUncertain(saveCtx, j, "text invocation ended without authoritative usage telemetry")
+		e.markReservationUncertain(saveCtx, j, "text invocation ended without authoritative final usage telemetry")
 	}
 	if err != nil {
 		if !checkCleanup(err) {

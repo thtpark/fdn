@@ -373,7 +373,7 @@ func (e *Engine) tryRecoverTextInvocation(
 			}
 		}
 		if !e.recordInvocationUsage(saveCtx, candJournal, len(prompt), reply, capturedUsage, invokeErr, invocationCtx.Err(), invokeDuration) {
-			e.markReservationUncertain(saveCtx, &candJournal, "fallback text invocation ended without authoritative usage telemetry")
+			e.markReservationUncertain(saveCtx, &candJournal, "fallback text invocation ended without authoritative final usage telemetry")
 		}
 		if checkCleanup(invokeErr) {
 			candJournal.State = "uncertain"

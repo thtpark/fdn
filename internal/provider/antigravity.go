@@ -737,7 +737,7 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 	err = watchdog.WrapError(err)
 	_, outErr := stdout.finish()
 	_, diagErr := stderr.finish()
-	emitAntigravityUsage := func(requireActivity bool) {
+	emitAntigravityUsage := func(requireActivity, partial bool) {
 		if !promptDispatched {
 			return
 		}
@@ -746,20 +746,21 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 			return
 		}
 		u := usageAcc.build(selectedSessionModel, len(inv.Prompt), durationMS)
+		u.Partial = partial
 		reply.ObservedUsage = &u
 		if inv.OnUsage != nil {
 			inv.OnUsage(u)
 		}
 	}
 	if err := errors.Join(err, outErr, diagErr, syncBack()); err != nil {
-		emitAntigravityUsage(true)
+		emitAntigravityUsage(true, true)
 		if domain.AsFault(err).Code == domain.Provider && ProviderFailureStage(err) == "" {
 			err = WithFailureStage(StageProcessFailed, err)
 		}
 		return reply, err
 	}
-	emitAntigravityUsage(false)
 	if !inv.Coding && sawTextToolAttempt && strings.TrimSpace(postToolResponse.String()) == "" && fallbackToolMessage == "" {
+		emitAntigravityUsage(false, true)
 		return reply, FailProviderStage(StageReplyInvalid, "Antigravity text-only call attempted a disabled tool")
 	}
 	candidates := []string{postToolResponse.String(), fallbackToolMessage}
@@ -783,12 +784,18 @@ func (m *Manager) invokeAntigravity(ctx context.Context, inv Invocation, directo
 		}
 	}
 	if len(data) == 0 {
+		emitAntigravityUsage(false, true)
 		if validationErr != nil {
 			return reply, WithFailureStage(StageReplyInvalid, validationErr)
 		}
 		return reply, FailProviderStage(StageReplyInvalid, "Antigravity did not return the required structured reply")
 	}
-	return reply, secure.Create(filepath.Join(directory, "reply.json"), data)
+	if err := secure.Create(filepath.Join(directory, "reply.json"), data); err != nil {
+		emitAntigravityUsage(false, true)
+		return reply, err
+	}
+	emitAntigravityUsage(false, false)
+	return reply, nil
 }
 
 func (inv Invocation) decodeAntigravityReply(raw string) (Reply, []byte, error) {
