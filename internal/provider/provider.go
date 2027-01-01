@@ -286,22 +286,23 @@ type Health struct {
 }
 
 type Invocation struct {
-	TaskID       string
-	RunID        string
-	ID           string
-	Provider     string
-	Model        string
-	Path         string
-	Prompt       string
-	Workspace    string
-	Coding       bool
-	Preparation  bool
-	Timeout      time.Duration
-	StallTimeout time.Duration
-	MaxTimeout   time.Duration
-	OnProgress   func(time.Time)
-	OnUsage      func(ObservedUsage)
-	Started      func(int) error
+	TaskID          string
+	RunID           string
+	ID              string
+	Provider        string
+	Model           string
+	Path            string
+	Prompt          string
+	Workspace       string
+	Coding          bool
+	Preparation     bool
+	MaxMicroCredits int64
+	Timeout         time.Duration
+	StallTimeout    time.Duration
+	MaxTimeout      time.Duration
+	OnProgress      func(time.Time)
+	OnUsage         func(ObservedUsage)
+	Started         func(int) error
 }
 
 type Executor interface {
@@ -314,6 +315,7 @@ type Manager struct {
 	Runner              process.Runner
 	MemoryProbe         func(context.Context) (LocalMemory, error)
 	LocalReleaseBaseURL string
+	InvocationBounder   func(context.Context, Invocation) InvocationBound
 }
 
 func New(c config.Worker) *Manager { return &Manager{Config: c, Runner: process.Native{}} }
@@ -699,7 +701,7 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 	runErr = watchdog.WrapError(runErr)
 	out, outErr := stdout.finish()
 	_, diagErr := stderr.finish()
-	emitCLIUsage := func(outputBytes int, requireTelemetry bool) {
+	emitCLIUsage := func(outputBytes int, requireTelemetry, partial bool) {
 		var u ObservedUsage
 		var ok bool
 		switch inv.Provider {
@@ -714,6 +716,7 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 		if !ok || (requireTelemetry && !u.HasTelemetry()) {
 			return
 		}
+		u.Partial = partial
 		reply.ObservedUsage = &u
 		if inv.OnUsage != nil {
 			inv.OnUsage(u)
@@ -721,7 +724,7 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 	}
 	if err := errors.Join(runErr, outErr, diagErr); err != nil {
 		if len(bytes.TrimSpace(out)) > 0 {
-			emitCLIUsage(0, true)
+			emitCLIUsage(0, true, true)
 		}
 		if watchdog.Stage() != "" {
 			return reply, err
@@ -736,39 +739,44 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 	if inv.Provider == "codex" {
 		lastMessage, err := secure.Read(outputFile, 256<<10)
 		if err != nil {
-			emitCLIUsage(0, true)
+			emitCLIUsage(0, true, true)
 			return reply, err
 		}
 		response, persistCanonicalCodex, err = codexFinalResponse(out, lastMessage, inv.Coding)
 		if err != nil {
-			emitCLIUsage(len(bytes.TrimSpace(lastMessage)), false)
+			emitCLIUsage(len(bytes.TrimSpace(lastMessage)), false, true)
 			return reply, err
 		}
 	} else if inv.Provider == "copilot" {
 		response, err = copilotFinalResponse(out)
 		if err != nil {
-			emitCLIUsage(0, true)
+			emitCLIUsage(0, true, true)
 			return reply, err
 		}
 	}
-	emitCLIUsage(len(response), false)
 	if len(response) > 256<<10 {
+		emitCLIUsage(len(response), false, true)
 		return reply, FailProviderStage(StageReplyInvalid, "provider final response exceeds its size limit")
 	}
 	if err := config.Decode(response, &reply); err != nil {
+		emitCLIUsage(len(response), false, true)
 		return reply, FailProviderStage(StageReplyInvalid, "provider did not return the required structured reply")
 	}
 	if err := inv.validateReply(&reply); err != nil {
+		emitCLIUsage(len(response), false, true)
 		return reply, WithFailureStage(StageReplyInvalid, err)
 	}
 	if inv.Provider != "codex" {
 		if err := secure.Create(outputFile, response); err != nil {
+			emitCLIUsage(len(response), false, true)
 			return reply, err
 		}
 	} else if persistCanonicalCodex {
 		if err := secure.Write(outputFile, response); err != nil {
+			emitCLIUsage(len(response), false, true)
 			return reply, err
 		}
 	}
+	emitCLIUsage(len(response), false, false)
 	return reply, nil
 }

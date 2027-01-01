@@ -117,6 +117,21 @@ func (s observationSource) snapshot(ctx context.Context, q observe.Query) (any, 
 			args = append(args, "--agent", q.ID)
 		}
 		return a.agentCommand(ctx, r, args)
+	case "budget":
+		if q.ID == "" {
+			return a.agentCommand(ctx, r, []string{"budget"})
+		}
+		return a.agentCommand(ctx, r, []string{"budget", q.ID})
+	case "budgetAudit":
+		target := q.ID
+		if target == "" {
+			target = r.client.Credential.AgentID
+		}
+		args := append([]string{"budget-audit", target}, page...)
+		if q.EventType != "" {
+			args = append(args, "--event-type", q.EventType)
+		}
+		return a.agentCommand(ctx, r, args)
 	case "announcementAudience":
 		args := []string{"audience", "--scope", q.Scope}
 		if q.Project != "" {

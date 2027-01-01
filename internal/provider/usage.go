@@ -26,6 +26,7 @@ type ObservedUsage struct {
 	NanoAIU              int64  `json:"nano_aiu,omitempty"`
 	DurationMS           int64  `json:"duration_ms,omitempty"`
 	MicroCredits         int64  `json:"micro_credits"`
+	Partial              bool   `json:"partial,omitempty"`
 }
 
 func (u ObservedUsage) HasTelemetry() bool {

@@ -95,6 +95,7 @@ type Journal struct {
 	Token                string                `json:"token,omitempty"`
 	Claim                *domain.ClaimRequest  `json:"claim,omitempty"`
 	RunID                string                `json:"run_id,omitempty"`
+	ReservationID        string                `json:"reservation_id,omitempty"`
 	Reply                json.RawMessage       `json:"reply,omitempty"`
 	Report               *domain.ReportRequest `json:"report,omitempty"`
 	Context              json.RawMessage       `json:"context,omitempty"`

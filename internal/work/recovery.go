@@ -98,6 +98,9 @@ func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 	for _, j := range journals {
 		switch j.State {
 		case "invoking", "uncertain":
+			if j.ReservationID != "" {
+				e.markReservationUncertain(ctx, &j, "interrupted invocation fenced; charge outcome uncertain")
+			}
 			healthErr := e.journalHealth(ctx, j, "blocked")
 			return false, errors.Join(domain.Fail(domain.Prerequisite, "interrupted invocation "+j.ID+" is fenced; confirm all of its processes stopped and use work recover"), healthErr, e.blockHealth(ctx, "invocation-uncertain"))
 		case "claim-prepared":
@@ -108,6 +111,7 @@ func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 			if err != nil {
 				if domain.AsFault(err).Code == domain.Conflict || domain.AsFault(err).Code == domain.Prerequisite || domain.AsFault(err).Code == domain.Denied {
 					j.State, j.Problem = "stale", "prepared claim was not accepted or can no longer be reconciled"
+					e.releaseUnusedReservation(ctx, &j, "prepared claim was not accepted before provider launch")
 					return true, errors.Join(err, e.State.SaveJournal(ctx, j))
 				}
 				return false, err
@@ -143,6 +147,7 @@ func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 			return true, e.applyText(ctx, &j, launch, reply)
 		case "prepared":
 			j.State, j.Problem = "abandoned", "provider process was not started; next selection may prepare a fresh review"
+			e.releaseUnusedReservation(ctx, &j, "prepared invocation abandoned before provider launch")
 			return true, e.State.SaveJournal(ctx, j)
 		default:
 			return false, domain.Fail(domain.Internal, "unknown durable invocation state")

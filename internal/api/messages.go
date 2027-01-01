@@ -88,6 +88,11 @@ func operationName(pattern string) string {
 		return name + "." + message.ResponsibilitySchemaSHA256()
 	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}", "POST /v1/upgrades/rollouts/{id}/recover":
 		return name + "." + message.RolloutSchemaSHA256()
+	case "GET /v1/agents/{id}/budget", "POST /v1/agents/{id}/budget",
+		"POST /v1/agents/{id}/budget/reservations", "POST /v1/agents/{id}/budget/reservation-state",
+		"POST /v1/agents/{id}/budget/exceptions", "POST /v1/agents/{id}/budget/exception-revoke",
+		"GET /v1/agents/{id}/budget/audit":
+		return name + "." + message.BudgetSchemaSHA256()
 	}
 	return name
 }
@@ -154,6 +159,8 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"cursor", "limit"}
 	case "GET /v1/usage":
 		names = []string{"start", "end", "agent", "cursor", "limit"}
+	case "GET /v1/agents/{id}/budget/audit":
+		names = []string{"event_type", "cursor", "limit"}
 	}
 	for _, name := range names {
 		allowed[name] = true

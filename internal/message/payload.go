@@ -52,6 +52,15 @@ var rolloutHash = domain.Hash(rolloutContract)
 // extension. The S2 handshake already binds its imported base schema.
 func RolloutSchemaSHA256() string { return rolloutHash }
 
+//go:embed budget.proto
+var budgetContract string
+
+var budgetHash = domain.Hash(budgetContract)
+
+// BudgetSchemaSHA256 binds per-agent credit budget operations to their
+// separately versioned extension without changing the frozen base schema.
+func BudgetSchemaSHA256() string { return budgetHash }
+
 var schemas = struct {
 	sync.Mutex
 	types map[reflect.Type]protoreflect.MessageDescriptor

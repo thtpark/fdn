@@ -190,7 +190,7 @@ intake, delegate triage/readiness and priority ordering without maintenance
 limits, exact Git source/integration, build output shapes, signing,
 adoption/consumer compatibility, server-first rollout, backup/uncertain replay
 and unchanged modes/identities. Typed DTO changes require current native ledger
-generation. Server SQL18 is ordered after immutable SQL17. Local SQL1 and
+generation. Server SQL19 is ordered after immutable SQL18. Local SQL1 and
 API/native versions remain separate.
 
 Provider/model defaults use the existing agent JSON record and independent
@@ -623,7 +623,13 @@ Preserve SQL16 state and exercise both fresh and migrated databases.
 SQL16 binaries cannot open SQL17. SQL18 indexes task dependencies and
 outcome owners. Exercise SQL17 restart and upgrade, graph races, re-review
 after withdrawal, escalation deduplication and task contract negotiation.
-SQL17 binaries cannot open SQL18.
+SQL17 binaries cannot open SQL18. SQL19 appends per-agent credit budgets,
+atomic pre-invocation reservations, Founder-approved single-use scoped
+exceptions and durable credit budget audit history without changing shipped
+SQL1-SQL18 or `agent_usage_events`. Exercise SQL18 migration, independent and
+combined UTC day/week/month caps, concurrent last-allowance races, uncertain
+reservations across restart, Founder-only authority and `budget.proto` schema
+checks (`go run ./tools/protocol --check`). SQL18 binaries cannot open SQL19.
 Run the responsibility suites across store, native
 message, worker, CLI and client layers. Use simulated providers and fixture
 GitHub metadata. No live API or inference account is required.

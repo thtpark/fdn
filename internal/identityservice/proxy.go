@@ -40,6 +40,7 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/sessions/*/access",
 		"/v1/agents/*/preferences", "/v1/agents/*/model-options",
 		"/v1/agents/*/usage", "/v1/usage",
+		"/v1/agents/*/budget", "/v1/agents/*/budget/audit",
 		"/v1/upgrades/preflight/*", "/v1/upgrades/preflight-requests",
 		"/v1/upgrades/rollouts/*", "/v1/upgrades/server", "/v1/upgrades/current/*", "/v1/upgrades/fleet",
 	},
@@ -66,6 +67,8 @@ var ordinaryRoutes = map[string][]string{
 		"/v1/agents/*/sharing", "/v1/agents/*/sharing/select",
 		"/v1/agents/*/preferences", "/v1/agents/*/model-options",
 		"/v1/agents/*/usage", "/v1/agents/*/usage/reset",
+		"/v1/agents/*/budget", "/v1/agents/*/budget/reservations", "/v1/agents/*/budget/reservation-state",
+		"/v1/agents/*/budget/exceptions", "/v1/agents/*/budget/exception-revoke",
 		"/v1/upgrades/preflight", "/v1/upgrades/preflight/*/result",
 		"/v1/upgrades/rollouts", "/v1/upgrades/rollouts/*/recover", "/v1/upgrades/claim",
 	},
@@ -172,8 +175,20 @@ func ordinaryPath(method string, u *url.URL) bool {
 				return u.RawQuery == ""
 			case "/v1/sessions/*/access":
 				return u.RawQuery == ""
-			case "/v1/agents/*/preferences", "/v1/agents/*/model-options", "/v1/agents/*/usage", "/v1/agents/*/usage/reset":
+			case "/v1/agents/*/preferences", "/v1/agents/*/model-options", "/v1/agents/*/usage", "/v1/agents/*/usage/reset",
+				"/v1/agents/*/budget", "/v1/agents/*/budget/reservations", "/v1/agents/*/budget/reservation-state",
+				"/v1/agents/*/budget/exceptions", "/v1/agents/*/budget/exception-revoke":
 				return u.RawQuery == ""
+			case "/v1/agents/*/budget/audit":
+				query, err := url.ParseQuery(u.RawQuery)
+				if err != nil {
+					return false
+				}
+				for name, values := range query {
+					if (name != "event_type" && name != "cursor" && name != "limit") || len(values) != 1 {
+						return false
+					}
+				}
 			case "/v1/usage":
 				query, err := url.ParseQuery(u.RawQuery)
 				if err != nil {

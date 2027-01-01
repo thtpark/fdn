@@ -5,8 +5,13 @@ Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
 Native message protocol version is **2**. Server SQLite migration version is
-**18**. Local-worker SQLite remains **1**. Existing SQL5-SQL17 databases advance
-through ordered SQL18 after verified SQL10 filesystem materialization.
+**19**. Local-worker SQLite remains **1**. Existing SQL5-SQL18 databases advance
+through ordered SQL19 after verified SQL10 filesystem materialization.
+SQL19 appends per-agent credit budget limits (`agent_credit_budgets`), atomic
+pre-invocation credit reservations (`agent_credit_reservations`), Founder-approved
+single-use scoped budget exceptions (`agent_credit_exceptions`), and durable
+credit budget audit events (`agent_credit_budget_audit`) without rewriting
+SQL1-SQL18. SQL18 binaries cannot open SQL19.
 SQL18 adds `task_dependencies(task_id, prerequisite_id)`, the reverse index
 `task_dependents` and a partial `tasks_outcome_owner` index. SQL17 binaries
 cannot open SQL18. Existing tasks have no implicit policy or dependencies.
@@ -2148,4 +2153,53 @@ grants permission to perform upgrades or migrations.
 `POST /v1/tasks/{id}/settle` uses the existing report request, transaction
 identity and run validation. Its reply contains the operation, task and run
 IDs, accepted/stale flags and run state. Work results sent to either endpoint
-share one operation receipt. Local SQL1 and server SQL18 are unchanged.
+share one operation receipt.
+
+## Per-agent credit budgets (SQL19)
+
+SQL19 adds `agent_credit_budgets`, `agent_credit_reservations`,
+`agent_credit_exceptions` and `agent_credit_budget_audit`. Local SQL1 and
+shipped SQL1-SQL18 are unchanged.
+
+- **Independent limits and windows**: Founder alone configures independent
+  optional integer micro-credit caps (`daily_micro_credits`,
+  `weekly_micro_credits`, `monthly_micro_credits`) per agent (`nil` = unlimited,
+  `0` = explicit zero cap). Periods are evaluated strictly in UTC: daily
+  `[00:00Z, next 00:00Z)`, weekly ISO Monday `[Monday 00:00Z, next Monday 00:00Z)`
+  and monthly calendar `[1st 00:00Z, next 1st 00:00Z)`.
+- **Immutable ledger accounting**: Usage in every period is aggregated directly
+  from the immutable `agent_usage_events` ledger across all providers using
+  exact integer micro-credit arithmetic, joined with active/uncertain
+  `agent_credit_reservations` attributed to each reservation's `reserved_at`
+  window. Resetting an agent's displayed usage counter (`agent_usage_state`)
+  never grants extra budget allowance.
+- **Pre-invocation atomic reservation**: Before launching billable work (tasks,
+  retries, fallbacks, background checks and room replies), the worker requests
+  an atomic reservation (`POST /v1/agents/{id}/budget/reservations`) for an
+  enforceable upper bound. If any active cap would be exceeded, or if a billable
+  invocation cannot supply a hard upper bound while any cap is active, the
+  server rejects the reservation with `prerequisite` identifying the blocking
+  period and remaining allowance and records a durable `reservation-blocked`
+  audit event. Local zero-credit invocations remain allowed even under a `0`
+  cap, and agents with no caps configured retain unchanged behavior.
+- **Settlement and uncertain charges**: Recording authoritative final invocation
+  usage (`credit_source="provider"` from a completed invocation, or `"local"`
+  for local zero-credit execution) atomically settles its matching reservation
+  to actual ledger micro-credits once, releasing unused headroom. Synthesized
+  display estimates, partial provider telemetry from failed/timed-out/stopped
+  or unproved-cleanup invocations (queued as `credit_source="estimated"`), and
+  invocations ending without authoritative final billing telemetry transition
+  the reservation to `uncertain` and keep the full reserved bound deducted
+  against the reserved period window without double-counting any retained
+  partial usage so retries, fallbacks and restarts cannot double-spend the same
+  allowance; a single later authoritative final usage report for the same
+  `invocation_id` may supersede a prior non-authoritative or partial record and
+  settle the reservation once without double-counting.
+- **Founder-only exceptions and audit trail**: Only Founder may change caps,
+  grant or revoke single-use scoped exceptions (`operation_scope`,
+  `affected_periods`, `extra_micro_credits`, `reason`, `expires_at`), or query
+  budget audit history (`GET /v1/agents/{id}/budget/audit`). Each agent and
+  Founder may read `GET /v1/agents/{id}/budget` for limits, ledger usage,
+  reservations, remaining allowance and next resets. Budget endpoints use the
+  separately versioned `budget.proto` contract (`BudgetSchemaSHA256()`) so the
+  frozen `payload.proto` base remains byte-identical.
