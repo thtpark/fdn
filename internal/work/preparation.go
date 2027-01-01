@@ -259,13 +259,25 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		}
 		return err
 	}
+	defer func() {
+		if err == nil {
+			err = e.resolveTextRetry(ctx, launch)
+		}
+	}()
 	if j.State == "reply-prepared" {
+		// Previously saved replies may predate the current envelope.
+		// Conversation continuations have a separate reconciliation path.
+		if len(j.Reply) != 0 && reply.Action == nil {
+			if err := reply.Validate(); err != nil {
+				return e.rejectTextResponse(ctx, j, launch, err)
+			}
+		}
 		if err := validatePreparationReply(launch, reply); err != nil {
 			return e.rejectTextResponse(ctx, j, launch, err)
 		}
-	}
-	if err := e.resolveTextRetry(ctx, launch); err != nil {
-		return err
+		if handled, err := e.preflightAcceptance(ctx, j, launch, reply); handled || err != nil {
+			return err
+		}
 	}
 	if err := e.phaseHealth(ctx, "applying", &launch, j.ID, 30, true); err != nil {
 		return err
@@ -454,6 +466,20 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		decided, err := commit[domain.Message](ctx, e, "POST", api.Path("messages", source.ID, "request"),
 			domain.MessageActionReport{Command: domain.Command{OperationID: j.ID + ".decision", ExpectedRevision: source.Revision}, State: state, Reason: neutralMentions(reply.Summary)})
 		if err != nil {
+			if state == "accepted" && reply.RequestDecision == "accept" && reply.Preferences == nil &&
+				unappliedText(*j, launch) && domain.AsFault(err).Code == domain.Prerequisite {
+				// Confirm a rejected acceptance is still queued before
+				// isolating it. A lost or ambiguous receipt stays fenced.
+				current, checkErr := api.Call[domain.Message](ctx, e.Client, "GET", api.Path("messages", source.ID), nil)
+				if checkErr == nil && current.ID == source.ID && current.Revision == source.Revision &&
+					current.RecipientID == e.Client.Credential.AgentID && current.Request != nil && current.Request.State == "queued" &&
+					current.Request.Action.TaskID == launch.Task.ID {
+					if effects, inspectErr := e.State.HasJournalWrites(ctx, j.ID, j.ID+".decision"); inspectErr != nil || effects {
+						return errors.Join(err, inspectErr)
+					}
+					return e.waitForPrerequisite(ctx, j, launch)
+				}
+			}
 			return err
 		}
 		if reply.RequestDecision == "answer" {

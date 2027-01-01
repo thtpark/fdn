@@ -29,7 +29,29 @@ var profileV1 = strings.Fields(`
     query.history query.version-history
 `)
 
-func Supports(base string) bool { return slices.Contains(profileV1, base) }
+// Recovery operations are optional. Never add them to an existing named profile.
+const RecoveryOffer = "query.agents.by_id.recovery.v1,command.agents.by_id.recovery.v1,command.agents.by_id.recheck.v1"
+
+var recoveryOps = strings.Split(RecoveryOffer, ",")
+
+func Supports(base string) bool {
+	return slices.Contains(profileV1, base) || slices.Contains(recoveryOps, base+".v1")
+}
+
+// Use an explicit offer so a server that only knows foundation-1 can
+// decline the extension without guessing the contents of a new profile.
+const ResponsibilityOffer = "query.responsibilities.v2,query.responsibilities.by_id.v2,command.responsibilities.v2,command.responsibilities.by_id.report.v2"
+
+var responsibilityV2 = strings.Split(ResponsibilityOffer, ",")
+
+func SupportsResponsibilityV2(base string) bool {
+	return slices.Contains(responsibilityV2, base+".v2")
+}
+
+func supportedOperation(base, name string) bool {
+	return name == base+".v1" && Supports(base) ||
+		name == base+".v2" && (SupportsCompletion(base) || SupportsResponsibilityV2(base))
+}
 
 // Life cycles remain in the catalog after retirement so clients that slept
 // through an announcement still get its migration instructions. Only the
@@ -143,17 +165,19 @@ func Negotiate(profile, release string, successors map[string]string) (domain.Pr
 				continue
 			}
 		}
-		base, ok := strings.CutSuffix(offer, ".v1")
-		ok = ok && Supports(base)
-		if newer, v2 := strings.CutSuffix(offer, ".v2"); v2 {
-			base, ok = newer, SupportsCompletion(newer)
-		}
-		if ok && out.Selected[base] != "" {
-			return domain.ProtocolManifest{}, domain.Fail(domain.Invalid, "offer a single revision per operation")
-		}
-		if !ok {
+		base := offer[:strings.LastIndex(offer, ".v")]
+		if !supportedOperation(base, offer) {
 			out.Unsupported = append(out.Unsupported, offer)
 		} else {
+			// A caller may offer both revisions. Select the newest supported
+			// one in either order and account for every unselected offer.
+			if prior := out.Selected[base]; prior != "" {
+				if strings.HasSuffix(prior, ".v2") {
+					out.Unsupported = append(out.Unsupported, offer)
+					continue
+				}
+				out.Unsupported = append(out.Unsupported, prior)
+			}
 			out.Selected[base] = offer
 		}
 	}
@@ -178,7 +202,7 @@ func Validate(m domain.ProtocolManifest, profile string) error {
 		remaining[o] = true
 	}
 	for base, name := range m.Selected {
-		if !remaining[name] || !(name == base+".v1" && Supports(base) || name == base+".v2" && SupportsCompletion(base)) {
+		if !remaining[name] || !supportedOperation(base, name) {
 			return invalid
 		}
 		delete(remaining, name)

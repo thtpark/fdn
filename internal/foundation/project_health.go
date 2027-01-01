@@ -267,6 +267,7 @@ ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
 		batch = batch[:projectHealthTasks]
 		state.Cursor = batch[len(batch)-1].ID
 	}
+	recovery := make(recoveryNotices)
 	for _, t := range batch {
 		if t.SupportFor != nil {
 			if err := s.scheduleSupport(ctx, tx, roster, p, &t, false); err != nil {
@@ -286,7 +287,15 @@ ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
 		if err != nil {
 			return err
 		}
-		if configured || state.Pending {
+		if configured {
+			continue
+		}
+		// Never let an unrelated project reminder hide an exhausted task.
+		handled, err := recovery.observe(ctx, tx, roster, founder, p, t, now)
+		if err != nil {
+			return err
+		}
+		if handled || state.Pending {
 			continue
 		}
 		duty := projectDuty(t, p, now)
@@ -321,6 +330,9 @@ ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
 			return err
 		}
 		state.NotifiedAt, state.Pending = now, true
+	}
+	if err := recovery.send(ctx, tx, p.ID, now); err != nil {
+		return err
 	}
 	if state.Cursor == "" {
 		if !state.Pending {

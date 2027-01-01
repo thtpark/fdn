@@ -119,7 +119,7 @@ func updateRoutes(update domain.Update, actor string) updateTargets {
 		if domain.IsHealthMessageID(update.SourceID) {
 			return 0
 		}
-		if domain.IsSupportMessageID(update.SourceID) {
+		if domain.IsSupervisionMessageID(update.SourceID) || domain.IsSupportMessageID(update.SourceID) {
 			return updateWork
 		}
 		return updateWork | updateAuthentication
@@ -184,7 +184,7 @@ func (e *Engine) receiveUpdates(ctx context.Context, page domain.Page[domain.Upd
 	e.setFeedOnline(true)
 	for _, update := range page.Items {
 		e.invalidateAuthority(update)
-		if update.Topic == "message" && domain.IsSupportMessageID(update.SourceID) {
+		if update.Topic == "message" && (domain.IsSupervisionMessageID(update.SourceID) || domain.IsSupportMessageID(update.SourceID)) {
 			e.nextManagementAt.Store(0)
 		}
 	}

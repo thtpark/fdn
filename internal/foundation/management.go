@@ -47,7 +47,15 @@ func (s *Store) managementScope(ctx context.Context, q queryer, a domain.Agent, 
 		}
 		t.RelatedTaskID = id
 		t.Title = "Reconcile interrupted work on " + id
-		t.Description = "Inspect " + id + " and its run history, recovery evidence, worklog and actual external state. Keep the hold intact until reconciled. For stopped verification, inspect the exact retained result and latest verifier effects before independently accepting, requesting rework, or using requeue-verification for an unchanged result. For an interrupted implementation, use the recorded recovery review or authorize a retry only with proof it is safe and within budget. Where exhausted, scope a separate corrective task with evidence and an owner. Never run the original work yourself."
+		t.Description = "Inspect " + id + " and its run history, recovery evidence, worklog and actual external state. Keep the hold intact until reconciled. Never run the original work yourself. "
+		switch {
+		case source.Status == domain.Completed:
+			t.Description += "For stopped verification, inspect the exact retained result and latest verifier effects before independently accepting, requesting rework, or using requeue-verification for an unchanged result."
+		case source.RecoveryBudgetExhausted():
+			t.Description += "The approved automatic recovery budget is exhausted. Preserve completed effects. Find existing linked corrective work first. If needed, propose a separate, bounded task for unfinished work only, with an owner, evidence and acceptance criteria. Never duplicate an uncertain action or reset the budget."
+		default:
+			t.Description += "For an interrupted implementation, inspect the recorded recovery. If eligible, authorize one corrective inspection of an inadequate review. Authorize an execution retry only with proof it is safe and within budget."
+		}
 	case strings.HasPrefix(id, "responsibility_"):
 		r, err := readResponsibility(ctx, q, a.ID, id)
 		if err != nil {
@@ -65,6 +73,12 @@ func (s *Store) managementScope(ctx context.Context, q queryer, a domain.Agent, 
 			parts := strings.Split(subject, ".")
 			t.Title = "Review " + r.Repository + "#" + parts[0] + " at " + parts[1][:12]
 			t.Description += " Limit this inspection to " + r.Repository + "#" + parts[0] + " at head " + parts[1] + ". Confirm it is still open, non-draft and at that exact head. Respect existing task verification holds and do not duplicate a live review. Inspect the diff, tests, base, checks and reviews. Only review or merge under explicit standing authority and satisfied project policy, pinning the exact current head. Otherwise route specific rework or a dependency to its owner. Do not publish a release."
+		}
+	case domain.IsSupervisionMessageID(id):
+		var err error
+		t, err = s.currentSupervisionNotice(ctx, q, a, p, id, key, subject)
+		if err != nil {
+			return t, err
 		}
 	case domain.IsSupportMessageID(id):
 		var err error
@@ -117,11 +131,16 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	// The write transaction serializes simultaneous delegates and worker restarts.
 	prior, err := get[domain.Task](ctx, tx, "tasks", t.ID)
 	if err == nil {
-		if domain.IsSupportMessageID(sourceID) {
-			nextState := "deferred"
-			if prior.Status.Terminal() || prior.Attempts > 0 {
-				nextState = "handled"
+		nextState := "deferred"
+		if prior.Status.Terminal() || prior.Attempts > 0 {
+			nextState = "handled"
+		}
+		switch {
+		case domain.IsSupervisionMessageID(sourceID):
+			if err := settleSupervisionMessage(ctx, tx, sourceID, nextState, false); err != nil {
+				return empty, err
 			}
+		case domain.IsSupportMessageID(sourceID):
 			if err := s.claimSupportEpisode(ctx, tx, sourceID, a.ID, prior.ID, nextState); err != nil {
 				return empty, err
 			}
@@ -150,7 +169,12 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	if err := s.saveTask(ctx, tx, &t, a.ID, "delegate-inspection"); err != nil {
 		return empty, err
 	}
-	if domain.IsSupportMessageID(sourceID) {
+	switch {
+	case domain.IsSupervisionMessageID(sourceID):
+		if err := settleSupervisionMessage(ctx, tx, sourceID, "deferred", false); err != nil {
+			return empty, err
+		}
+	case domain.IsSupportMessageID(sourceID):
 		if err := s.claimSupportEpisode(ctx, tx, sourceID, a.ID, t.ID, "deferred"); err != nil {
 			return empty, err
 		}
@@ -165,8 +189,8 @@ func (s *Store) checkManagementClaim(ctx context.Context, tx *sql.Tx, a domain.A
 	if _, err := s.managementScope(ctx, tx, a, p, t.ManagementKey, t.ManagementSubject); err != nil {
 		return err
 	}
-	if sourceID, _, _ := strings.Cut(t.ManagementKey, "."); domain.IsSupportMessageID(sourceID) {
-		return settleSupportMessage(ctx, tx, sourceID, "handled", true)
+	if sourceID, _, _ := strings.Cut(t.ManagementKey, "."); domain.IsSupervisionMessageID(sourceID) || domain.IsSupportMessageID(sourceID) {
+		return settleSupervisionMessage(ctx, tx, sourceID, "handled", true)
 	}
 	return nil
 }

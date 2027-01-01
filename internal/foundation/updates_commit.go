@@ -400,6 +400,14 @@ func (r *updateRouter) route(change updateChange) error {
 			if task.Status == domain.Completed {
 				parties.add(r.projects[task.ProjectID].Verifiers...)
 			}
+			if task.Repetitive {
+				if err := r.partyRows(`SELECT t.assignee_id, t.assignee_id FROM task_occurrences o JOIN tasks t ON t.id=o.child_task_id
+WHERE o.parent_id=? AND t.archived=0 AND t.status NOT IN (?,?,?) AND t.assignee_id<>''
+AND COALESCE(json_extract(t.data,'$.readiness.inherited'),0)=1`,
+					parties, task.ID, domain.Done, domain.WontDo, domain.CancelledStatus); err != nil {
+					return err
+				}
+			}
 		}
 	case "projects":
 		values, err := changeValues[domain.Project](change)

@@ -200,7 +200,7 @@ func pendingDependencies(ctx context.Context, tx queryer, t domain.Task) ([]stri
 	return pending, rows.Err()
 }
 
-func requireDependencies(ctx context.Context, tx *sql.Tx, t domain.Task) error {
+func requireDependencies(ctx context.Context, tx queryer, t domain.Task) error {
 	pending, err := pendingDependencies(ctx, tx, t)
 	if err != nil {
 		return err

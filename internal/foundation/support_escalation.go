@@ -93,30 +93,6 @@ func (s *Store) supportEscalationState(ctx context.Context, q queryer, p domain.
 	return "", "", false, nil
 }
 
-func settleSupportMessage(ctx context.Context, tx *sql.Tx, id, state string, fromDeferred bool) error {
-	m, err := get[domain.Message](ctx, tx, "messages", id)
-	if err != nil {
-		if domain.AsFault(err).Code == domain.NotFound {
-			return nil
-		}
-		return err
-	}
-	if m.State == "handled" || m.State == "stale" || m.State == state {
-		return nil
-	}
-	if fromDeferred && m.State != "pending" && m.State != "deferred" {
-		return nil
-	}
-	m.State = state
-	m.Revision++
-	data, err := encode(m)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, "UPDATE messages SET data=?, state=? WHERE id=?", data, m.State, m.ID)
-	return err
-}
-
 func (s *Store) expireSupportEscalation(ctx context.Context, tx *sql.Tx, childID string) error {
 	if childID == "" {
 		return nil
@@ -129,7 +105,7 @@ func (s *Store) expireSupportEscalation(ctx context.Context, tx *sql.Tx, childID
 		if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", supportEscalationNoticeKey+msgID); err != nil {
 			return err
 		}
-		if err := settleSupportMessage(ctx, tx, msgID, "stale", false); err != nil {
+		if err := settleSupervisionMessage(ctx, tx, msgID, "stale", false); err != nil {
 			return err
 		}
 	}
@@ -161,13 +137,13 @@ func (s *Store) claimSupportEpisode(ctx context.Context, tx *sql.Tx, messageID, 
 				if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", supportEscalationNoticeKey+otherID); err != nil {
 					return err
 				}
-				if err := settleSupportMessage(ctx, tx, otherID, "stale", false); err != nil {
+				if err := settleSupervisionMessage(ctx, tx, otherID, "stale", false); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	return settleSupportMessage(ctx, tx, messageID, nextState, false)
+	return settleSupervisionMessage(ctx, tx, messageID, nextState, false)
 }
 
 func (s *Store) notifySupportEscalation(ctx context.Context, tx *sql.Tx, p domain.Project, parent, child domain.Task, reason string) error {
@@ -268,7 +244,7 @@ func (s *Store) currentSupportNotice(ctx context.Context, q queryer, a domain.Ag
 	if err != nil {
 		return t, err
 	}
-	expectedTaskID := "task_" + domain.Hash(p.ID+"/"+key)[:32]
+	expectedTaskID := "task_" + domain.Hash(p.ID + "/" + key)[:32]
 	if episode.IncidentID != notice.IncidentID || episode.ProjectID != p.ID || episode.ProjectEpoch != p.Epoch ||
 		!slices.Contains(episode.Notices, messageID) ||
 		(episode.TaskID != "" && (episode.OwnerAgentID != a.ID || episode.TaskID != expectedTaskID)) {

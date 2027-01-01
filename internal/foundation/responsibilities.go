@@ -3,6 +3,7 @@ package foundation
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
@@ -83,14 +84,21 @@ func (s *Store) Responsibility(ctx context.Context, actor, id string) (domain.Re
 	if err != nil {
 		return domain.Responsibility{}, err
 	}
-	// Include the last linked task even when an older or archived record.
+	// Keep the last linked task and handoff work in the bounded live view,
+	// even when newer unrelated activity would otherwise displace them.
 	// Never copy task bodies, workspace bindings or private run context.
+	handoff, err := json.Marshal(item.Handoff)
+	if err != nil {
+		return item, err
+	}
 	rows, err := view.QueryContext(ctx, `SELECT id, json_extract(data,'$.title'), status,
       json_extract(data,'$.revision'), json_extract(data,'$.updated_at'), assignee_id,
       substr(coalesce(json_extract(data,'$.result.summary'),''),1,256)
       FROM tasks WHERE project_id=? AND (archived=0 OR id=?) AND json_extract(data,'$.management_key') IS NULL
-      ORDER BY id=? DESC, json_extract(data,'$.updated_at') DESC, id DESC LIMIT 40`,
-		item.ProjectID, item.LastTaskID, item.LastTaskID)
+      ORDER BY id=? DESC,
+        id IN (SELECT json_extract(value, '$.task_id') FROM json_each(?, '$.tasks')) DESC,
+        json_extract(data,'$.updated_at') DESC, id DESC LIMIT 40`,
+		item.ProjectID, item.LastTaskID, item.LastTaskID, string(handoff))
 	if err != nil {
 		return domain.Responsibility{}, err
 	}
@@ -211,6 +219,13 @@ func (s *Store) SetResponsibility(ctx context.Context, actor string, req domain.
 					return item, err
 				}
 				item.LastCheckedAt, item.LastOutcome, item.LastSummary, item.LastTaskID, item.History = 0, "", "", "", nil
+				item.Handoff = nil
+			}
+		}
+		if req.Handoff != nil || (item.OwnerID != "" && item.OwnerID != owner.ID) {
+			item.Handoff, err = s.reconcileResponsibility(ctx, tx, a, p, item, req)
+			if err != nil {
+				return item, err
 			}
 		}
 		item.OwnerID, item.Title, item.Instructions = owner.ID, req.Title, req.Instructions

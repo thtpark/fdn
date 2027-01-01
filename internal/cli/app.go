@@ -41,7 +41,7 @@ var AgentCommands = []string{
 	"software preflight", "software control", "software plan", "software apply", "software status", "software deployment", "software maintenance",
 	"build create", "build show", "build run", "build result", "build download", "release policy", "release check", "release create", "release list", "release show", "release revoke",
 	"config init", "config show", "config set", "connect", "status", "doctor", "mode show", "mode set",
-	"agent list", "agent status", "agent diagnose", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
+	"agent list", "agent status", "agent diagnose", "agent recovery", "agent recheck", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
 	"device list", "device register", "device revoke",
 	"agent add", "agent add-status", "agent add-relay",
 	"agent preferences", "agent model-options", "agent model-options-report",
@@ -238,7 +238,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "responsibility show":
 				usage = "responsibility show RESPONSIBILITY_ID returns the assignment, latest outcome and recent checks"
 			case "responsibility set":
-				usage = "responsibility set --input FILE creates or updates a standing assignment as Founder. Provide project_id, owner_id, title, instructions, trigger (schedule, project or github), repository for github, interval_minutes (5..10080) and paused. Include id and expected_revision for edits."
+				usage = "responsibility set --input FILE creates or updates a standing assignment as Founder. Provide project_id, owner_id, title, instructions, trigger (schedule, project, tools or github), repository for github, interval_minutes (5..10080) and paused. Include id and expected_revision for edits. Optional handoff accepts from_owner_id, project_epoch and tasks with task_id, expected_revision and optional move_assignment. Inspect the returned dispositions."
 			case "note set":
 				usage = "note set --input FILE; scope company|project|agent, target_id (project/agent ID; agent defaults to self), required content (empty clears), expected_revision (0 creates), and nonsecret reason; company is Founder-only, project is Founder/current active-project delegate, agent is Founder/self or a current delegate of an active project with an unarchived nonterminal task assigned to that non-Founder agent"
 			case "note show", "note history":
@@ -261,6 +261,10 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "upgrade-lease; internal native updater start proof using bounded protobuf stdin/stdout; exact current target or issuer only, rechecks current Founder/generations/pause and starts no installation or inference"
 			case "request-worker":
 				usage = "request-worker --policy FILE [--once]; separately provisioned independent native maintenance receiver; decides exact queued requests under current authority/OS policy, preserves uncertainty and posts result messages; never run inside the units it stops"
+			case "agent recovery":
+				usage = "agent recovery AGENT_ID reads the latest private operation recovery snapshot for Founder or self. A stale observation grants no action."
+			case "agent recheck":
+				usage = "agent recheck AGENT_ID --input FILE asks the worker to reevaluate an eligible operation. Founder only. Supply recovery_id and reason. Does not grant a retry, approval or process reset."
 			case "agent diagnose":
 				usage = "agent diagnose AGENT_ID [--refresh]; default is read-only latest saved observations for Founder or self; --refresh queues a Founder-only check with a fixed 15-minute lifespan, not fresh success; inspect agent operation REQUEST_ID; no login, inference or mode change"
 			case "agent repair":

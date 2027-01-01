@@ -79,6 +79,14 @@ func TestResponsibilityPayloadBoundedListAndDetail(t *testing.T) {
 			Outcome: "attention", Summary: item.LastSummary, TaskID: item.LastTaskID,
 		})
 	}
+	item.Handoff = &domain.ResponsibilityHandoff{
+		FromOwnerID: "agent_previous", ProjectEpoch: 9, Revision: 7, More: true,
+	}
+	for range domain.MaxHandoffTasks {
+		item.Handoff.Tasks = append(item.Handoff.Tasks, domain.ResponsibilityHandoffItem{
+			TaskID: "task_" + strings.Repeat("a", 32), Revision: math.MaxInt64, Disposition: "execution-review",
+		})
+	}
 	page := domain.Page[domain.Responsibility]{NextCursor: "cursor_fixture"}
 	for range 100 {
 		page.Items = append(page.Items, item)
@@ -91,4 +99,33 @@ func TestResponsibilityPayloadBoundedListAndDetail(t *testing.T) {
 		AssigneeID: "agent_author", Summary: "Ready for verification.",
 	}}
 	roundTrip(t, item)
+}
+
+func TestHandoffMessageProjection(t *testing.T) {
+	v1 := FieldLimits{"Go_Responsibility": 19, "Go_ResponsibilityRequest": 13}
+	req := domain.ResponsibilityRequest{
+		OwnerID: "agent_next",
+		Handoff: &domain.ResponsibilityHandoffRequest{
+			FromOwnerID: "agent_prior", ProjectEpoch: 2,
+			Tasks: []domain.ResponsibilityHandoffTask{{TaskID: "task_first", ExpectedRevision: 7, MoveAssignment: true}},
+		},
+	}
+	roundTrip(t, req)
+	data, err := MarshalPayload(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v1.UnmarshalPayload(data, &domain.ResponsibilityRequest{}); err == nil {
+		t.Fatal("an older method silently discarded a handoff request")
+	}
+	data, err = v1.MarshalPayload(domain.Responsibility{
+		OwnerID: req.OwnerID, Handoff: &domain.ResponsibilityHandoff{FromOwnerID: "agent_prior"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result domain.Responsibility
+	if err := UnmarshalPayload(data, &result); err != nil || result.OwnerID != req.OwnerID || result.Handoff != nil {
+		t.Fatal(result, err)
+	}
 }

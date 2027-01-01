@@ -41,8 +41,11 @@ func (c *Client) discover(ctx context.Context) (domain.ProtocolManifest, error) 
 		}
 		return m, err
 	}
+	return c.discoverProfile(ctx, evolution.Profile, &c.messages.discovery)
+}
+
+func (c *Client) discoverProfile(ctx context.Context, profile string, cache *discoveryCache) (domain.ProtocolManifest, error) {
 	var empty domain.ProtocolManifest
-	cache := &c.messages.discovery
 	for {
 		session, err := c.messageSession(ctx)
 		if err != nil {
@@ -68,30 +71,30 @@ func (c *Client) discover(ctx context.Context) (domain.ProtocolManifest, error) 
 		cache.mu.Unlock()
 		var m domain.ProtocolManifest
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
-		profile := evolution.Profile
+		requested := profile
 		probe := func() ([]byte, error) {
-			return session.Call(check, message.Request{Operation: "query.protocol", Query: map[string]string{"profile": profile}})
+			return session.Call(check, message.Request{Operation: "query.protocol", Query: map[string]string{"profile": requested}})
 		}
 		data, err := probe()
 		// Only an older server's explicit rejection of the read-only profile
 		// name permits a v1 probe. Never retry a business command, malformed
 		// discovery result or established v2 session under a weaker profile.
-		if err != nil && domain.AsFault(err).Code == domain.Invalid && previousProfile != evolution.Profile {
-			profile = evolution.LegacyProfile
+		if err != nil && domain.AsFault(err).Code == domain.Invalid && requested == evolution.Profile && previousProfile != evolution.Profile {
+			requested = evolution.LegacyProfile
 			data, err = probe()
 		}
 		cancel()
 		if err == nil {
 			err = message.UnmarshalPayload(data, &m)
 			if err == nil {
-				err = evolution.Validate(m, profile)
+				err = evolution.Validate(m, requested)
 			}
 		}
 		cache.mu.Lock()
 		// Releases before bootstrap v1 reject discovery at the operation
 		// allowlist. They may still understand the original exact operation.
 		// Never retry a business request or downgrade an established profile.
-		if err != nil && domain.AsFault(err).Code == domain.Denied && cache.result.Bootstrap == 0 {
+		if err != nil && domain.AsFault(err).Code == domain.Denied && profile == evolution.Profile && cache.result.Bootstrap == 0 {
 			m, err = empty, nil
 		}
 		if err == nil {
@@ -112,6 +115,30 @@ func (c *Client) selectOperation(ctx context.Context, request *message.Request) 
 	m, err := c.discover(ctx)
 	if err != nil {
 		return err
+	}
+	if evolution.SupportsResponsibilityV2(base) {
+		if m.Bootstrap != 0 {
+			ext, err := c.discoverProfile(ctx, evolution.ResponsibilityOffer, &c.messages.responsibilityDiscovery)
+			if err != nil {
+				return err
+			}
+			if name := ext.Selected[base]; name != "" {
+				request.Operation = name
+				return nil
+			}
+		}
+		// Only send data that the older definition can represent. Validate
+		// encoded bytes so raw JSON, pointers and typed inputs behave alike.
+		if base == "command.responsibilities" {
+			var legacy domain.ResponsibilityRequest
+			if err := versionOneLimits.UnmarshalPayload(request.Payload, &legacy); err != nil {
+				return domain.Fail(domain.Prerequisite, "the connected Foundation release does not support responsibility handoffs")
+			}
+		}
+		if m.Bootstrap == 0 {
+			request.Operation = base + "." + responsibility098
+			return nil
+		}
 	}
 	if m.Bootstrap == 0 || m.Profile == evolution.LegacyProfile {
 		if base == evolution.Claim || base == evolution.Settlement {

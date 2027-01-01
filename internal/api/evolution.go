@@ -32,6 +32,12 @@ var versionOneLimits = message.FieldLimits{
 	"Go_ReportOutcome": 4, "Go_Settlement": 6, "Go_HistoryPage": 10, "Go_VersionHistory": 4, "Go_VersionEntry": 4,
 }
 
+var responsibilityV2Limits = message.FieldLimits{
+	"Go_Responsibility": 20, "Go_ResponsibilityRequest": 14,
+	"Go_ResponsibilityHandoff": 5, "Go_ResponsibilityHandoffItem": 3,
+	"Go_ResponsibilityHandoffRequest": 3, "Go_ResponsibilityHandoffTask": 3,
+}
+
 // The last pre-discovery operation IDs remain readable when a generated
 // extension changes. They use the same projections as the first profile.
 const (
@@ -72,6 +78,9 @@ func registerCompatibilityOperations(s *Server, spec *messageOperation) {
 	// projections are extended here only alongside a new explicit revision.
 	if evolution.SupportsCompletion(base) {
 		s.addLegacyMessageOperation(spec, base+".v2", nil, nil)
+	}
+	if evolution.SupportsResponsibilityV2(base) {
+		s.addLegacyMessageOperation(spec, base+".v2", responsibilityV2Limits, nil)
 	}
 	if selected := legacyProfile().Selected[base]; selected != "" {
 		s.addLegacyMessageOperation(spec, selected, versionOneLimits, nil)
