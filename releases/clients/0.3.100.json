@@ -19,8 +19,8 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) has no release-policy or client-assessment inspector. Unmerged candidate thtpark/fdn-ui-macos#37 (204ba919, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsReleasesView.swift, Tests/FoundationUITests/ReleaseAssessmentTests.swift) adds read-only release policy and client_compatibility review, currently held for native acceptance repair.",
-          "next_step": "Complete native acceptance repair on thtpark/fdn-ui-macos#37, independently review and merge to main, and ship a macOS release paired with a 0.3.100+ local CLI."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) has no release-policy or client-assessment inspector. Unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsReleasesView.swift, Tests/FoundationUITests/ReleaseAssessmentTests.swift) adds read-only release policy and client_compatibility review; native repair is complete with 394/394 passing native tests (issuecomment-8270405677) and exact-head GitHub approval, while remaining unmerged under the main baseline strict-lint blocker and existing delivery/recovery hold.",
+          "next_step": "Resolve the main baseline strict-lint blocker and existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8), merge to main, and ship a macOS release paired with a 0.3.100+ local CLI."
         },
         {
           "client": "ios",
@@ -53,8 +53,8 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/FoundationRollout.swift) queries only aggregate upgrade fleet counts without --details. Unmerged candidate thtpark/fdn-ui-macos#37 (204ba919, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) adds upgrade fleet --details drill-down, currently held for native acceptance repair.",
-          "next_step": "Complete native acceptance repair, review, merge and release of thtpark/fdn-ui-macos#37 and verify per-worker states and empty-text fallback against both 0.3.100 and older servers."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/FoundationRollout.swift) queries only aggregate upgrade fleet counts without --details. Unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) adds upgrade fleet --details drill-down; native repair is complete with 394/394 passing native tests (issuecomment-8270405677) and exact-head GitHub approval, while remaining unmerged under the main baseline strict-lint blocker and existing delivery/recovery hold.",
+          "next_step": "Resolve the main baseline strict-lint blocker and existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8), merge and release it, and verify per-worker states and empty-text fallback against both 0.3.100 and older servers."
         },
         {
           "client": "ios",
@@ -118,8 +118,8 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows version history without a dedicated operation notice viewer. Unmerged candidate thtpark/fdn-ui-macos#37 (204ba919, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) reads agent-cli protocol to display notices, currently held for native acceptance repair.",
-          "next_step": "Complete native acceptance repair, independent review, merge and release of thtpark/fdn-ui-macos#37 so Founders can inspect retired operations and replacements in Operations."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows version history without a dedicated operation notice viewer. Unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) reads agent-cli protocol to display notices; native repair is complete with 394/394 passing native tests (issuecomment-8270405677) and exact-head GitHub approval, while remaining unmerged under the main baseline strict-lint blocker and existing delivery/recovery hold.",
+          "next_step": "Resolve the main baseline strict-lint blocker and existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8), merge and release it so Founders can inspect retired operations and replacements in Operations."
         },
         {
           "client": "ios",
@@ -245,8 +245,8 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows related task references without dependency or escalation controls. Unmerged candidate thtpark/fdn-ui-macos#37 (204ba919, Sources/FoundationCore/TaskCoordination.swift, Sources/FoundationMedia/TaskCoordinationViews.swift) implements prerequisites, outcome owners and escalation, currently held for native acceptance repair.",
-          "next_step": "Complete native acceptance repair, independent review, merge and release of thtpark/fdn-ui-macos#37 so task coordination ships in a published macOS build."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows related task references without dependency or escalation controls. Unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8, Sources/FoundationCore/TaskCoordination.swift, Sources/FoundationMedia/TaskCoordinationViews.swift) implements prerequisites, outcome owners and escalation; native repair is complete with 394/394 passing native tests (issuecomment-8270405677) and exact-head GitHub approval, while remaining unmerged under the main baseline strict-lint blocker and existing delivery/recovery hold.",
+          "next_step": "Resolve the main baseline strict-lint blocker and existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8), merge and release it so task coordination ships in a published macOS build."
         },
         {
           "client": "ios",
@@ -279,8 +279,8 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/ResponsibilitySettings.swift) accepts only schedule, project and github triggers and cannot create or edit tools responsibilities. Unmerged candidate thtpark/fdn-ui-macos#37 (204ba919, Sources/FoundationCore/ResponsibilitySettings.swift) adds tools trigger and reader-name support, currently held for native acceptance repair.",
-          "next_step": "Complete native acceptance repair, independent review, merge and release of thtpark/fdn-ui-macos#37 so Founders can configure tools-trigger responsibilities on macOS."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/ResponsibilitySettings.swift) accepts only schedule, project and github triggers and cannot create or edit tools responsibilities. Unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8, Sources/FoundationCore/ResponsibilitySettings.swift) adds tools trigger and reader-name support; native repair is complete with 394/394 passing native tests (issuecomment-8270405677) and exact-head GitHub approval, while remaining unmerged under the main baseline strict-lint blocker and existing delivery/recovery hold.",
+          "next_step": "Resolve the main baseline strict-lint blocker and existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03c20820d1ee365463162c74b4c5ce62a8), merge and release it so Founders can configure tools-trigger responsibilities on macOS."
         },
         {
           "client": "ios",
