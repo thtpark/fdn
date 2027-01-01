@@ -31,6 +31,12 @@ var versionOneLimits = message.FieldLimits{
 	"Go_ReportOutcome": 4, "Go_Settlement": 6, "Go_HistoryPage": 10, "Go_VersionHistory": 4, "Go_VersionEntry": 4,
 }
 
+var responsibilityV2Limits = message.FieldLimits{
+	"Go_Responsibility": 20, "Go_ResponsibilityRequest": 14,
+	"Go_ResponsibilityHandoff": 5, "Go_ResponsibilityHandoffItem": 3,
+	"Go_ResponsibilityHandoffRequest": 3, "Go_ResponsibilityHandoffTask": 3,
+}
+
 // The last pre-discovery operation IDs remain readable when a generated
 // extension changes. They use the same projections as the first profile.
 const (
@@ -71,6 +77,9 @@ func registerCompatibilityOperations(s *Server, spec *messageOperation) {
 	// projections are extended here only alongside a new explicit revision.
 	if selected := currentProfile().Selected[base]; selected != "" {
 		s.addLegacyMessageOperation(spec, selected, versionOneLimits, nil)
+	}
+	if evolution.SupportsResponsibilityV2(base) {
+		s.addLegacyMessageOperation(spec, base+".v2", responsibilityV2Limits, nil)
 	}
 	if old := frozenOperation(base, strings.TrimPrefix(spec.name, base+".")); old != "" && old != spec.name {
 		s.addLegacyMessageOperation(spec, old, versionOneLimits, nil)
@@ -179,7 +188,7 @@ func (s *Server) evolutionRoutes() {
 // .87 added the informational and recovery inputs. Keep these inputs pinned
 // even if a caller offers an older profile but constructs a newer payload.
 func restrictLegacyBase(r *operationRequest, base int, operation string) error {
-	if capabilityBase(operation) != operation || strings.HasSuffix(operation, ".v1") || operation == evolution.Settlement || operation == "command.protocol.ack" || operation == "query.protocol" || operation == "query.history" || operation == "query.version-history" ||
+	if capabilityBase(operation) != operation || strings.HasSuffix(operation, ".v1") || strings.HasSuffix(operation, ".v2") || operation == evolution.Settlement || operation == "command.protocol.ack" || operation == "query.protocol" || operation == "query.history" || operation == "query.version-history" ||
 		base == 84 && (strings.HasPrefix(operation, "command.responsibilities") || strings.HasPrefix(operation, "query.responsibilities")) {
 		return domain.Fail(domain.Denied, "operation is outside the selected base contract")
 	}

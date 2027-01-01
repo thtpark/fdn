@@ -26,6 +26,33 @@ message Tools_Go_Responsibility {
   List_Go_ResponsibilityCheck history = 17;
   List_Go_ResponsibilityTask recent_tasks = 18;
   List_String tools = 19;
+  Tools_Go_ResponsibilityHandoff handoff = 20;
+}
+
+message Tools_Go_ResponsibilityHandoff {
+  String from_owner_id = 1;
+  Signed project_epoch = 2;
+  Signed revision = 3;
+  Tools_List_Go_ResponsibilityHandoffItem tasks = 4;
+  Bool more = 5;
+}
+
+message Tools_Go_ResponsibilityHandoffItem {
+  String task_id = 1;
+  Signed revision = 2;
+  String disposition = 3;
+}
+
+message Tools_Go_ResponsibilityHandoffRequest {
+  String from_owner_id = 1;
+  Signed project_epoch = 2;
+  Tools_List_Go_ResponsibilityHandoffTask tasks = 3;
+}
+
+message Tools_Go_ResponsibilityHandoffTask {
+  String task_id = 1;
+  Signed expected_revision = 2;
+  Bool move_assignment = 3;
 }
 
 message Tools_Go_ResponsibilityRequest {
@@ -42,10 +69,21 @@ message Tools_Go_ResponsibilityRequest {
   Bool paused = 11;
   String reason = 12;
   List_String tools = 13;
+  Tools_Go_ResponsibilityHandoffRequest handoff = 14;
 }
 
 message Tools_List_Go_Responsibility {
   repeated Tools_Go_Responsibility items = 1;
+  bool present = 2;
+}
+
+message Tools_List_Go_ResponsibilityHandoffItem {
+  repeated Tools_Go_ResponsibilityHandoffItem items = 1;
+  bool present = 2;
+}
+
+message Tools_List_Go_ResponsibilityHandoffTask {
+  repeated Tools_Go_ResponsibilityHandoffTask items = 1;
   bool present = 2;
 }
 

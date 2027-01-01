@@ -104,7 +104,7 @@ func (e *Engine) selectedReadOnly(ctx context.Context, c config.Worker, launch L
 	}
 	health, err := e.Executor.Check(ctx, name)
 	if err != nil && !permissionFailure(err) {
-		if cand, ok := e.selectProviderFallbackCandidate(ctx, c, name, model, launch.Task); ok {
+		if cand, ok := e.selectProviderFallbackCandidate(ctx, c, name, model, launch); ok {
 			return cand.Health, cand.Model, true
 		}
 		return provider.Health{}, "", false
@@ -118,7 +118,7 @@ func (e *Engine) selectedReadOnly(ctx context.Context, c config.Worker, launch L
 	return health, model, true
 }
 
-func (e *Engine) selectProviderFallbackCandidate(ctx context.Context, c config.Worker, name, model string, task *domain.Task) (textFallbackCandidate, bool) {
+func (e *Engine) selectProviderFallbackCandidate(ctx context.Context, c config.Worker, name, model string, launch Launch) (textFallbackCandidate, bool) {
 	if c.ProviderPaths[name] != "" {
 		if managed, ok := e.Executor.(managedProviderChecker); ok {
 			mh, err := managed.CheckManaged(ctx, name)
@@ -133,7 +133,9 @@ func (e *Engine) selectProviderFallbackCandidate(ctx context.Context, c config.W
 			}
 		}
 	}
-	if task == nil || task.Provider == "" {
+	// Recovery must inspect the original invocation under the original
+	// provider even when the underlying task had no explicit preference.
+	if launch.Recovery == nil && (launch.Task == nil || launch.Task.Provider == "") {
 		if lister, ok := e.Executor.(installedProviderLister); ok {
 			for _, alt := range lister.InstalledProviders() {
 				if alt == name {

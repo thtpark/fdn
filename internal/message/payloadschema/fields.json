@@ -4648,6 +4648,10 @@
       "id": 16,
       "name": "fingerprint"
     },
+    "Handoff": {
+      "id": 20,
+      "name": "handoff"
+    },
     "History": {
       "id": 17,
       "name": "history"
@@ -4757,6 +4761,70 @@
       "name": "title"
     }
   },
+  "ResponsibilityHandoff": {
+    "FromOwnerID": {
+      "id": 1,
+      "name": "from_owner_id"
+    },
+    "More": {
+      "id": 5,
+      "name": "more"
+    },
+    "ProjectEpoch": {
+      "id": 2,
+      "name": "project_epoch"
+    },
+    "Revision": {
+      "id": 3,
+      "name": "revision"
+    },
+    "Tasks": {
+      "id": 4,
+      "name": "tasks"
+    }
+  },
+  "ResponsibilityHandoffItem": {
+    "Disposition": {
+      "id": 3,
+      "name": "disposition"
+    },
+    "Revision": {
+      "id": 2,
+      "name": "revision"
+    },
+    "TaskID": {
+      "id": 1,
+      "name": "task_id"
+    }
+  },
+  "ResponsibilityHandoffRequest": {
+    "FromOwnerID": {
+      "id": 1,
+      "name": "from_owner_id"
+    },
+    "ProjectEpoch": {
+      "id": 2,
+      "name": "project_epoch"
+    },
+    "Tasks": {
+      "id": 3,
+      "name": "tasks"
+    }
+  },
+  "ResponsibilityHandoffTask": {
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "MoveAssignment": {
+      "id": 3,
+      "name": "move_assignment"
+    },
+    "TaskID": {
+      "id": 1,
+      "name": "task_id"
+    }
+  },
   "ResponsibilityReport": {
     "Draft": {
       "id": 7,
@@ -4791,6 +4859,10 @@
     "ExpectedRevision": {
       "id": 2,
       "name": "expected_revision"
+    },
+    "Handoff": {
+      "id": 14,
+      "name": "handoff"
     },
     "ID": {
       "id": 3,

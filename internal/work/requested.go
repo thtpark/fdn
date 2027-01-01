@@ -160,7 +160,7 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 			providers = append(providers, launch.Task.Provider)
 		}
 		for _, name := range providers {
-			if _, _, err := e.selectProvider(actionCtx, c, name, "", launch.Task); err != nil {
+			if _, _, err := e.selectProvider(actionCtx, c, name, "", launch); err != nil {
 				blocked = errors.Join(blocked, err)
 			}
 		}

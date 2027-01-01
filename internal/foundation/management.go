@@ -47,7 +47,15 @@ func (s *Store) managementScope(ctx context.Context, q queryer, a domain.Agent, 
 		}
 		t.RelatedTaskID = id
 		t.Title = "Reconcile interrupted work on " + id
-		t.Description = "Inspect " + id + " and its run history, recovery evidence, worklog and actual external state. Keep the hold intact until reconciled. For stopped verification, inspect the exact retained result and latest verifier effects before independently accepting, requesting rework, or using requeue-verification for an unchanged result. For an interrupted implementation, use the recorded recovery review or authorize a retry only with proof it is safe and within budget. Where exhausted, scope a separate corrective task with evidence and an owner. Never run the original work yourself."
+		t.Description = "Inspect " + id + " and its run history, recovery evidence, worklog and actual external state. Keep the hold intact until reconciled. Never run the original work yourself. "
+		switch {
+		case source.Status == domain.Completed:
+			t.Description += "For stopped verification, inspect the exact retained result and latest verifier effects before independently accepting, requesting rework, or using requeue-verification for an unchanged result."
+		case source.RecoveryBudgetExhausted():
+			t.Description += "The approved automatic recovery budget is exhausted. Preserve completed effects. Find existing linked corrective work first. If needed, propose a separate, bounded task for unfinished work only, with an owner, evidence and acceptance criteria. Never duplicate an uncertain action or reset the budget."
+		default:
+			t.Description += "For an interrupted implementation, inspect the recorded recovery. If eligible, authorize one corrective inspection of an inadequate review. Authorize an execution retry only with proof it is safe and within budget."
+		}
 	case strings.HasPrefix(id, "responsibility_"):
 		r, err := readResponsibility(ctx, q, a.ID, id)
 		if err != nil {

@@ -2005,6 +2005,49 @@ escalation guidance.
 | `agent-cli responsibility show RESPONSIBILITY_ID` | Inspect the assignment, recent project tasks, last result, next due time and up to eight checks, newest first. |
 | `agent-cli responsibility set --input FILE` | Founder creates or replaces the full definition. To edit, include the existing `id` and current `expected_revision`. Set `paused` to stop checks. |
 
+### Transfer unfinished work
+
+An owner change surfaces open links from recent checks, earlier handoffs
+and proposed drafts. An incoming owner receives one private notice for
+the batch. Inspect the receipt and current tasks with `responsibility show ID`.
+Observations alone cannot change assignments. Private reader scope changes
+retain the existing isolation rules.
+
+To move work when creating, changing or reconciling a responsibility, the
+Founder can include a `handoff` object in the full definition. Read the
+current project epoch and task revisions first. Use the previous outcome
+owner, or the assignee if the task has no outcome owner. This example moves
+accountability for two tasks and requests execution transfer for the second.
+
+```json
+{
+  "from_owner_id": "agent_previous",
+  "project_epoch": 4,
+  "tasks": [
+    {"task_id": "task_first", "expected_revision": 7},
+    {"task_id": "task_second", "expected_revision": 3, "move_assignment": true}
+  ]
+}
+```
+
+Submit up to 32 distinct tasks per write. Stale revisions, mismatched
+owners and foreign projects reject the transaction. Replay the same operation
+on a lost response. Refresh the definition before the next batch. When
+`more` is true, also inspect the project queue and previous owner's tasks.
+
+| Disposition | Next step |
+| --- | --- |
+| `review` | Inspect the link. No assignment changed. |
+| `outcome` | Follow the result. The assigned worker retains execution and evidence. |
+| `reassigned` | Unstarted work moved. Obtain fresh readiness and worker clarity. |
+| `execution-review` | Accountability moved. Review the execution history, binding or hold before changing workers. |
+| `active-review`, `scope-review` | Leave work intact. Revisit after settlement or handle the schedule, occurrence or restricted inspection separately. |
+
+No handoff approves work, changes project roles, grants access or clears
+a recovery hold. Upgrade an older server before submitting a handoff.
+
+### Example review watch
+
 For example, replace the IDs and repository below before creating a review
 watch. Use one assignment per repository. The check itself cannot merge a PR.
 
@@ -2681,6 +2724,19 @@ still apply. Zero retries with zero counted failures is not exhausted.
 Checked `reconciled` evidence can permit subsequent execution on the same task.
 Unknown effects, unproved cleanup, changed authority/mode, exhausted budgets
 and requested unanswered questions stay blocked with a specific next action.
+
+After a failed or stopped report settles, including on reconnect, the
+worker schedules another eligibility check. It keeps backoff and the
+original provider for inspection. An unavailable provider holds that task
+while unrelated work can proceed.
+
+For a settled inspection that could not establish safe continuation or an
+exhausted budget, project health checks coverage after five minutes and
+the configured backoff. It groups affected tasks in a private notice for
+an eligible independent delegate. Normal pause and coverage rules apply
+before escalation to the Founder. Inspect the exact run and outside
+effects. Reuse linked work. Scope corrections only for confirmed unfinished
+work. Never reset an exhausted budget or repeat an uncertain effect.
 
 No new approval button or manual recovery command is needed for ordinary safe
 continuation. Natural follow-ups resolve the original task from the thread;

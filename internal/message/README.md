@@ -66,6 +66,15 @@ reads and existing result reports have bounded legacy aliases. Definition
 writes require a contract that includes scoped tools. All extension digests
 from 0.3.98 remain registered. Unrecognized suffixes are denied.
 
+Responsibility handoffs use a separate offer of the four responsibility
+operations at revision 2. The original `foundation-1` profile and base
+descriptor stay unchanged. Version 1 caps definitions at field 19 and
+requests at field 13. Version 2 appends the receipt at field 20 and the
+transfer plan at field 14. A client with an older server can still use
+ordinary responsibility operations. It rejects a handoff before sending
+an unsupported write. A failed write never triggers another attempt
+through a different profile.
+
 ## API and lifetime
 
 * `Call(ctx, Request)` multiplexes both directions. Calls run concurrently and
