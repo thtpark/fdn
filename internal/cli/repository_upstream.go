@@ -692,7 +692,7 @@ func (a *app) assignUpstreamConflict(ctx context.Context, r *resources, journal 
 		"; all conflicts are resolved without dropping either side's intended changes; the repository's relevant checks pass; an independent verifier integrates the exact merge with repository merge."
 	task, err := api.Call[domain.Task](ctx, r.client, "POST", "/v1/tasks", domain.TaskRequest{Command: domain.Command{OperationID: a.operation + ".task"},
 		ProjectID: repo.ProjectID, Title: "Resolve upstream merge conflicts in " + truncateText(repo.Name, 80),
-		Description: description, AcceptanceCriteria: criteria, Priority: 1, Importance: 2,
+		Description: description, AcceptanceCriteria: criteria, Priority: domain.RankP4, Importance: 2,
 		Source: &domain.TaskSource{RepositoryID: repo.ID, Commit: req.BaseCommit, Ref: ref}})
 	if err != nil {
 		return "", err

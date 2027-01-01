@@ -54,12 +54,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 			}
 		}
 	}
-	slices.SortStableFunc(items, func(a, b domain.Task) int {
-		if a.Priority != b.Priority {
-			return b.Priority - a.Priority
-		}
-		return b.Importance - a.Importance
-	})
+	slices.SortStableFunc(items, compareTaskPriority)
 	return items, holds, nil
 }
 

@@ -1442,6 +1442,33 @@ dependency. A project can use the same mechanism for any sequence of outcomes.
 
 ## Tasks, approvals and run projections
 
+**P1 is highest**, followed by P2, P3 (the default) and P4. For
+`agent-cli task create` and `agent-cli task change` use a named priority
+in the JSON input. A priority-only change uses an ordinary revision-checked
+edit and preserves readiness, importance and retry history.
+
+```json
+{"kind":"edit","priority":"P1","reason":"Resolve the outage before routine work."}
+```
+
+Use `--priority-labels` on task list, show, create or change for named output.
+For example, `agent-cli task show TASK_ID --priority-labels` returns
+`"priority":"P1"` for the highest priority. The flag only formats the result.
+It preserves the server's page boundaries, cursors and task identity.
+
+| Priority | Numeric rank in existing JSON and storage |
+| --- | --- |
+| P1 (highest) | 4 |
+| P2 | 3 |
+| P3 (default) | 2 |
+| P4 (lowest) | 1 |
+
+Numeric inputs and default JSON output retain the same ranks for existing
+integrations. On an older CLI, use the numeric column. Do not change a
+stored number to make it match a new label. A bare integer 1 still means
+the lowest rank. New agents use named priorities in triage. The controller
+can still replay a saved numeric choice without reversing its meaning.
+
 | Command | Arguments/input |
 | --- | --- |
 | `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional coordination/skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |

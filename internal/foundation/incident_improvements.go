@@ -52,7 +52,7 @@ func (s *Store) proposeIncidentTask(ctx context.Context, tx *sql.Tx, agent domai
 		RelatedTaskID:      related,
 		IncidentID:         episode.Incident.ID,
 		Status:             domain.Draft,
-		Priority:           2,
+		Priority:           domain.DefaultTaskRank,
 		Importance:         2,
 		SpecGeneration:     1,
 		CreatedAt:          s.timestamp(),

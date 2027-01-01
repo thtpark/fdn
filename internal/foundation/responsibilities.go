@@ -295,7 +295,7 @@ func (s *Store) responsibilityDraft(ctx context.Context, tx *sql.Tx, item domain
 	task := domain.Task{
 		ID: domain.NewID("task"), ProjectID: item.ProjectID,
 		Title: draft.Title, Description: draft.Description, AcceptanceCriteria: draft.AcceptanceCriteria,
-		Status: domain.Draft, Priority: 2, Importance: 2,
+		Status: domain.Draft, Priority: domain.DefaultTaskRank, Importance: 2,
 		SpecGeneration: 1, CreatedBy: item.OwnerID, CreatedAt: s.timestamp(),
 		Policy:      domain.ApprovalPolicy{RequiredActors: []string{}, IndependentReadiness: true, IndependentVerification: true},
 		RetryPolicy: domain.RetryPolicy{MaxRetries: 3, BackoffSeconds: 30},

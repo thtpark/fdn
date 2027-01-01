@@ -81,8 +81,9 @@ artifact bytes have their own current reader checks.
 
 Self-healing, self-improvement and internal-tool work have **no separate
 maintenance-allowance, time-slice or window limit**. Every task competes in the
-same unified per-agent serial work queue ordered by `priority` (4 highest to 1
-lowest), `importance` (3 highest to 1 lowest) and creation order.
+same unified per-agent serial work queue ordered by priority (P1 highest to
+P4 lowest), `importance` (3 highest to 1 lowest) and creation order. Existing
+numeric ranks are unchanged. See the [priority mapping](COMMANDS.md#tasks-approvals-and-run-projections).
 
 1. **Create the task describing what will be done and why**:
 
@@ -111,7 +112,7 @@ and always enforce `independent_readiness` and `independent_verification`.
 
 ```sh
 agent-cli task change TASK_ID --input assign.json     # {"kind":"assign","agent_id":"AGENT_ID","reason":"..."}
-agent-cli task change TASK_ID --input priority.json   # {"kind":"edit","priority":3,"importance":3,"reason":"..."}
+agent-cli task change TASK_ID --input priority.json   # {"kind":"edit","priority":"P2","importance":3,"reason":"..."}
 agent-cli task change TASK_ID --input todo.json       # {"kind":"status","status":"todo","reason":"..."}
 agent-cli task change TASK_ID --input approve.json    # {"kind":"approve","spec_generation":1,"reason":"..."}
 ```
