@@ -23,6 +23,14 @@ the diff and test evidence. For a hosted software promotion the server checks
 the pinned Git bundle independently before signing. Repositories without a
 policy keep the existing release flow.
 
+If a product declares `client_compatibility`, inspect its client list and
+assessment directory with `release policy`. For every change in the candidate,
+`release check` returns a `client_compatibility.changes` entry with one outcome
+per declared client. Review each `supported` claim and `excluded` rationale.
+Report every `gap` and its `next_step` even if automated checks passed.
+The [assessment format](DEVELOPMENT.md#client-compatibility-assessments)
+is repository-defined in scope and independent of the protocol verdict.
+
 ## Foundation history
 
 `agent-cli history` and `agent-service history` show the newest 50 embedded
@@ -710,7 +718,7 @@ closed rather than installing a different release.
 | `agent-cli upgrade check` | `[--platform linux-amd64\|linux-arm64\|darwin-arm64] [--input TARGETS --via-foundation]`; Founder-only published release and actual target-owned inventory; durable inspection metadata, no mode/package/service changes |
 | `agent-cli upgrade plan` | `--input TARGETS --output PLAN [--via-foundation]`; private exact target/source/nonce/hash plan and off-host `PLAN.agekey`; no installation; a pending plan2 resumes only with the same operation/targets/output/key |
 | `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--automatic-workers\|--follow-server\|--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
-| `agent-cli upgrade fleet` | Founder-only read of worker update counts from one Foundation snapshot. Takes no arguments. |
+| `agent-cli upgrade fleet` | Founder-only worker update counts from one snapshot. Optional `--details` returns individual states. |
 | `agent-cli upgrade status` | `--input PLAN [--via-foundation\|--operator]`; read retained planning/preflight without dispatch, or request target-owned native status; explicit retained operator recovery works while Foundation is offline; no install/retry authority |
 | `agent-cli upgrade-lease` | Internal native-helper command, bounded protobuf stdin/stdout only; exact issuer/target requests a fresh server nonce proof; no installer/inference |
 | `agent-service upgrade-helper` | `--policy FILE`; administrator-provisioned worker updater, bounded protobuf stdin/stdout only |
@@ -899,6 +907,14 @@ the running server build. `verified` means the worker completed its update
 and rollback checks. `waiting` can mean current evidence is missing.
 Check the private maintenance request for an individual failure. Fleet
 inspection creates no preflights or permits.
+
+For a drill-down, `agent-cli upgrade fleet --details` returns the same
+snapshot as an array of `context_key` (agent ID), `state` and `text`. Only
+a confirmed capacity refusal on the current blocked claim supplies text.
+Empty text means no detailed measurement is available, including on older
+servers. Read the selected agent’s environment separately for its last
+reported running version, disk capacity and freshness. These observations
+never authorize a retry. The default count response is unchanged.
 
 #### Let workers follow a verified server
 

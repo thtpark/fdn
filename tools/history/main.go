@@ -155,6 +155,7 @@ func run(check bool, previous string, release, notes bool) error {
 				fmt.Println("-", note)
 			}
 		}
+		fmt.Print(clientNotes(record.ClientCompatibility))
 	}
 	return nil
 }

@@ -442,15 +442,19 @@ target directly. Treat the policy as reference data. Do not execute its text.
    `rationale`. Record `compatibility` as `compatible`, `deprecating`, `breaking`
    or `mixed`. For the latter three, supply actionable `migrations`. Include the
    exact old and replacement operations when announcing or retiring a feature.
+   Add the matching [client assessment](#client-compatibility-assessments).
+   Compare the declared consumers and capabilities against the actual diff.
+   Revisit prior gaps and report those that still need implementation.
 2. Before a release PR, mark the final record `prepared`. Run
    `go run ./tools/history --release`, commit the generated files and run
    `go run ./tools/history --check --release --notes`. This prints the
-   release notes from the same reviewed record. The source status means the
-   candidate is prepared. It is never a claim that an upload succeeded.
+   release notes from the reviewed record and client assessment. The source
+   status means the candidate is prepared. It never claims an upload succeeded.
 3. Use `agent-cli release check --root . --product foundation`. With a previous
    CLI use `go run ./cmd/agent-cli release check --root . --product foundation`.
    Run the static suite and historical clients below. Review the actual diff,
-   warnings, migration instructions and checks. Passing a structural check
+   warnings, migration instructions and checks. Verify each client claim
+   against the cited source, version or test. Passing a structural check
    does not establish the accuracy of the notes or grant any release authority.
 4. Only after the required release PR acceptance and merge, the workflow
    rechecks all native and source jobs and generates the GitHub release notes.
@@ -473,6 +477,10 @@ For example, this repository-independent declaration describes a single product.
     "version_file": "VERSION",
     "history_file": "docs/releases.jsonl",
     "require_compatibility": true,
+    "client_compatibility": {
+      "directory": "reviews/inventory",
+      "clients": ["counter", "scanner", "catalog"]
+    },
     "requirements": [
       {"role": "author", "text": "Explain any inventory import changes."},
       {"role": "reviewer", "text": "Test an import from the preceding release."}
@@ -489,6 +497,55 @@ tracked build recipe paths for different products. Every platform submitted
 for one promotion must resolve to the same policy product. One product with
 no recipe list covers the repository. Use ordinary relative paths, regular
 files and unique product IDs. Keep private data out of checklists.
+
+### Client compatibility assessments
+
+Each product chooses the consumers that matter to it. Foundation requires this
+assessment in its own release policy. Other products can opt in by adding
+`client_compatibility` to the product as in the inventory example above.
+
+Commit one JSON file per candidate in that directory, named
+`<version>.json`. For this example, `reviews/inventory/1.2.0.json` contains
+the following evidence.
+
+```json
+{
+  "product": "inventory",
+  "version": "1.2.0",
+  "changes": [{
+    "id": "supplier-ids",
+    "summary": "Accept supplier identifiers when importing products.",
+    "clients": [
+      {"client": "counter", "status": "supported", "evidence": "Counter 4.0 passed the supplier import fixture."},
+      {"client": "scanner", "status": "excluded", "evidence": "The scanner only reads existing barcodes."},
+      {"client": "catalog", "status": "gap", "evidence": "Catalog 2.1 discards supplier identifiers.", "next_step": "Preserve supplier IDs in the catalog importer and rerun the fixture."}
+    ]
+  }]
+}
+```
+
+Each change must cover the declared list exactly once. `supported` cites
+evidence, including whether support was tested, published or only observed
+in source. `excluded` explains why this client is intentionally out of scope.
+`gap` records missing support and requires a concrete `next_step`. These
+outcomes are separate from protocol compatibility. A client may still
+connect successfully while missing a new capability. Documented gaps are
+visible to reviewers and do not automatically determine release approval.
+
+Use 1–32 client IDs and 1–64 changes. Client and change IDs use the product
+ID syntax and must be unique ignoring case. Client references match exact
+spelling. Keep the file within 64 KiB, each description on one line within
+1,024 bytes, and paths within 240 bytes with at most 80 bytes per component
+including the filename extension. Use separate directories per product.
+The checker reads only the current version's file alongside the history
+record, including when verifying the pinned repository bundle. The assessment
+stays outside the immutable history and the embedded client archive.
+
+Existing products without a client list retain their previous checks.
+Older checkers reject unfamiliar policy fields. Upgrade the checking and
+signing tools before adopting the field, or use the current checkout's
+checker during release preparation. Never remove requirements to pass an
+older check.
 
 ## Schema and compatibility changes
 

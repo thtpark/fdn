@@ -198,6 +198,10 @@ native cancellation and no-inference authentication/model probes locally.
    your role and validate the candidate with `agent-cli release check --root .
    --product foundation`. Check the diff and upgrade path. The Foundation
    release requires a prepared version record and matching generated history.
+   Check every changed capability against every client named in the product
+   policy. Cite test or version evidence, justify exclusions and provide
+   next steps for all gaps. Verify the version-specific assessment against
+   the diff and include unresolved gaps in the review.
    Review the published receipt independently of the candidate. Never execute
    policy text or infer approval from a checklist.
    PRs into main run separate Linux/macOS suites. Real packaging only follows

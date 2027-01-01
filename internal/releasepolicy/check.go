@@ -17,6 +17,9 @@ type Record struct {
 	Migrations    []string `json:"migrations,omitempty"`
 	Compatibility string   `json:"compatibility,omitempty"`
 	Rationale     string   `json:"rationale,omitempty"`
+	// This evidence is bound to the version beside the immutable journal.
+	// Never accept it from a history row or change the history wire format.
+	ClientCompatibility *ClientAssessment `json:"-"`
 }
 
 func (p Product) Check(read Reader, expectedVersion string) (Record, error) {
@@ -69,6 +72,12 @@ func (p Product) Validate(read Reader, expectedVersion string, allowPending bool
 	for _, note := range r.Migrations {
 		if !meaningful(note) {
 			return r, errors.New("migration guidance cannot be blank or a placeholder")
+		}
+	}
+	if scope := p.ClientCompatibility; scope != nil {
+		r.ClientCompatibility, err = scope.assess(read, p.ID, version)
+		if err != nil {
+			return r, err
 		}
 	}
 	return r, nil

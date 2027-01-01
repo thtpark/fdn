@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/upgrade"
 )
 
 // Read one snapshot. Neither installation, discovery nor server approval
@@ -34,7 +35,9 @@ func (s *Store) UpgradeFleet(ctx context.Context, actor string) ([]domain.Activi
  coalesce(e.value,''),coalesce(json_extract(m.value,'$.state'),''),
  coalesce(json_extract(m.value,'$.proposals[0].challenge.generation'),0),
  coalesce(json_extract(m.value,'$.proposals[0].challenge.expires_at'),0),
- coalesce(json_extract(msg.data,'$.request.state'),'')
+ coalesce(json_extract(msg.data,'$.request.state'),''),
+ CASE WHEN msg.recipient_id=a.id AND json_extract(msg.data,'$.request.state')='failed'
+ THEN coalesce(json_extract(msg.data,'$.request.reason'),'') ELSE '' END
  FROM agents a JOIN agent_identities i ON i.id=a.id
  LEFT JOIN settings c ON c.key=?||a.id
  LEFT JOIN settings m ON m.key='upgrade-maintenance:'||c.value
@@ -49,15 +52,18 @@ func (s *Store) UpgradeFleet(ctx context.Context, actor string) ([]domain.Activi
 	result := []domain.ActivitySummary{}
 	now := s.timestamp()
 	for rows.Next() {
-		var id, mode, report, state, step string
+		var id, mode, report, state, step, failure string
 		var generation, claimed, expiry int64
-		if err = rows.Scan(&id, &mode, &generation, &report, &state, &claimed, &expiry, &step); err != nil {
+		if err = rows.Scan(&id, &mode, &generation, &report, &state, &claimed, &expiry, &step, &failure); err != nil {
 			return nil, err
 		}
 		status := domain.ActivitySummary{ContextKey: id, State: "waiting", Text: "Awaiting current release evidence"}
 		switch {
 		case state != "" && generation != claimed, state == "blocked", state == "paused" && (step == "queued" || step == "accepted") && now+30 > expiry:
 			status.State, status.Text = "blocked", "Maintenance needs attention"
+			if state == "blocked" && generation == claimed && upgrade.IsCapacityRefusal(failure) {
+				status.Text = failure
+			}
 		case state == "paused":
 			status.State, status.Text = "updating", "Worker update in progress"
 		case mode != "ai":

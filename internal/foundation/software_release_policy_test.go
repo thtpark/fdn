@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/thtpark/fdn/internal/domain"
@@ -33,6 +34,13 @@ func TestHostedReleasePolicyChecksPinnedSourceBeforeSigning(t *testing.T) {
 	put("VERSION", "1.0.0")
 	invalid := commit(pending)
 	valid := commit(prepared)
+	put("release-policy.json", strings.Replace(policy, `"id":"desktop"`, `"id":"desktop","client_compatibility":{"directory":"coverage","clients":["scanner"]}`, 1))
+	missing := commit(prepared)
+	if err := os.Mkdir(filepath.Join(dir, "coverage"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	put("coverage/1.0.0.json", `{"product":"desktop","version":"1.0.0","changes":[{"id":"index","summary":"Index scanned items.","clients":[{"client":"scanner","status":"supported","evidence":"Scanner index test passed."}]}]}`)
+	assessed := commit(prepared)
 	// The newer branch tip is deliberately a different version. Neither
 	// decision about the earlier builds can be inferred from current HEAD.
 	put("VERSION", "2.0.0")
@@ -46,7 +54,7 @@ func TestHostedReleasePolicyChecksPinnedSourceBeforeSigning(t *testing.T) {
 	for _, tc := range []struct {
 		name, revision string
 		valid          bool
-	}{{"pending", invalid, false}, {"prepared", valid, true}} {
+	}{{"pending", invalid, false}, {"prepared", valid, true}, {"missing assessment", missing, false}, {"assessed", assessed, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			ctx := t.Context()
@@ -119,7 +127,7 @@ func TestHostedReleasePolicyChecksPinnedSourceBeforeSigning(t *testing.T) {
 			if !tc.valid {
 				assertCode(t, err, domain.Prerequisite)
 				if calls != 0 {
-					t.Fatal("signed a release with pending history")
+					t.Fatal("signed a release with incomplete evidence")
 				}
 				return
 			}

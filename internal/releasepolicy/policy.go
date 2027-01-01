@@ -31,6 +31,7 @@ type Product struct {
 	VersionFile          string        `json:"version_file"`
 	HistoryFile          string        `json:"history_file"`
 	RequireCompatibility bool          `json:"require_compatibility,omitempty"`
+	ClientCompatibility  *ClientScope  `json:"client_compatibility,omitempty"`
 	Recipes              []string      `json:"recipes,omitempty"`
 	Requirements         []Requirement `json:"requirements"`
 }
@@ -164,11 +165,22 @@ func Read(read Reader) (*Policy, error) {
 	}
 	ids := map[string]bool{}
 	recipes := map[string]bool{}
+	directories := map[string]bool{}
 	for _, pr := range p.Products {
 		if !slug.MatchString(pr.ID) || ids[pr.ID] || !validPath(pr.VersionFile) || !validPath(pr.HistoryFile) || pr.VersionFile == pr.HistoryFile || len(pr.Requirements) == 0 || len(pr.Requirements) > 16 || len(pr.Recipes) > 16 {
 			return nil, errors.New("invalid product, release paths or requirements")
 		}
 		ids[pr.ID] = true
+		if scope := pr.ClientCompatibility; scope != nil {
+			if err := scope.validate(); err != nil {
+				return nil, fmt.Errorf("product %s: %w", pr.ID, err)
+			}
+			key := strings.ToLower(scope.Directory)
+			if directories[key] {
+				return nil, errors.New("each product requires its own client assessment directory")
+			}
+			directories[key] = true
+		}
 		for _, path := range pr.Recipes {
 			if !validPath(path) || recipes[path] {
 				return nil, errors.New("invalid or ambiguous release recipe")

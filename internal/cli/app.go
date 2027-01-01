@@ -248,7 +248,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "upgrade apply":
 				usage = "upgrade apply --input PLAN [--rollout-window 4h [--automatic-workers|--follow-server|--recover-from OLDPLAN]]. A 15m to 24h window delegates the planned installations. With --automatic-workers, plan only Foundation. After server verification, eligible AI workers including future enrollees can claim this release while approval remains current. Use --follow-server for selected workers within the window, or --recover-from for an eligible failure before a start lease."
 			case "upgrade fleet":
-				usage = "upgrade fleet. Founder-only read of worker update counts from one Foundation snapshot. Use upgrade status --input PLAN to inspect the original server approval."
+				usage = "upgrade fleet [--details]. Founder-only read of worker update counts from one Foundation snapshot. Use --details for individual states and confirmed capacity refusals. Use upgrade status --input PLAN to inspect the original server approval."
 			case "upgrade status":
 				usage = "upgrade status --input PLAN [--via-foundation|--operator]. Read the Foundation rollout after submission or lost acknowledgement. Other plans report retained preflight or native status. Operator recovery requires a retained operator route. No installation or retry."
 			case "upgrade-helper":
