@@ -36,6 +36,20 @@ func Supports(base string) bool {
 	return slices.Contains(profileV1, base) || slices.Contains(recoveryOps, base+".v1")
 }
 
+// Use an explicit offer so a server that only knows foundation-1 can
+// decline the extension without guessing the contents of a new profile.
+const ResponsibilityOffer = "query.responsibilities.v2,query.responsibilities.by_id.v2,command.responsibilities.v2,command.responsibilities.by_id.report.v2"
+
+var responsibilityV2 = strings.Split(ResponsibilityOffer, ",")
+
+func SupportsResponsibilityV2(base string) bool {
+	return slices.Contains(responsibilityV2, base+".v2")
+}
+
+func supportedOperation(base, name string) bool {
+	return name == base+".v1" && Supports(base) || name == base+".v2" && SupportsResponsibilityV2(base)
+}
+
 // Life cycles remain in the catalog after retirement so clients that slept
 // through an announcement still get its migration instructions. Only the
 // full-object reporting capability is retired from negotiated selection.
@@ -130,10 +144,19 @@ func Negotiate(profile, release string, successors map[string]string) (domain.Pr
 				continue
 			}
 		}
-		base, ok := strings.CutSuffix(offer, ".v1")
-		if !ok || !Supports(base) {
+		base := offer[:strings.LastIndex(offer, ".v")]
+		if !supportedOperation(base, offer) {
 			out.Unsupported = append(out.Unsupported, offer)
 		} else {
+			// A caller may offer both revisions. Select the newest supported
+			// one in either order and account for every unselected offer.
+			if prior := out.Selected[base]; prior != "" {
+				if strings.HasSuffix(prior, ".v2") {
+					out.Unsupported = append(out.Unsupported, offer)
+					continue
+				}
+				out.Unsupported = append(out.Unsupported, prior)
+			}
 			out.Selected[base] = offer
 		}
 	}
@@ -158,7 +181,7 @@ func Validate(m domain.ProtocolManifest, profile string) error {
 		remaining[o] = true
 	}
 	for base, name := range m.Selected {
-		if !remaining[name] || name != base+".v1" {
+		if !remaining[name] || !supportedOperation(base, name) {
 			return invalid
 		}
 		delete(remaining, name)

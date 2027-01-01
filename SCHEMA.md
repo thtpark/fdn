@@ -1718,6 +1718,21 @@ a draft. The store records the association in the same transaction as the
 check. Replaying the same operation must never create a second task.
 A standing assignment grants no additional delegation or repository access.
 
+The optional handoff receipt lives in the responsibility document.
+Task dispositions, history, the new owner's private notice and the
+operation receipt commit together. A receipt holds at most 32 task IDs,
+revisions and dispositions. Links from observations only prompt review.
+The Founder can select exact same-project tasks, including work created
+before the responsibility. A stale revision, closed task or wrong owner
+rejects the entire explicit batch. An active run, recurring scope or
+fixed management inspection remains untouched.
+
+A change in outcome ownership preserves the worker, wait, dependency
+graph, escalation clock, evidence and retry counts. Changing execution
+requires an explicit request, a clean unstarted assignment and current
+file access. Prior readiness and clarity are invalidated on that change.
+The new worker needs its own authorization before claiming work.
+
 A `tools` assignment stores only a bounded list of reader names alongside
 the ordinary definition. Executables and arguments remain in the worker's
 local configuration. A new owner, trigger, set of names or instructions

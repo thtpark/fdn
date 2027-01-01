@@ -49,6 +49,13 @@ func (e *Engine) flushReports(ctx context.Context) error {
 		if err := e.State.Acknowledge(ctx, item.OperationID); err != nil {
 			return err
 		}
+		// A failed provider step can return an error even after successful
+		// settlement. Its own update may already have been consumed. Wake one
+		// fresh scan to read current backoff and inspection eligibility. This
+		// also works when the outbox drains on a later connection.
+		if receipt.Accepted && !receipt.Stale && (receipt.State == "failed" || receipt.State == "stopped") {
+			deferWorkUntil(ctx, e.Now())
+		}
 		if err := e.completedHealth(ctx); err != nil {
 			return err
 		}

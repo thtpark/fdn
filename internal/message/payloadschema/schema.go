@@ -427,6 +427,12 @@ func Contracts() (base, rollout string, err error) {
 			reflect.TypeFor[domain.VersionHistory](), reflect.TypeFor[domain.Page[domain.VersionHistory]](),
 			reflect.TypeFor[domain.VersionEntry](), reflect.TypeFor[domain.Page[domain.VersionEntry]]():
 			continue
+		case reflect.TypeFor[domain.ResponsibilityHandoff](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoff]](),
+			reflect.TypeFor[domain.ResponsibilityHandoffItem](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffItem]](),
+			reflect.TypeFor[domain.ResponsibilityHandoffRequest](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffRequest]](),
+			reflect.TypeFor[domain.ResponsibilityHandoffTask](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffTask]]():
+			// These nested messages belong only to the responsibility extension.
+			continue
 		case reflect.TypeFor[domain.TaskCoordination](), reflect.TypeFor[domain.Page[domain.TaskCoordination]]():
 			// Task coordination is nested exclusively in the task extension.
 			// Do not register its standalone page, map and list in the base.
@@ -456,7 +462,7 @@ func Contracts() (base, rollout string, err error) {
 	// These fields are versioned with their respective operations. Keep the
 	// base descriptor byte-identical so installed maintenance receivers can join.
 	core.MessageType = slices.DeleteFunc(core.MessageType, func(m *descriptorpb.DescriptorProto) bool {
-		return m.GetName() == "Go_TaskCoordination"
+		return m.GetName() == "Go_TaskCoordination" || handoffMessages[m.GetName()]
 	})
 	for _, m := range core.MessageType {
 		switch m.GetName() {
@@ -475,7 +481,7 @@ func Contracts() (base, rollout string, err error) {
 			})
 		case "Go_Responsibility", "Go_ResponsibilityRequest":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
-				return f.GetName() == "tools"
+				return f.GetName() == "tools" || f.GetName() == "handoff"
 			})
 		case "Go_ProviderCatalogBinding":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
@@ -574,7 +580,13 @@ func CatalogContract() (string, error) {
 	return operationContract(file, names, "Catalog_"), nil
 }
 
-// ResponsibilityContract binds the tool names on the definition and request.
+var handoffMessages = map[string]bool{
+	"Go_ResponsibilityHandoff": true, "Go_ResponsibilityHandoffRequest": true,
+	"Go_ResponsibilityHandoffItem": true, "List_Go_ResponsibilityHandoffItem": true,
+	"Go_ResponsibilityHandoffTask": true, "List_Go_ResponsibilityHandoffTask": true,
+}
+
+// ResponsibilityContract binds the tool names and ownership handoffs.
 // Every operation returns the definition, either directly or in a page.
 func ResponsibilityContract() (string, error) {
 	file, err := contractFile([]reflect.Type{
@@ -589,6 +601,9 @@ func ResponsibilityContract() (string, error) {
 		"Go_ResponsibilityRequest": true,
 		"List_Go_Responsibility":   true,
 		"Page_Go_Responsibility":   true,
+	}
+	for name := range handoffMessages {
+		names[name] = true
 	}
 	return operationContract(file, names, "Tools_"), nil
 }

@@ -91,7 +91,7 @@ func (e *Engine) findings(ctx context.Context, me domain.Agent, projects map[str
 
 // Spend at most one idle turn per pass on an inspection. A fresh inspection
 // uses ordinary preparation, execution, journal, budget and revocation gates.
-// Alternate individual PRs and interrupted tasks so a busy repo cannot starve recovery.
+// Alternate findings and interrupted tasks so a busy project cannot starve recovery.
 func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []domain.Task) (string, error) {
 	if me.Founder || !me.Active || me.Banned || me.Mode != "ai" {
 		return "", nil
@@ -105,6 +105,9 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 	e.nextManagementAt.Store(next.Unix())
 	for _, t := range assigned {
 		if t.ManagementKey != "" && t.Status == domain.Todo && t.ArchivedAt == 0 && t.Waiting == nil && t.UpdatedAt > now.Add(-10*time.Minute).Unix() {
+			// A pending inspection can outlast this feed event. Recheck its
+			// disposition without creating a second inspection in this turn.
+			deferWorkUntil(ctx, next)
 			return "", nil
 		}
 	}
@@ -113,7 +116,7 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 		return "", err
 	}
 	projects := map[string]domain.Project{}
-	var holds []managementCase
+	var exhausted, holds []managementCase
 	for _, p := range all {
 		if p.Archived || p.ID == domain.AdhocProjectID || p.ID == domain.FoundationProjectID || !slices.Contains(p.Delegates, me.ID) {
 			continue
@@ -133,7 +136,12 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 				if t.NextAttemptAt > now.Unix() || t.Waiting.Since > now.Add(-5*time.Minute).Unix() {
 					continue
 				}
-				holds = append(holds, managementCase{p, key, "", nil})
+				item := managementCase{p, key, "", nil}
+				if t.Status == domain.Paused && t.RecoveryBudgetExhausted() {
+					exhausted = append(exhausted, item)
+				} else {
+					holds = append(holds, item)
+				}
 			}
 		}
 	}
@@ -141,6 +149,9 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 		return "", nil
 	}
 	deferWorkUntil(ctx, next)
+	// Give exhausted tasks the first available inspection turn. They
+	// cannot recover locally even when the worker is healthy again.
+	holds = append(exhausted, holds...)
 	findings, err := e.findings(ctx, me, projects)
 	notices, noticeErr := e.supervisionNotices(ctx, me, projects)
 	if err != nil && len(holds) == 0 && len(notices) == 0 {

@@ -901,7 +901,8 @@ func (e *Engine) selected(ctx context.Context, c config.Worker, launch Launch) (
 		return provider.Health{}, "", err
 	}
 	if launch.Recovery != nil {
-		return e.selectProvider(ctx, c, launch.Recovery.SourceRun.Provider, launch.Recovery.SourceRun.Model, launch.Task)
+		source := launch.Recovery.SourceRun
+		return e.selectProvider(ctx, c, source.Provider, source.Model, launch)
 	}
 	// An assignee's execution pins need not exist on the delegate's host.
 	delegated := launch.DelegateReviewVersion > 0 && (launch.Phase == "task-triage" || launch.Phase == "task-readiness")
@@ -922,7 +923,7 @@ func (e *Engine) selected(ctx context.Context, c config.Worker, launch Launch) (
 		(!useTaskSelection || launch.Task.Model == "") {
 		model = c.PlanningModel
 	}
-	return e.selectProvider(ctx, c, name, model, launch.Task)
+	return e.selectProvider(ctx, c, name, model, launch)
 }
 
 func preferredSelection(c config.Worker, agent domain.Agent) (string, string) {
@@ -932,13 +933,14 @@ func preferredSelection(c config.Worker, agent domain.Agent) (string, string) {
 	return c.Provider, c.Model
 }
 
-func (e *Engine) selectProvider(ctx context.Context, c config.Worker, name, model string, task *domain.Task) (provider.Health, string, error) {
+func (e *Engine) selectProvider(ctx context.Context, c config.Worker, name, model string, launch Launch) (provider.Health, string, error) {
+	task := launch.Task
 	if err := e.phaseHealth(ctx, "provider-check", nil, "", 60, false); err != nil {
 		return provider.Health{}, model, err
 	}
 	health, err := e.Executor.Check(ctx, name)
 	if err != nil && !permissionFailure(err) {
-		if cand, ok := e.selectProviderFallbackCandidate(ctx, c, name, model, task); ok {
+		if cand, ok := e.selectProviderFallbackCandidate(ctx, c, name, model, launch); ok {
 			origName, origModel := name, model
 			name, model, health, err = cand.Provider, cand.Model, cand.Health, nil
 			e.Log.Warn("primary provider check failed; recovered using verified fallback",
@@ -956,7 +958,14 @@ func (e *Engine) selectProvider(ctx context.Context, c config.Worker, name, mode
 			blocker = "provider-permission"
 			err = e.permissionBlocked(ctx, c, Launch{Task: task}, "provider-permission", err)
 		}
-		return health, model, errors.Join(err, observedErr, e.blockHealth(ctx, blocker))
+		blockErr := e.blockHealth(ctx, blocker)
+		if launch.Recovery != nil && blocker == "provider-unavailable" && domain.AsFault(err).Code == domain.Provider &&
+			ctx.Err() == nil && observedErr == nil && blockErr == nil {
+			// No claim has been made. Keep the original inspection on hold
+			// and allow the scan to consider work using a healthy provider.
+			return health, model, domain.Fail(domain.Prerequisite, "original provider unavailable for recovery inspection; retry after the next health check")
+		}
+		return health, model, errors.Join(err, observedErr, blockErr)
 	}
 	if observedErr != nil {
 		return health, model, observedErr
