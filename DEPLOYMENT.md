@@ -143,6 +143,39 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.100
+
+Prepare a verified backup before upgrading and follow the existing server-first
+rollout. Foundation stays on SQL18 and workers stay on local SQL1; no new
+database migration runs. From 0.3.96 or earlier, the server still applies the
+SQL18 upgrade described below.
+
+- **Retired negotiated operation**: `command.tasks.by_id.report.v1` (warned in
+  0.3.99) retires from `foundation-1` negotiation in 0.3.100. Negotiating
+  workers settle pending task reports through `command.tasks.by_id.settle.v1`
+  and query task details separately. Pre-negotiation legacy report delivery and
+  the pinned 0.3.84–0.3.98 client replay paths remain available.
+- **Release policy checker requirement**: `release-policy.json` now declares
+  `client_compatibility` (`releases/clients/<version>.json`). Older 0.3.99
+  policy checkers and hosted signing services reject the new field. Upgrade
+  checking and signing tools before promoting products that adopt
+  `client_compatibility`, or run `go run ./cmd/agent-cli release check` from
+  the candidate checkout during preparation. Do not remove policy requirements
+  to pass an older checker. Hosted checker and signing deployment stays
+  separate.
+- **Server installer ZIP cleanup**: during a fresh approved official server
+  upgrade, compatible 0.3.100 receivers reclaim verified obsolete
+  `release.zip` downloads while preserving the running release, its actual
+  predecessor, extracted installers, receipts and backups. Set
+  `keep_server_installer_zips` to `true` in the protected server policy before
+  planning if you need to retain all downloaded ZIPs. Status reads remain
+  read-only.
+- **Founder fleet drill-down**: `agent-cli upgrade fleet --details` returns
+  per-worker rollout states and validated capacity refusal text for the current
+  blocked claim while keeping default `upgrade fleet` counts unchanged and
+  filtering private maintenance fault text. Against older servers, `--details`
+  returns per-worker states with empty text.
+
 ## Upgrade to 0.3.99
 
 Prepare a verified recovery copy of the current installation and its
