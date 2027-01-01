@@ -180,6 +180,11 @@ func run(update, check bool) error {
 	if err != nil {
 		return err
 	}
+	recovery, err := payloadschema.RecoveryContract()
+	if err != nil {
+		return err
+	}
+	const recoveryPath = "internal/message/recovery.proto"
 	const historyPath = "internal/message/history.proto"
 	const evolutionPath = "internal/message/evolution.proto"
 	const responsibilityPath = "internal/message/responsibility_tools.proto"
@@ -187,7 +192,7 @@ func run(update, check bool) error {
 	const catalogPath = "internal/message/provider_catalog.proto"
 	const basePath = "internal/message/payload.proto"
 	const rolloutPath = "internal/message/rollout.proto"
-	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout, taskPath: tasks, catalogPath: catalog, responsibilityPath: responsibilities, evolutionPath: evolution, historyPath: history} {
+	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout, taskPath: tasks, catalogPath: catalog, responsibilityPath: responsibilities, evolutionPath: evolution, historyPath: history, recoveryPath: recovery} {
 		if check {
 			existing, err := os.ReadFile(path)
 			if err != nil || string(existing) != contract {

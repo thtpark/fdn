@@ -162,7 +162,7 @@ func requireArgs(args []string, count int) error {
 
 func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
+		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, recovery, recheck, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
 	}
 	if args[0] == "usage" {
 		if err := requireArgs(args, 2); err != nil {
@@ -266,6 +266,42 @@ func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (an
 			return nil, err
 		}
 		return api.Call[domain.Agent](ctx, r.client, "GET", api.Path("agents", args[1]), nil)
+	}
+	if args[0] == "recovery" || args[0] == "recheck" {
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		var req domain.OperationRecheck
+		if args[0] == "recovery" {
+			if err := requireArgs(args, 2); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := a.input(tail, &req); err != nil {
+				return nil, err
+			}
+			if err := a.metadata(&req.Command); err != nil {
+				return nil, err
+			}
+			if !domain.ValidHash(req.RecoveryID) || req.ExpectedRevision != 0 {
+				return nil, domain.Fail(domain.Invalid, "use the exact recovery ID without a revision override")
+			}
+			if err := domain.CheckText(req.Reason, "nonsecret recheck reason", 512, true); err != nil {
+				return nil, err
+			}
+		}
+		supported, err := r.client.RecoverySupported(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !supported {
+			return nil, domain.Fail(domain.Prerequisite, "the connected Foundation release does not support operation recovery")
+		}
+		if args[0] == "recovery" {
+			return api.Call[domain.OperationRecoverySnapshot](ctx, r.client, "GET", api.Path("agents", id, "recovery"), nil)
+		}
+		return a.write(ctx, r, api.Path("agents", id, "recheck"), req, "")
 	}
 	if args[0] == "diagnose" {
 		id, tail, err := idArgs(args[1:])

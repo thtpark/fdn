@@ -50,3 +50,13 @@ func FollowUpKey(p Project, r Responsibility, subject string) string {
 func ManagementSignal(evidence []string) string {
 	return Hash("github-check-v1/" + strings.Join(evidence, "\n"))
 }
+
+// Bind stalled-worker coverage to the exact project epoch, server notice and
+// delegate so each coverage stage deduplicates cleanly without sharing a task
+// across distinct delegates.
+func SupervisionKey(p Project, messageID, delegateID string) string {
+	if p.Archived || p.ID == "" || p.ID == FoundationProjectID || p.ID == AdhocProjectID || !IsSupervisionMessageID(messageID) || delegateID == "" {
+		return ""
+	}
+	return messageID + "." + Hash(fmt.Sprintf("%d/%s/%s", p.Epoch, p.ID, delegateID))
+}

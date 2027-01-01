@@ -157,7 +157,7 @@ func indexDependencies(ctx context.Context, tx *sql.Tx, t domain.Task) error {
 
 // Only accepted work satisfies a prerequisite. In particular, a result
 // awaiting independent verification or a cancelled task is not sufficient.
-func pendingDependencies(ctx context.Context, tx *sql.Tx, t domain.Task) ([]string, error) {
+func pendingDependencies(ctx context.Context, tx queryer, t domain.Task) ([]string, error) {
 	if t.Coordination == nil || len(t.Coordination.DependsOn) == 0 {
 		return nil, nil
 	}
@@ -183,7 +183,7 @@ func pendingDependencies(ctx context.Context, tx *sql.Tx, t domain.Task) ([]stri
 	return pending, rows.Err()
 }
 
-func requireDependencies(ctx context.Context, tx *sql.Tx, t domain.Task) error {
+func requireDependencies(ctx context.Context, tx queryer, t domain.Task) error {
 	pending, err := pendingDependencies(ctx, tx, t)
 	if err != nil {
 		return err
