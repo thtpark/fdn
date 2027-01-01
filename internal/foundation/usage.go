@@ -118,14 +118,18 @@ ON CONFLICT(agent_id) DO UPDATE SET
 	return err
 }
 
+func optionalUsageFieldMatches(existing, requested string) bool {
+	return requested == "" || existing == requested
+}
+
 func sameUsageMetrics(existing domain.UsageEvent, req domain.UsageReportRequest, totalTokens int64) bool {
 	return existing.InvocationID == req.InvocationID &&
-		existing.TaskID == req.TaskID &&
-		existing.RunID == req.RunID &&
+		optionalUsageFieldMatches(existing.TaskID, req.TaskID) &&
+		optionalUsageFieldMatches(existing.RunID, req.RunID) &&
 		existing.Phase == req.Phase &&
 		existing.Provider == req.Provider &&
-		existing.Model == req.Model &&
-		existing.Outcome == req.Outcome &&
+		optionalUsageFieldMatches(existing.Model, req.Model) &&
+		optionalUsageFieldMatches(existing.Outcome, req.Outcome) &&
 		existing.CreditSource == req.CreditSource &&
 		existing.TokenSource == req.TokenSource &&
 		existing.Invocations == req.Invocations &&
@@ -138,6 +142,69 @@ func sameUsageMetrics(existing domain.UsageEvent, req domain.UsageReportRequest,
 		existing.PremiumRequestsMicro == req.PremiumRequestsMicro &&
 		existing.NanoAIU == req.NanoAIU &&
 		existing.MicroCredits == req.MicroCredits
+}
+
+func rebuildAgentUsageDisplayTx(ctx context.Context, tx *sql.Tx, agentID string, now int64) (domain.AgentCreditUsage, error) {
+	current, resetSeq, _, err := loadAgentUsageRow(ctx, tx, agentID)
+	if err != nil {
+		return domain.AgentCreditUsage{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `
+SELECT provider,
+ COALESCE(SUM(micro_credits), 0),
+ COALESCE(SUM(invocations), 0),
+ COALESCE(SUM(input_tokens), 0),
+ COALESCE(SUM(cached_input_tokens), 0),
+ COALESCE(SUM(cache_write_tokens), 0),
+ COALESCE(SUM(output_tokens), 0),
+ COALESCE(SUM(reasoning_tokens), 0),
+ COALESCE(SUM(total_tokens), 0),
+ COALESCE(SUM(premium_requests_micro), 0),
+ COALESCE(SUM(nano_aiu), 0),
+ COALESCE(SUM(duration_ms), 0)
+FROM agent_usage_events
+WHERE agent_id = ? AND sequence > ?
+GROUP BY provider
+`, agentID, resetSeq)
+	if err != nil {
+		return domain.AgentCreditUsage{}, err
+	}
+	rebuilt := domain.AgentCreditUsage{
+		AgentID:     agentID,
+		Revision:    current.Revision,
+		Totals:      domain.CreditUsageTotals{Credits: "0"},
+		ByProvider:  []domain.ProviderCreditUsage{},
+		LastUsedAt:  current.LastUsedAt,
+		ResetAt:     current.ResetAt,
+		ResetBy:     current.ResetBy,
+		ResetReason: current.ResetReason,
+		UpdatedAt:   now,
+	}
+	for rows.Next() {
+		var provider string
+		var delta domain.CreditUsageTotals
+		if err := rows.Scan(
+			&provider,
+			&delta.MicroCredits, &delta.Invocations,
+			&delta.InputTokens, &delta.CachedInputTokens, &delta.CacheWriteTokens,
+			&delta.OutputTokens, &delta.ReasoningTokens, &delta.TotalTokens,
+			&delta.PremiumRequestsMicro, &delta.NanoAIU, &delta.DurationMS,
+		); err != nil {
+			rows.Close()
+			return domain.AgentCreditUsage{}, err
+		}
+		delta.Normalize()
+		rebuilt.Totals.Add(delta)
+		rebuilt.ByProvider = addProviderUsage(rebuilt.ByProvider, provider, delta)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return domain.AgentCreditUsage{}, err
+	}
+	rebuilt.Totals.Normalize()
+	if err := saveAgentUsageRow(ctx, tx, rebuilt, resetSeq); err != nil {
+		return domain.AgentCreditUsage{}, err
+	}
+	return rebuilt, nil
 }
 
 func (s *Store) RecordAgentUsage(ctx context.Context, actor, target string, req domain.UsageReportRequest) (domain.UsageReportOutcome, error) {
@@ -166,21 +233,104 @@ func (s *Store) RecordAgentUsage(ctx context.Context, actor, target string, req 
 			totalTokens = req.InputTokens + req.CacheWriteTokens + req.OutputTokens
 		}
 
+		var existingSeq int64
 		var existingRaw []byte
-		err = tx.QueryRowContext(ctx, "SELECT data FROM agent_usage_events WHERE agent_id = ? AND invocation_id = ?", a.ID, req.InvocationID).Scan(&existingRaw)
+		err = tx.QueryRowContext(ctx, "SELECT sequence, data FROM agent_usage_events WHERE agent_id = ? AND invocation_id = ?", a.ID, req.InvocationID).Scan(&existingSeq, &existingRaw)
 		if err == nil {
 			var existing domain.UsageEvent
 			if err := json.Unmarshal(existingRaw, &existing); err != nil {
 				return out, err
 			}
-			if !sameUsageMetrics(existing, req, totalTokens) {
-				return out, domain.Fail(domain.Conflict, "invocation credit usage was already recorded with different metrics")
+			if sameUsageMetrics(existing, req, totalTokens) {
+				state, _, _, err := loadAgentUsageRow(ctx, tx, a.ID)
+				if err != nil {
+					return out, err
+				}
+				return domain.UsageReportOutcome{Event: existing, Usage: state}, nil
 			}
-			state, _, _, err := loadAgentUsageRow(ctx, tx, a.ID)
-			if err != nil {
-				return out, err
+			// Allow a single authoritative billing report to supersede an earlier
+			// non-authoritative display estimate for the same invocation without
+			// double-counting usage or blocking exact reservation settlement.
+			if !domain.AuthoritativeCreditSource(existing.CreditSource, existing.Provider) &&
+				domain.AuthoritativeCreditSource(req.CreditSource, req.Provider) {
+				if existing.Provider != req.Provider {
+					return out, domain.Fail(domain.Conflict, "authoritative usage report provider does not match recorded invocation")
+				}
+				if existing.TaskID != "" && req.TaskID != "" && existing.TaskID != req.TaskID {
+					return out, domain.Fail(domain.Conflict, "authoritative usage report task_id does not match recorded invocation")
+				}
+				if existing.RunID != "" && req.RunID != "" && existing.RunID != req.RunID {
+					return out, domain.Fail(domain.Conflict, "authoritative usage report run_id does not match recorded invocation")
+				}
+				now := s.timestamp()
+				observedAt := req.ObservedAt
+				if observedAt <= 0 || observedAt > now+60 {
+					observedAt = now
+				}
+				upgraded := existing
+				upgraded.BindingID = binding
+				upgraded.KeyGeneration = identity.Generation
+				if req.TaskID != "" {
+					upgraded.TaskID = req.TaskID
+				}
+				if req.RunID != "" {
+					upgraded.RunID = req.RunID
+				}
+				upgraded.Phase = req.Phase
+				if req.Model != "" {
+					upgraded.Model = req.Model
+				}
+				if req.Outcome != "" {
+					upgraded.Outcome = req.Outcome
+				}
+				upgraded.CreditSource = req.CreditSource
+				upgraded.TokenSource = req.TokenSource
+				upgraded.Invocations = req.Invocations
+				upgraded.InputTokens = req.InputTokens
+				upgraded.CachedInputTokens = req.CachedInputTokens
+				upgraded.CacheWriteTokens = req.CacheWriteTokens
+				upgraded.OutputTokens = req.OutputTokens
+				upgraded.ReasoningTokens = req.ReasoningTokens
+				upgraded.TotalTokens = totalTokens
+				upgraded.PremiumRequestsMicro = req.PremiumRequestsMicro
+				upgraded.NanoAIU = req.NanoAIU
+				upgraded.DurationMS = req.DurationMS
+				upgraded.MicroCredits = req.MicroCredits
+				upgraded.Credits = domain.FormatMicroCredits(req.MicroCredits)
+				upgraded.ObservedAt = observedAt
+				upgradedData, err := encode(upgraded)
+				if err != nil {
+					return out, err
+				}
+				if _, err := tx.ExecContext(ctx, `
+UPDATE agent_usage_events SET
+ binding_id = ?, key_generation = ?, task_id = ?, run_id = ?, phase = ?, model = ?, outcome = ?,
+ credit_source = ?, token_source = ?, invocations = ?, input_tokens = ?, cached_input_tokens = ?,
+ cache_write_tokens = ?, output_tokens = ?, reasoning_tokens = ?, total_tokens = ?,
+ premium_requests_micro = ?, nano_aiu = ?, duration_ms = ?, micro_credits = ?, data = ?
+WHERE sequence = ?
+`,
+					upgraded.BindingID, upgraded.KeyGeneration, upgraded.TaskID, upgraded.RunID,
+					upgraded.Phase, upgraded.Model, upgraded.Outcome,
+					upgraded.CreditSource, upgraded.TokenSource, upgraded.Invocations,
+					upgraded.InputTokens, upgraded.CachedInputTokens, upgraded.CacheWriteTokens,
+					upgraded.OutputTokens, upgraded.ReasoningTokens, upgraded.TotalTokens,
+					upgraded.PremiumRequestsMicro, upgraded.NanoAIU, upgraded.DurationMS,
+					upgraded.MicroCredits, upgradedData, existingSeq,
+				); err != nil {
+					return out, err
+				}
+				usage, err := rebuildAgentUsageDisplayTx(ctx, tx, a.ID, now)
+				if err != nil {
+					return out, err
+				}
+				if err := s.settleCreditReservationTx(ctx, tx, a.ID, upgraded, now); err != nil {
+					return out, err
+				}
+				out = domain.UsageReportOutcome{Event: upgraded, Usage: usage}
+				return out, s.event(ctx, tx, "agent-usage", a.ID, "", "")
 			}
-			return domain.UsageReportOutcome{Event: existing, Usage: state}, nil
+			return out, domain.Fail(domain.Conflict, "invocation credit usage was already recorded with different metrics")
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return out, err

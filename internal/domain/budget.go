@@ -40,6 +40,17 @@ const (
 
 var BudgetPeriods = []string{BudgetPeriodDaily, BudgetPeriodWeekly, BudgetPeriodMonthly}
 
+// AuthoritativeCreditSource reports whether a usage event's credit amount is
+// authoritative for budget settlement (provider-reported billing or local
+// zero-credit execution). Display estimates are not authoritative and must not
+// release reserved bounds or prevent later exact settlement.
+func AuthoritativeCreditSource(creditSource, provider string) bool {
+	if creditSource == CreditSourceProvider {
+		return true
+	}
+	return creditSource == CreditSourceLocal && provider == "local"
+}
+
 type AgentCreditBudget struct {
 	AgentID             string `json:"agent_id"`
 	Revision            int64  `json:"revision"`

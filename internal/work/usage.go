@@ -140,7 +140,7 @@ func (e *Engine) recordInvocationUsage(
 	if !domain.CodingRun(j.Kind) {
 		e.flushUsageReports(ctx)
 	}
-	return true
+	return domain.AuthoritativeCreditSource(req.CreditSource, req.Provider)
 }
 
 func (e *Engine) enqueueUsageReport(ctx context.Context, req domain.UsageReportRequest) error {

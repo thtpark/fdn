@@ -285,14 +285,16 @@ func (e *Engine) heartbeatLoop(ctx context.Context) {
 				}
 			}
 		}
-		e.observeProjectedActivity(health)
 		_, err := api.Call[domain.Agent](ctx, e.Client, "POST", "/v1/heartbeat", domain.HeartbeatRequest{Health: health})
 		if err != nil {
 			if ctx.Err() == nil && domain.AsFault(err).Code != domain.Unavailable {
 				e.recordProblem(ctx, "heartbeat-problem", err)
 			}
-		} else if healthErr == nil {
-			e.clearProblem(ctx, "heartbeat-problem")
+		} else {
+			e.observeProjectedActivity(health)
+			if healthErr == nil {
+				e.clearProblem(ctx, "heartbeat-problem")
+			}
 		}
 		timer.Reset(30 * time.Second)
 	}
@@ -422,6 +424,48 @@ func (e *Engine) localSafetyFingerprint(ctx context.Context) (string, error) {
 	return domain.Hash(string(data)), err
 }
 
+// staleLocalFenceBlocker reports whether persisted worker health still records
+// a local maintenance or session-fence block after that fence has cleared. A
+// transient fence can be observed by Step() and clear between two observeLocal
+// ticks, leaving localSafetyFingerprint unchanged while health stays blocked.
+func (e *Engine) staleLocalFenceBlocker(ctx context.Context) bool {
+	snapshot, err := e.State.WorkSnapshot(ctx, []string{workerHealthKey, "maintenance", "session-fence"})
+	if err != nil {
+		return false
+	}
+	raw, ok := snapshot.Values[workerHealthKey]
+	if !ok || len(raw) == 0 {
+		return false
+	}
+	var state workerHealthState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return false
+	}
+	if state.Health.Phase != "blocked" {
+		return false
+	}
+	var key string
+	switch state.Health.Blocker {
+	case "maintenance":
+		key = "maintenance"
+	case "session-fence":
+		key = "session-fence"
+	default:
+		return false
+	}
+	fenceRaw, ok := snapshot.Values[key]
+	if !ok || len(fenceRaw) == 0 {
+		return true
+	}
+	var fence struct {
+		Active bool `json:"active"`
+	}
+	if err := json.Unmarshal(fenceRaw, &fence); err != nil {
+		return false
+	}
+	return !fence.Active
+}
+
 // Local configuration, workspace identity and explicit recovery are a separate
 // safety boundary. Only a changed observation wakes business reconsideration.
 func (e *Engine) observeLocal(ctx context.Context, wake chan<- struct{}, sessions SessionRunner) {
@@ -447,10 +491,14 @@ func (e *Engine) observeLocal(ctx context.Context, wake chan<- struct{}, session
 		health, healthErr := e.health(ctx)
 		if healthErr != nil {
 			e.recordProblem(ctx, "heartbeat-problem", healthErr)
-		} else if e.observeProjectedActivity(health) {
-			signalUpdate(e.healthWake)
+		} else if changed, urgent := e.projectedActivityTransition(health); changed {
+			if urgent {
+				signalUpdate(e.statusWake)
+			} else {
+				signalUpdate(e.healthWake)
+			}
 		}
-		if current == previous {
+		if current == previous && !e.staleLocalFenceBlocker(ctx) {
 			continue
 		}
 		previous = current

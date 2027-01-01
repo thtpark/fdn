@@ -488,6 +488,7 @@ func TestUpdateRoutingSeparatesControlAndSessionDiscovery(t *testing.T) {
 		{"comment", "entry_one", updateWork},
 		{"worklog", "entry_one", updateWork},
 		{"note", "note_company", updateWork},
+		{"agent-budget", "agent_push", updateWork},
 		{"future-invalidation", "future_one", initialUpdateTargets},
 	} {
 		t.Run(item.topic+item.source, func(t *testing.T) {
@@ -1084,4 +1085,89 @@ func TestHealthTransitionsPublishWhileUpdateWaitAndProviderRemainBlocked(t *test
 	}
 	f.mu.Unlock()
 	stop()
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestScheduleBudgetResetWake(t *testing.T) {
+	newEngineWithStatus := func(status domain.AgentCreditBudgetStatus) *Engine {
+		data, err := json.Marshal(status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(api.Envelope{OK: true, Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &api.Client{
+			BaseURL:    "https://budget-wake-fixture.invalid",
+			Credential: config.Credential{AgentID: "agent_budget"},
+			HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method != "GET" || r.URL.Path != "/v1/agents/agent_budget/budget" {
+					return nil, errors.New("unexpected request: " + r.Method + " " + r.URL.Path)
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"X-Fdn-Api-Version": {strconv.Itoa(domain.APIVersion)}},
+					Body:       io.NopCloser(bytes.NewReader(body)),
+				}, nil
+			})},
+		}
+		return &Engine{Client: client}
+	}
+
+	dailyReset := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC).Unix()
+	weeklyReset := time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC).Unix()
+
+	t.Run("daily cap exceeded schedules daily reset", func(t *testing.T) {
+		e := newEngineWithStatus(domain.AgentCreditBudgetStatus{
+			AgentID:      "agent_budget",
+			HasActiveCap: true,
+			Periods: []domain.PeriodCreditBalance{
+				{Period: domain.BudgetPeriodDaily, LimitMicroCredits: domain.Int64Ptr(5_000_000), RemainingMicroCredits: domain.Int64Ptr(1_000_000), ResetAt: dailyReset},
+				{Period: domain.BudgetPeriodWeekly, LimitMicroCredits: domain.Int64Ptr(20_000_000), RemainingMicroCredits: domain.Int64Ptr(15_000_000), ResetAt: weeklyReset},
+			},
+		})
+		schedule := &workDeadline{}
+		ctx := context.WithValue(context.Background(), workDeadlineContext{}, schedule)
+		e.scheduleBudgetResetWake(ctx, "agent_budget", 2_000_000)
+		if !schedule.at.Equal(time.Unix(dailyReset, 0)) {
+			t.Fatalf("expected daily reset wake %v, got %v", time.Unix(dailyReset, 0), schedule.at)
+		}
+	})
+
+	t.Run("multiple exceeded caps schedules latest blocking reset", func(t *testing.T) {
+		e := newEngineWithStatus(domain.AgentCreditBudgetStatus{
+			AgentID:      "agent_budget",
+			HasActiveCap: true,
+			Periods: []domain.PeriodCreditBalance{
+				{Period: domain.BudgetPeriodDaily, LimitMicroCredits: domain.Int64Ptr(5_000_000), RemainingMicroCredits: domain.Int64Ptr(500_000), ResetAt: dailyReset},
+				{Period: domain.BudgetPeriodWeekly, LimitMicroCredits: domain.Int64Ptr(5_000_000), RemainingMicroCredits: domain.Int64Ptr(500_000), ResetAt: weeklyReset},
+			},
+		})
+		schedule := &workDeadline{}
+		ctx := context.WithValue(context.Background(), workDeadlineContext{}, schedule)
+		e.scheduleBudgetResetWake(ctx, "agent_budget", 2_000_000)
+		if !schedule.at.Equal(time.Unix(weeklyReset, 0)) {
+			t.Fatalf("expected weekly reset wake %v, got %v", time.Unix(weeklyReset, 0), schedule.at)
+		}
+	})
+
+	t.Run("zero or insufficient cap does not schedule pointless reset wake", func(t *testing.T) {
+		e := newEngineWithStatus(domain.AgentCreditBudgetStatus{
+			AgentID:      "agent_budget",
+			HasActiveCap: true,
+			Periods: []domain.PeriodCreditBalance{
+				{Period: domain.BudgetPeriodDaily, LimitMicroCredits: domain.Int64Ptr(0), RemainingMicroCredits: domain.Int64Ptr(0), ResetAt: dailyReset},
+			},
+		})
+		schedule := &workDeadline{}
+		ctx := context.WithValue(context.Background(), workDeadlineContext{}, schedule)
+		e.scheduleBudgetResetWake(ctx, "agent_budget", 1_000_000)
+		if !schedule.at.IsZero() {
+			t.Fatalf("expected zero wake deadline when cap cannot satisfy request, got %v", schedule.at)
+		}
+	})
 }

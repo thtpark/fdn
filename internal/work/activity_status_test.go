@@ -124,3 +124,130 @@ func TestProjectedFenceRecoveryIsObservedWithoutAStoredPhaseChange(t *testing.T)
 		t.Fatal("unchanged idle projection created status churn")
 	}
 }
+
+func TestStaleLocalFenceBlockerDetectsClearedPersistedFence(t *testing.T) {
+	e, _ := healthEngine(t)
+	ctx := context.Background()
+	if err := e.beginHealth(ctx, e.Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.State.Put(ctx, "session-fence", remote.Fence{Active: true, ID: "session_brief"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.blockHealth(ctx, "session-fence"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.finishHealth(ctx, Status{State: "blocked", Mode: "ai"}, domain.Fail(domain.Prerequisite, "fence")); err != nil {
+		t.Fatal(err)
+	}
+	if e.staleLocalFenceBlocker(ctx) {
+		t.Fatal("active session fence must not be reported as stale")
+	}
+	if err := e.State.Put(ctx, "session-fence", remote.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+	if !e.staleLocalFenceBlocker(ctx) {
+		t.Fatal("cleared session fence with persisted blocked health must trigger recovery wake")
+	}
+	if err := e.beginHealth(ctx, e.Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.finishHealth(ctx, Status{State: "idle", Mode: "ai"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.staleLocalFenceBlocker(ctx) {
+		t.Fatal("idle worker health must not report a stale fence blocker")
+	}
+}
+
+func TestProjectedActivityStaysDirtyAcrossCheckingUntilDelivered(t *testing.T) {
+	e, _ := healthEngine(t)
+	ctx := context.Background()
+	if err := e.beginHealth(ctx, e.Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.finishHealth(ctx, Status{State: "idle", Mode: "ai"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	drain := func(ch <-chan struct{}) {
+		for {
+			select {
+			case <-ch:
+			default:
+				return
+			}
+		}
+	}
+	drain(e.statusWake)
+	drain(e.healthWake)
+
+	// Simulate the server accepting a dynamic session-fence heartbeat.
+	if err := e.State.Put(ctx, "session-fence", remote.Fence{Active: true, ID: "session_checking_race"}); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := e.health(ctx)
+	if err != nil || blocked.Blocker != "session-fence" {
+		t.Fatal("expected overlaid session fence", blocked, err)
+	}
+	if !e.observeProjectedActivity(blocked) {
+		t.Fatal("expected initial blocked projection to record delivery")
+	}
+
+	// Clear the fence and verify read-only observation detects an urgent recovery
+	// transition without prematurely marking idle as delivered.
+	if err := e.State.Put(ctx, "session-fence", remote.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+	idle, err := e.health(ctx)
+	if err != nil || idle.Blocker != "" {
+		t.Fatal("expected cleared session fence", idle, err)
+	}
+	changed, urgent := e.projectedActivityTransition(idle)
+	if !changed || !urgent {
+		t.Fatalf("expected urgent recovery transition, got changed=%v urgent=%v", changed, urgent)
+	}
+
+	// Simulate a heartbeat firing while Step() is mid-scan in phase "checking":
+	// empty summaries must not advance the delivered projection marker.
+	if err := e.beginHealth(ctx, e.Config); err != nil {
+		t.Fatal(err)
+	}
+	checking, err := e.health(ctx)
+	if err != nil || checking.Phase != "checking" {
+		t.Fatal("expected checking health", checking, err)
+	}
+	if e.observeProjectedActivity(checking) {
+		t.Fatal("checking poll should not change delivered activity projection")
+	}
+
+	// When Step() finishes idle, persisted LastStatus was already idle from before
+	// the dynamic fence overlay, so changeHealth must still wake statusWake because
+	// the delivered projection is still blocked.
+	if err := e.finishHealth(ctx, Status{State: "idle", Mode: "ai"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.statusWake:
+	default:
+		t.Fatal("finishHealth did not schedule immediate recovery wake against blocked delivered projection")
+	}
+
+	// Until heartbeat delivery confirms idle, observeLocal still sees a pending transition.
+	recovered, err := e.health(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, urgent = e.projectedActivityTransition(recovered)
+	if !changed || !urgent {
+		t.Fatalf("expected recovery transition to remain pending until delivery, got changed=%v urgent=%v", changed, urgent)
+	}
+
+	// Once heartbeat succeeds, observeProjectedActivity records idle and stops churn.
+	if !e.observeProjectedActivity(recovered) {
+		t.Fatal("expected accepted idle heartbeat to advance delivered projection")
+	}
+	changed, urgent = e.projectedActivityTransition(recovered)
+	if changed || urgent {
+		t.Fatalf("expected zero churn after idle delivery, got changed=%v urgent=%v", changed, urgent)
+	}
+}

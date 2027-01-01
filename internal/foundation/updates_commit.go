@@ -659,6 +659,20 @@ WHERE target_id=? AND active=1 AND json_extract(data,'$.purpose')='sharing'`, pa
 		for _, value := range values {
 			parties.add(value.AgentID)
 		}
+	case "agent-budget":
+		values, err := changeValues[struct {
+			AgentID string `json:"agent_id"`
+		}](change)
+		if err != nil {
+			return err
+		}
+		u.Topic = "agent-budget"
+		if err := r.includeFounders(parties); err != nil {
+			return err
+		}
+		for _, value := range values {
+			parties.add(value.AgentID)
+		}
 	default:
 		return domain.Fail(domain.Internal, "unrecognized update change source")
 	}

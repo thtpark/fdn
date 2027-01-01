@@ -36,7 +36,7 @@ func observationClause(filter domain.UpdateFilter, actor, prefix string) (string
 		}
 	}
 	if filter.Self {
-		clauses = append(clauses, "("+prefix+"source_id=? AND "+prefix+"topic IN ('agent','agent-mode','agent-status'))")
+		clauses = append(clauses, "("+prefix+"source_id=? AND "+prefix+"topic IN ('agent','agent-mode','agent-status','agent-usage','agent-budget'))")
 		args = append(args, actor)
 	}
 	return " AND (" + strings.Join(clauses, " OR ") + ")", args

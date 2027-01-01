@@ -109,6 +109,9 @@ func (e *Engine) reserveInvocationBudget(ctx context.Context, launch Launch, j *
 		}
 		if domain.AsFault(err).Code == domain.Prerequisite {
 			_ = e.blockHealth(context.WithoutCancel(ctx), "work-prerequisite")
+			if bound.Bounded {
+				e.scheduleBudgetResetWake(ctx, agentID, bound.MaxMicroCredits)
+			}
 		}
 		return err
 	}
@@ -157,4 +160,35 @@ func (e *Engine) releaseUnusedReservation(ctx context.Context, j *local.Journal,
 		return
 	}
 	e.updateInvocationReservation(ctx, j, domain.ReservationStatusReleased, reason)
+}
+
+func (e *Engine) scheduleBudgetResetWake(ctx context.Context, agentID string, requestedMicro int64) {
+	if e.Client == nil || agentID == "" || requestedMicro <= 0 {
+		return
+	}
+	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	status, err := api.Call[domain.AgentCreditBudgetStatus](callCtx, e.Client, "GET", api.Path("agents", agentID, "budget"), nil)
+	if err != nil || !status.HasActiveCap {
+		return
+	}
+	var wakeAt int64
+	for _, p := range status.Periods {
+		if p.LimitMicroCredits == nil || p.RemainingMicroCredits == nil {
+			continue
+		}
+		if *p.RemainingMicroCredits >= requestedMicro {
+			continue
+		}
+		if *p.LimitMicroCredits < requestedMicro {
+			// A period reset alone cannot satisfy a request exceeding the cap itself.
+			return
+		}
+		if p.ResetAt > wakeAt {
+			wakeAt = p.ResetAt
+		}
+	}
+	if wakeAt > 0 {
+		deferWorkUntil(ctx, time.Unix(wakeAt, 0))
+	}
 }

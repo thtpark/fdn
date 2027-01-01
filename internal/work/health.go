@@ -54,7 +54,9 @@ func (e *Engine) defaultHealth() domain.WorkerHealth {
 }
 
 // Dynamic fences may appear and recover between safety ticks without a stored
-// phase transition. Compare the observed projection as well as persisted state.
+// phase transition. Record the last meaningful activity delivered to the
+// server; transient polls (such as "checking") have empty summaries and leave
+// the server's published status unchanged.
 func (e *Engine) observeProjectedActivity(health *domain.WorkerHealth) bool {
 	if health == nil {
 		return false
@@ -68,6 +70,26 @@ func (e *Engine) observeProjectedActivity(health *domain.WorkerHealth) bool {
 	changed := e.projection != activity
 	e.projection = activity
 	return changed
+}
+
+// projectedActivityTransition compares the current projected activity against
+// the last meaningful activity accepted by the server without advancing the
+// delivered marker before a heartbeat succeeds.
+func (e *Engine) projectedActivityTransition(health *domain.WorkerHealth) (changed, urgent bool) {
+	if health == nil {
+		return false, false
+	}
+	activity := domain.SummarizeActivity(*health)
+	if activity.Text == "" {
+		return false, false
+	}
+	e.projectionMu.Lock()
+	published := e.projection
+	e.projectionMu.Unlock()
+	if published == activity {
+		return false, false
+	}
+	return true, domain.ImportantStatusChange(published, activity)
 }
 
 func (e *Engine) changeHealth(ctx context.Context, change func(*workerHealthState)) error {
@@ -85,6 +107,15 @@ func (e *Engine) changeHealth(ctx context.Context, change func(*workerHealthStat
 	urgent := domain.ImportantStatusChange(state.LastStatus, meaningful)
 	changed := meaningful.Text != "" && state.LastStatus != meaningful
 	if meaningful.Text != "" {
+		e.projectionMu.Lock()
+		published := e.projection
+		e.projectionMu.Unlock()
+		if published.Text != "" && published != meaningful {
+			changed = true
+			if domain.ImportantStatusChange(published, meaningful) {
+				urgent = true
+			}
+		}
 		state.LastStatus = meaningful
 	}
 	if err := e.State.Put(ctx, workerHealthKey, state); err != nil {

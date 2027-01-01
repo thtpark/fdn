@@ -130,7 +130,7 @@ func updateRoutes(update domain.Update, actor string) updateTargets {
 		return targets
 	case "task", "run":
 		return updateWork | updateSessions
-	case "responsibility", "comment", "worklog", "attention", "note", "repository", "software", "build", "release":
+	case "agent-budget", "responsibility", "comment", "worklog", "attention", "note", "repository", "software", "build", "release":
 		return updateWork
 	default:
 		// Unknown future invalidations must not silently strand approved work.

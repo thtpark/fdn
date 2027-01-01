@@ -3,6 +3,7 @@ package foundation
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1012,5 +1013,328 @@ VALUES('agent_worker', 2, 1, ?, 'agent_founder', 'pre-migration display reset', 
 	// Opening an SQL19 database with an older SQL18 binary must be refused.
 	if _, err := database.Open(ctx, dbPath, schemas[:18], 5); err == nil {
 		t.Fatal("opening SQL19 database with SQL18 schema list must be refused")
+	}
+}
+
+func TestCreditBudgetUpdatesNotifyTargetAndFounderOnly(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := time.Date(2027, 2, 10, 12, 0, 0, 0, time.UTC)
+	f.s.now = func() time.Time { return now }
+
+	workerPage, err := f.s.Updates(ctx, f.worker.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPage, err := f.s.Updates(ctx, f.other.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	founderPage, err := f.s.Updates(ctx, f.founder.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.s.SetAgentCreditBudget(ctx, f.founder.ID, f.worker.ID, domain.CreditBudgetSetRequest{
+		Command:           domain.Command{OperationID: op().OperationID, ExpectedRevision: 1},
+		DailyMicroCredits: domain.Int64Ptr(500_000),
+		Reason:            "notify worker on cap change",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wUpdates, err := f.s.Updates(ctx, f.worker.ID, workerPage.NextCursor, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(wUpdates.Items, func(u domain.Update) bool { return u.Topic == "agent-budget" && u.SourceID == f.worker.ID }) {
+		t.Fatalf("expected target worker to receive agent-budget update on cap change, got %+v", wUpdates.Items)
+	}
+	fUpdates, err := f.s.Updates(ctx, f.founder.ID, founderPage.NextCursor, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(fUpdates.Items, func(u domain.Update) bool { return u.Topic == "agent-budget" && u.SourceID == f.worker.ID }) {
+		t.Fatalf("expected Founder to receive agent-budget update on cap change, got %+v", fUpdates.Items)
+	}
+	oUpdates, err := f.s.Updates(ctx, f.other.ID, otherPage.NextCursor, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(oUpdates.Items, func(u domain.Update) bool { return u.Topic == "agent-budget" }) {
+		t.Fatalf("unrelated agent must not receive another agent's budget update: %+v", oUpdates.Items)
+	}
+}
+
+func TestEstimatedUsageKeepsReservedBoundAndAllowsSingleAuthoritativeSettlement(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "private", "foundation.sqlite")
+	permissions := &recordingFilePermissions{readers: make(map[string][]uint32)}
+	store, err := OpenWithFiles(ctx, dbPath, FileStoreOptions{Permissions: permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2027, 2, 11, 10, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+
+	f := &fixture{s: store, fileACL: permissions, now: now, keys: map[string]securityKeys{}, activations: map[string]domain.ActivateIdentityRequest{}}
+	keys := securityPublic(t, "founder")
+	identity, err := store.BootstrapIdentity(ctx, keys.public, op().OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, _ = securityActivate(t, store, identity, keys, 4150)
+	f.founder, err = store.Me(ctx, identity.AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.worker = f.enroll(t, "worker")
+
+	if _, err := f.s.SetAgentCreditBudget(ctx, f.founder.ID, f.worker.ID, domain.CreditBudgetSetRequest{
+		Command:            domain.Command{OperationID: op().OperationID, ExpectedRevision: 1},
+		DailyMicroCredits:  domain.Int64Ptr(1_000_000),
+		WeeklyMicroCredits: domain.Int64Ptr(2_000_000),
+		Reason:             "daily 1.0 and weekly 2.0 caps for estimated usage test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reserve 600,000 micro-credits for invocation 1.
+	res1, err := f.s.ReserveAgentCredits(ctx, f.worker.ID, f.worker.ID, domain.CreditReservationRequest{
+		Command:         op(),
+		InvocationID:    "inv_est_1",
+		OperationScope:  "execution:task_est_1",
+		Phase:           domain.ExecutionRun,
+		Provider:        "codex",
+		Model:           "gpt-5.3-codex",
+		Bounded:         true,
+		MaxMicroCredits: domain.Int64Ptr(600_000),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Record a synthesized display estimate (50,000 micro-credits, credit_source="estimated").
+	estReq := domain.UsageReportRequest{
+		Command:      op(),
+		InvocationID: "inv_est_1",
+		Phase:        domain.ExecutionRun,
+		Provider:     "codex",
+		Model:        "gpt-5.3-codex",
+		Outcome:      "completed",
+		CreditSource: domain.CreditSourceEstimated,
+		TokenSource:  domain.TokenSourceEstimated,
+		Invocations:  1,
+		InputTokens:  500,
+		OutputTokens: 100,
+		TotalTokens:  600,
+		MicroCredits: 50_000,
+	}
+	estOut, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, estReq)
+	if err != nil {
+		t.Fatalf("recording display estimate failed: %v", err)
+	}
+	if estOut.Event.CreditSource != domain.CreditSourceEstimated || estOut.Usage.Totals.MicroCredits != 50_000 {
+		t.Fatalf("unexpected display estimate outcome: %+v", estOut)
+	}
+
+	// The estimate MUST NOT release the 600,000 bound or double-count on top of it.
+	statusAfterEst, err := f.s.AgentCreditBudget(ctx, f.worker.ID, f.worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily := periodBalance(t, statusAfterEst, domain.BudgetPeriodDaily)
+	weekly := periodBalance(t, statusAfterEst, domain.BudgetPeriodWeekly)
+	if daily.UsedMicroCredits != 0 || daily.ReservedMicroCredits != 600_000 || *daily.RemainingMicroCredits != 400_000 {
+		t.Fatalf("display estimate altered daily allowance: %+v", daily)
+	}
+	if weekly.UsedMicroCredits != 0 || weekly.ReservedMicroCredits != 600_000 || *weekly.RemainingMicroCredits != 1_400_000 {
+		t.Fatalf("display estimate altered weekly allowance: %+v", weekly)
+	}
+	if len(statusAfterEst.ActiveReservations) != 1 || statusAfterEst.ActiveReservations[0].ID != res1.Reservation.ID ||
+		statusAfterEst.ActiveReservations[0].Status != domain.ReservationStatusUncertain {
+		t.Fatalf("expected reservation to transition to uncertain after display estimate, got %+v", statusAfterEst.ActiveReservations)
+	}
+
+	// A 500,000 call MUST be blocked because 600,000 remains held (400,000 remaining).
+	if _, err := f.s.ReserveAgentCredits(ctx, f.worker.ID, f.worker.ID, domain.CreditReservationRequest{
+		Command:         op(),
+		InvocationID:    "inv_blocked_500k",
+		OperationScope:  "execution:task_est_2",
+		Phase:           domain.ExecutionRun,
+		Provider:        "codex",
+		Bounded:         true,
+		MaxMicroCredits: domain.Int64Ptr(500_000),
+	}); err == nil || domain.AsFault(err).Code != domain.Prerequisite || !strings.Contains(err.Error(), "daily") || !strings.Contains(err.Error(), "400000") {
+		t.Fatalf("expected 500,000 request blocked on daily with 400000 remaining, got %v", err)
+	}
+
+	// A second different estimate for the same invocation must be rejected.
+	otherEst := estReq
+	otherEst.Command = op()
+	otherEst.MicroCredits = 25_000
+	if _, err := f.s.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, otherEst); domain.AsFault(err).Code != domain.Conflict {
+		t.Fatalf("expected Conflict mutating estimate to another estimate, got %v", err)
+	}
+
+	// Reopen SQLite store (restart) and verify uncertain bound is still enforced.
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenWithFiles(ctx, dbPath, FileStoreOptions{Permissions: permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	reopened.now = func() time.Time { return now }
+
+	afterRestart, err := reopened.AgentCreditBudget(ctx, f.worker.ID, f.worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily = periodBalance(t, afterRestart, domain.BudgetPeriodDaily)
+	if daily.UsedMicroCredits != 0 || daily.ReservedMicroCredits != 600_000 || *daily.RemainingMicroCredits != 400_000 {
+		t.Fatalf("uncertain reservation not preserved across restart: %+v", daily)
+	}
+	if _, err := reopened.ReserveAgentCredits(ctx, f.worker.ID, f.worker.ID, domain.CreditReservationRequest{
+		Command:         op(),
+		InvocationID:    "inv_blocked_after_restart",
+		OperationScope:  "execution:task_est_2",
+		Phase:           domain.ExecutionRun,
+		Provider:        "codex",
+		Bounded:         true,
+		MaxMicroCredits: domain.Int64Ptr(500_000),
+	}); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+		t.Fatalf("expected 500,000 call still blocked after restart, got %v", err)
+	}
+
+	// Authoritative provider billing (250,000 micro-credits) supersedes the display
+	// estimate, settles the uncertain reservation once, and reconciles display totals.
+	authReq := domain.UsageReportRequest{
+		Command:              op(),
+		InvocationID:         "inv_est_1",
+		Phase:                domain.ExecutionRun,
+		Provider:             "codex",
+		Model:                "gpt-5.3-codex",
+		Outcome:              "completed",
+		CreditSource:         domain.CreditSourceProvider,
+		TokenSource:          domain.TokenSourceProvider,
+		Invocations:          1,
+		InputTokens:          2000,
+		OutputTokens:         500,
+		TotalTokens:          2500,
+		PremiumRequestsMicro: 250_000,
+		MicroCredits:         250_000,
+	}
+	authOut, err := reopened.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, authReq)
+	if err != nil {
+		t.Fatalf("authoritative settlement after display estimate failed: %v", err)
+	}
+	if authOut.Event.ID != estOut.Event.ID || authOut.Event.CreditSource != domain.CreditSourceProvider || authOut.Event.MicroCredits != 250_000 {
+		t.Fatalf("expected in-place authoritative upgrade, got %+v (est id=%s)", authOut.Event, estOut.Event.ID)
+	}
+	if authOut.Usage.Totals.MicroCredits != 250_000 || authOut.Usage.Totals.Invocations != 1 {
+		t.Fatalf("display usage double-counted or drifted after authoritative upgrade: %+v", authOut.Usage)
+	}
+
+	// Replay with same operation_id and different operation_id: idempotent, settled once.
+	if replaySame, err := reopened.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, authReq); err != nil || replaySame.Usage.Totals.MicroCredits != 250_000 {
+		t.Fatalf("same-op authoritative replay failed: %+v %v", replaySame, err)
+	}
+	authDupOp := authReq
+	authDupOp.Command = op()
+	if replayDup, err := reopened.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, authDupOp); err != nil || replayDup.Usage.Totals.MicroCredits != 250_000 {
+		t.Fatalf("different-op identical authoritative replay failed: %+v %v", replayDup, err)
+	}
+	// Divergent second authoritative report or late estimate must fail with Conflict.
+	authConflict := authReq
+	authConflict.Command = op()
+	authConflict.MicroCredits = 300_000
+	if _, err := reopened.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, authConflict); domain.AsFault(err).Code != domain.Conflict {
+		t.Fatalf("expected Conflict on second divergent authoritative settlement, got %v", err)
+	}
+	lateEst := estReq
+	lateEst.Command = op()
+	if _, err := reopened.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, lateEst); domain.AsFault(err).Code != domain.Conflict {
+		t.Fatalf("expected Conflict on late estimate after authoritative settlement, got %v", err)
+	}
+
+	// Budget now reflects exact 250,000 settled spend and admits the 500,000 request.
+	settledStatus, err := reopened.AgentCreditBudget(ctx, f.worker.ID, f.worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily = periodBalance(t, settledStatus, domain.BudgetPeriodDaily)
+	if daily.UsedMicroCredits != 250_000 || daily.ReservedMicroCredits != 0 || *daily.RemainingMicroCredits != 750_000 || len(settledStatus.ActiveReservations) != 0 {
+		t.Fatalf("unexpected settled budget status: %+v", settledStatus)
+	}
+	admitted, err := reopened.ReserveAgentCredits(ctx, f.worker.ID, f.worker.ID, domain.CreditReservationRequest{
+		Command:         op(),
+		InvocationID:    "inv_admitted_500k",
+		OperationScope:  "execution:task_est_2",
+		Phase:           domain.ExecutionRun,
+		Provider:        "codex",
+		Bounded:         true,
+		MaxMicroCredits: domain.Int64Ptr(500_000),
+	})
+	if err != nil {
+		t.Fatalf("expected 500,000 request admitted after exact settlement, got %v", err)
+	}
+
+	// Display reset between estimate and authoritative settlement must keep post-reset display at 0
+	// while still updating authoritative budget and ledger.
+	if _, err := reopened.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, domain.UsageReportRequest{
+		Command:      op(),
+		InvocationID: admitted.Reservation.InvocationID,
+		Phase:        domain.ExecutionRun,
+		Provider:     "codex",
+		CreditSource: domain.CreditSourceEstimated,
+		TokenSource:  domain.TokenSourceEstimated,
+		Invocations:  1,
+		InputTokens:  100,
+		OutputTokens: 50,
+		MicroCredits: 10_000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.ResetAgentUsage(ctx, f.founder.ID, f.worker.ID, domain.UsageResetRequest{
+		Command: domain.Command{OperationID: op().OperationID, ExpectedRevision: 1},
+		Reason:  "reset display before authoritative settlement",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	postResetAuth, err := reopened.RecordAgentUsage(ctx, f.worker.ID, f.worker.ID, domain.UsageReportRequest{
+		Command:      op(),
+		InvocationID: admitted.Reservation.InvocationID,
+		Phase:        domain.ExecutionRun,
+		Provider:     "codex",
+		CreditSource: domain.CreditSourceProvider,
+		TokenSource:  domain.TokenSourceProvider,
+		Invocations:  1,
+		InputTokens:  1000,
+		OutputTokens: 200,
+		MicroCredits: 200_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if postResetAuth.Usage.Totals.MicroCredits != 0 {
+		t.Fatalf("pre-reset invocation upgrade must not resurrect reset display totals: %+v", postResetAuth.Usage)
+	}
+	finalBudget, err := reopened.AgentCreditBudget(ctx, f.worker.ID, f.worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily = periodBalance(t, finalBudget, domain.BudgetPeriodDaily)
+	if daily.UsedMicroCredits != 450_000 || daily.ReservedMicroCredits != 0 || *daily.RemainingMicroCredits != 550_000 {
+		t.Fatalf("expected 450,000 authoritative spend across both settled invocations, got %+v", daily)
+	}
+
+	// Verify immutable date-range ledger has exactly 2 authoritative rows (zero duplicates).
+	ledger, err := reopened.QueryUsage(ctx, f.founder.ID, "2027-02-11", "2027-02-12", f.worker.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ledger.Totals.MicroCredits != 450_000 || ledger.Totals.Invocations != 2 || len(ledger.Events) != 2 {
+		t.Fatalf("expected 2 authoritative ledger rows totaling 450,000, got %+v", ledger)
 	}
 }

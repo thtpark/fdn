@@ -240,6 +240,10 @@ func computeAgentBudgetStatus(ctx context.Context, q queryer, agentID string, no
 		// resettable agent_usage_state. Late reports settling a prior reservation
 		// attribute to the reservation's reserved_at timestamp so an elapsed
 		// period's late settlement never consumes a newly reset period's budget.
+		// Non-authoritative display estimates attached to a still-active or
+		// uncertain bounded reservation do not double-count on top of the retained
+		// reserved bound; the reservation remains held until authoritative
+		// settlement replaces it.
 		aggRows, err := q.QueryContext(ctx, `
 SELECT e.provider,
  COALESCE(SUM(e.micro_credits), 0),
@@ -257,6 +261,7 @@ FROM agent_usage_events e
 LEFT JOIN agent_credit_reservations r
  ON r.agent_id = e.agent_id AND r.invocation_id = e.invocation_id
 WHERE e.agent_id = ?
+ AND (r.id IS NULL OR r.status NOT IN ('active', 'uncertain') OR r.bounded = 0)
  AND COALESCE(r.reserved_at, e.recorded_at) >= ?
  AND COALESCE(r.reserved_at, e.recorded_at) < ?
 GROUP BY e.provider
@@ -438,6 +443,9 @@ func (s *Store) SetAgentCreditBudget(ctx context.Context, actor, target string, 
 		if err := s.event(ctx, tx, "agent-budget", target, "", ""); err != nil {
 			return out, err
 		}
+		if err := s.queueBudgetUpdateTx(ctx, tx, target); err != nil {
+			return out, err
+		}
 		return computeAgentBudgetStatus(ctx, tx, target, now)
 	})
 }
@@ -515,6 +523,9 @@ INSERT INTO agent_credit_exceptions(
 		if err := s.event(ctx, tx, "agent-budget", target, "", ""); err != nil {
 			return out, err
 		}
+		if err := s.queueBudgetUpdateTx(ctx, tx, target); err != nil {
+			return out, err
+		}
 		return exc, nil
 	})
 }
@@ -583,8 +594,22 @@ func (s *Store) RevokeCreditBudgetException(ctx context.Context, actor, target s
 		if err := s.event(ctx, tx, "agent-budget", target, "", ""); err != nil {
 			return out, err
 		}
+		if err := s.queueBudgetUpdateTx(ctx, tx, target); err != nil {
+			return out, err
+		}
 		return exc, nil
 	})
+}
+
+func (s *Store) queueBudgetUpdateTx(ctx context.Context, tx *sql.Tx, agentID string) error {
+	data, err := encode(struct {
+		AgentID string `json:"agent_id"`
+	}{AgentID: agentID})
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO update_changes(source_table,source_id,after_data) VALUES('agent-budget',?,?)", agentID, data)
+	return err
 }
 
 func sameReservationRequest(existing domain.CreditReservation, req domain.CreditReservationRequest, bounded bool, requestedMicro int64) bool {
@@ -1109,6 +1134,43 @@ func (s *Store) settleCreditReservationTx(ctx context.Context, tx *sql.Tx, agent
 	if res.Status == domain.ReservationStatusSettled {
 		return nil
 	}
+	if !domain.AuthoritativeCreditSource(event.CreditSource, event.Provider) {
+		if res.Status == domain.ReservationStatusActive {
+			res.Status = domain.ReservationStatusUncertain
+			res.Reason = "usage report is estimated rather than authoritative; retaining reserved bound"
+			res.UpdatedAt = now
+			res.Normalize()
+			updated, err := encode(res)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+UPDATE agent_credit_reservations
+SET status = ?, updated_at = ?, data = ?
+WHERE id = ?
+`, res.Status, res.UpdatedAt, updated, res.ID); err != nil {
+				return err
+			}
+			if err := s.insertBudgetAuditTx(ctx, tx, domain.CreditBudgetAuditEvent{
+				AgentID:              agentID,
+				ActorID:              agentID,
+				EventType:            domain.BudgetAuditReservationUncertain,
+				OperationScope:       res.OperationScope,
+				InvocationID:         event.InvocationID,
+				ReservationID:        res.ID,
+				ExceptionID:          res.ExceptionID,
+				Provider:             event.Provider,
+				ReservedMicroCredits: domain.Int64Ptr(res.ReservedMicroCredits),
+				Reason:               res.Reason,
+				CreatedAt:            now,
+			}); err != nil {
+				return err
+			}
+			return s.event(ctx, tx, "agent-budget", agentID, event.TaskID, "")
+		}
+		return nil
+	}
+	previousStatus := res.Status
 	res.Status = domain.ReservationStatusSettled
 	res.SettledMicroCredits = event.MicroCredits
 	res.UsageEventID = event.ID
@@ -1136,12 +1198,18 @@ WHERE id = ?
 		Provider:             event.Provider,
 		ReservedMicroCredits: domain.Int64Ptr(res.ReservedMicroCredits),
 		ActualMicroCredits:   domain.Int64Ptr(event.MicroCredits),
-		Reason:               "reservation settled by recorded usage",
+		Reason:               "reservation settled by authoritative recorded usage",
 		CreatedAt:            now,
 	}); err != nil {
 		return err
 	}
-	return s.event(ctx, tx, "agent-budget", agentID, event.TaskID, "")
+	if err := s.event(ctx, tx, "agent-budget", agentID, event.TaskID, ""); err != nil {
+		return err
+	}
+	if previousStatus == domain.ReservationStatusUncertain {
+		return s.queueBudgetUpdateTx(ctx, tx, agentID)
+	}
+	return nil
 }
 
 func (s *Store) QueryCreditBudgetAudit(ctx context.Context, actor, target, eventType, rawCursor string, limit int) (page domain.Page[domain.CreditBudgetAuditEvent], err error) {

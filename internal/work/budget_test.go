@@ -774,3 +774,287 @@ func TestWorkerBudgetBlocksResponsibilityCheckAndRetryBeforeSpending(t *testing.
 		t.Fatalf("retry attempt invoked provider despite budget block! attempts=%d", attempt.Load())
 	}
 }
+
+func TestWorkerSuccessWithoutTelemetryRetainsBoundAcrossRestartAndSettlesOnce(t *testing.T) {
+	t.Run("coding path", func(t *testing.T) {
+		ctx := context.Background()
+		exec := &budgetTestExecutor{bounded: true, boundMicro: 600_000, actualMicro: 0}
+		h := newWorkBudgetHarness(t, exec)
+
+		// Onboarding before caps with normal zero-credit authoritative telemetry.
+		if _, err := h.engine.Step(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+
+		// Configure daily cap = 1,000,000 micro-credits.
+		if _, err := api.Call[domain.AgentCreditBudgetStatus](ctx, h.founderClient, "POST", api.Path("agents", h.worker.ID, "budget"), domain.CreditBudgetSetRequest{
+			Command:           domain.Command{OperationID: "op_coding_no_tel_cap", ExpectedRevision: 1},
+			DailyMicroCredits: domain.Int64Ptr(1_000_000),
+			Reason:            "daily 1.0 cap for missing coding telemetry test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Succeed with neither OnUsage nor Reply.ObservedUsage so recordInvocationUsage
+		// synthesizes a small display estimate.
+		exec.mu.Lock()
+		exec.invokeFn = func(inv provider.Invocation, launch work.Launch) (provider.Reply, error) {
+			return provider.Reply{
+				Outcome:   "completed",
+				Summary:   "completed without billing telemetry",
+				Evidence:  []string{"coding completed"},
+				Questions: []provider.Question{},
+				AnswerIDs: []string{},
+			}, nil
+		}
+		exec.mu.Unlock()
+
+		// Task 1 reserves 600,000 and succeeds without provider telemetry.
+		_, task1 := h.createReadyTask(t, "Coding task succeeding without billing telemetry")
+		if _, err := h.engine.Step(ctx, false); err != nil {
+			t.Fatalf("task1 step failed: %v", err)
+		}
+		got1, err := api.Call[domain.Task](ctx, h.founderClient, "GET", api.Path("tasks", task1.ID), nil)
+		if err != nil || got1.Status != domain.Done {
+			t.Fatalf("expected task1 done, got %+v err=%v", got1, err)
+		}
+
+		// The 600,000 bound MUST remain reserved/uncertain (400,000 remaining), NOT settled to the tiny estimate.
+		budget1, err := api.Call[domain.AgentCreditBudgetStatus](ctx, h.workerClient, "GET", api.Path("agents", h.worker.ID, "budget"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if budget1.Periods[0].UsedMicroCredits != 0 || budget1.Periods[0].ReservedMicroCredits != 600_000 || *budget1.Periods[0].RemainingMicroCredits != 400_000 {
+			t.Fatalf("expected 600k uncertain reservation retained and 400k remaining, got %+v", budget1.Periods[0])
+		}
+		if len(budget1.ActiveReservations) != 1 || budget1.ActiveReservations[0].Status != domain.ReservationStatusUncertain {
+			t.Fatalf("expected 1 uncertain reservation after no-telemetry coding success, got %+v", budget1.ActiveReservations)
+		}
+		inv1ID := budget1.ActiveReservations[0].InvocationID
+
+		// Task 2 needs 500,000 (> 400,000 remaining) -> MUST be blocked before spending!
+		exec.mu.Lock()
+		exec.boundMicro = 500_000
+		exec.mu.Unlock()
+		_, task2 := h.createReadyTask(t, "Second coding task blocked while first charge is uncertain")
+		callsBefore := exec.calls.Load()
+		stepStatus, err := h.engine.Step(ctx, false)
+		if err != nil {
+			t.Fatalf("unexpected step error on blocked task2: %v", err)
+		}
+		if stepStatus.State != "blocked" || len(stepStatus.Blockers) == 0 || stepStatus.Blockers[0].TaskID != task2.ID ||
+			stepStatus.Blockers[0].Code != domain.Prerequisite || !strings.Contains(stepStatus.Blockers[0].Reason, "400000") {
+			t.Fatalf("expected task2 blocked with 400000 remaining, got %+v", stepStatus)
+		}
+		if exec.calls.Load() != callsBefore {
+			t.Fatalf("task2 invoked provider despite retained uncertain bound")
+		}
+
+		// Simulate worker restart (new Engine over same local state) -> task2 MUST still be blocked!
+		restartedExec := &budgetTestExecutor{bounded: true, boundMicro: 500_000, actualMicro: 500_000}
+		restartedEngine := work.New(h.cfg, "", h.workerClient, h.st, restartedExec)
+		restartedEngine.Log = h.logger
+		restartedEngine.Now = func() time.Time { return h.now }
+
+		restartStatus, err := restartedEngine.Step(ctx, false)
+		if err != nil {
+			t.Fatalf("unexpected step error after restart: %v", err)
+		}
+		if restartStatus.State != "blocked" || len(restartStatus.Blockers) == 0 || restartStatus.Blockers[0].TaskID != task2.ID {
+			t.Fatalf("expected task2 still blocked after restart, got %+v", restartStatus)
+		}
+		if restartedExec.calls.Load() != 0 {
+			t.Fatalf("restarted worker invoked provider despite retained uncertain bound")
+		}
+
+		// Authoritative provider settlement (250,000) arrives for inv1ID -> settles once and unblocks task2!
+		authReq := domain.UsageReportRequest{
+			Command:              domain.Command{OperationID: "op_coding_auth_settle"},
+			InvocationID:         inv1ID,
+			TaskID:               task1.ID,
+			Phase:                domain.ExecutionRun,
+			Provider:             "codex",
+			Model:                "gpt-6.1-sol",
+			Outcome:              "completed",
+			CreditSource:         domain.CreditSourceProvider,
+			TokenSource:          domain.TokenSourceProvider,
+			Invocations:          1,
+			InputTokens:          2000,
+			OutputTokens:         400,
+			TotalTokens:          2400,
+			PremiumRequestsMicro: 250_000,
+			MicroCredits:         250_000,
+		}
+		if _, err := api.Call[domain.UsageReportOutcome](ctx, h.workerClient, "POST", api.Path("agents", h.worker.ID, "usage"), authReq); err != nil {
+			t.Fatalf("authoritative settlement failed: %v", err)
+		}
+		// Replay with different operation_id is idempotent; divergent authoritative report fails with Conflict.
+		dupAuth := authReq
+		dupAuth.OperationID = "op_coding_auth_settle_replay"
+		if _, err := api.Call[domain.UsageReportOutcome](ctx, h.workerClient, "POST", api.Path("agents", h.worker.ID, "usage"), dupAuth); err != nil {
+			t.Fatalf("identical authoritative replay failed: %v", err)
+		}
+		conflictAuth := authReq
+		conflictAuth.OperationID = "op_coding_auth_settle_conflict"
+		conflictAuth.MicroCredits = 300_000
+		if _, err := api.Call[domain.UsageReportOutcome](ctx, h.workerClient, "POST", api.Path("agents", h.worker.ID, "usage"), conflictAuth); domain.AsFault(err).Code != domain.Conflict {
+			t.Fatalf("expected Conflict on divergent second authoritative settlement, got %v", err)
+		}
+
+		settledBudget, err := api.Call[domain.AgentCreditBudgetStatus](ctx, h.workerClient, "GET", api.Path("agents", h.worker.ID, "budget"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settledBudget.Periods[0].UsedMicroCredits != 250_000 || settledBudget.Periods[0].ReservedMicroCredits != 0 ||
+			*settledBudget.Periods[0].RemainingMicroCredits != 750_000 || len(settledBudget.ActiveReservations) != 0 {
+			t.Fatalf("expected 250k settled and 750k remaining, got %+v", settledBudget)
+		}
+
+		// Now task2 (500,000 <= 750,000) is admitted and completes!
+		if _, err := restartedEngine.Step(ctx, false); err != nil {
+			t.Fatalf("expected task2 admitted after exact settlement, got %v", err)
+		}
+		got2, err := api.Call[domain.Task](ctx, h.founderClient, "GET", api.Path("tasks", task2.ID), nil)
+		if err != nil || got2.Status != domain.Done {
+			t.Fatalf("expected task2 done after settlement, got %+v err=%v", got2, err)
+		}
+	})
+
+	t.Run("text path", func(t *testing.T) {
+		ctx := context.Background()
+		exec := &budgetTestExecutor{bounded: true, boundMicro: 600_000, actualMicro: 0}
+		h := newWorkBudgetHarness(t, exec)
+
+		// Onboarding before caps with normal zero-credit authoritative telemetry.
+		if _, err := h.engine.Step(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+
+		// Configure daily cap = 1,000,000 micro-credits.
+		if _, err := api.Call[domain.AgentCreditBudgetStatus](ctx, h.founderClient, "POST", api.Path("agents", h.worker.ID, "budget"), domain.CreditBudgetSetRequest{
+			Command:           domain.Command{OperationID: "op_text_no_tel_cap", ExpectedRevision: 1},
+			DailyMicroCredits: domain.Int64Ptr(1_000_000),
+			Reason:            "daily 1.0 cap for missing text telemetry test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Succeed with no billing telemetry (synthesized estimate on text path).
+		exec.mu.Lock()
+		exec.invokeFn = func(inv provider.Invocation, launch work.Launch) (provider.Reply, error) {
+			return provider.Reply{
+				Outcome:   "responded",
+				Summary:   "replied without billing telemetry",
+				Evidence:  []string{},
+				Questions: []provider.Question{},
+				AnswerIDs: []string{},
+			}, nil
+		}
+		exec.mu.Unlock()
+
+		room, err := api.Call[domain.MessageRoom](ctx, h.founderClient, "POST", "/v1/rooms", domain.RoomCreateRequest{
+			Command:   domain.Command{OperationID: "op_room_no_tel"},
+			Kind:      domain.RoomKindDirect,
+			MemberIDs: []string{h.worker.ID},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := api.Call[domain.RoomMessage](ctx, h.founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
+			Command: domain.Command{OperationID: "op_room_msg_no_tel_1"},
+			Body:    "First direct message without billing telemetry",
+			Origin:  "human",
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Message 1 succeeds without telemetry -> reservation must remain uncertain at 600,000!
+		if _, err := h.engine.Step(ctx, false); err != nil {
+			t.Fatalf("first text step failed: %v", err)
+		}
+		budget1, err := api.Call[domain.AgentCreditBudgetStatus](ctx, h.workerClient, "GET", api.Path("agents", h.worker.ID, "budget"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if budget1.Periods[0].UsedMicroCredits != 0 || budget1.Periods[0].ReservedMicroCredits != 600_000 || *budget1.Periods[0].RemainingMicroCredits != 400_000 {
+			t.Fatalf("expected 600k uncertain reservation retained on text path, got %+v", budget1.Periods[0])
+		}
+		if len(budget1.ActiveReservations) != 1 || budget1.ActiveReservations[0].Status != domain.ReservationStatusUncertain {
+			t.Fatalf("expected 1 uncertain reservation on text path, got %+v", budget1.ActiveReservations)
+		}
+		inv1ID := budget1.ActiveReservations[0].InvocationID
+
+		// Message 2 needs 500,000 (> 400,000 remaining) -> MUST be blocked before provider call!
+		exec.mu.Lock()
+		exec.boundMicro = 500_000
+		exec.mu.Unlock()
+		if _, err := api.Call[domain.RoomMessage](ctx, h.founderClient, "POST", api.Path("rooms", room.ID, "messages"), domain.RoomMessageRequest{
+			Command: domain.Command{OperationID: "op_room_msg_no_tel_2"},
+			Body:    "Second direct message must wait while first charge is uncertain",
+			Origin:  "human",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		callsBefore := exec.calls.Load()
+		if _, err := h.engine.Step(ctx, false); err == nil || domain.AsFault(err).Code != domain.Prerequisite || !strings.Contains(err.Error(), "400000") {
+			t.Fatalf("expected second text message blocked with Prerequisite and 400000 remaining, got %v", err)
+		}
+		if exec.calls.Load() != callsBefore {
+			t.Fatalf("second text message invoked provider despite uncertain bound")
+		}
+
+		// Simulate restart (new Engine over same local state) -> message 2 MUST still be blocked!
+		restartedExec := &budgetTestExecutor{bounded: true, boundMicro: 500_000, actualMicro: 300_000}
+		restartedEngine := work.New(h.cfg, "", h.workerClient, h.st, restartedExec)
+		restartedEngine.Log = h.logger
+		restartedEngine.Now = func() time.Time { return h.now }
+
+		if _, err := restartedEngine.Step(ctx, false); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+			t.Fatalf("expected second text message still blocked after restart, got %v", err)
+		}
+		if restartedExec.calls.Load() != 0 {
+			t.Fatalf("restarted worker invoked provider for blocked text message")
+		}
+
+		// Settle message 1 authoritatively (200,000) -> exactly once -> message 2 is now admitted!
+		authReq := domain.UsageReportRequest{
+			Command:              domain.Command{OperationID: "op_text_auth_settle"},
+			InvocationID:         inv1ID,
+			Phase:                "message",
+			Provider:             "codex",
+			Model:                "gpt-6.1-sol",
+			Outcome:              "responded",
+			CreditSource:         domain.CreditSourceProvider,
+			TokenSource:          domain.TokenSourceProvider,
+			Invocations:          1,
+			InputTokens:          1500,
+			OutputTokens:         300,
+			TotalTokens:          1800,
+			PremiumRequestsMicro: 200_000,
+			MicroCredits:         200_000,
+		}
+		if _, err := api.Call[domain.UsageReportOutcome](ctx, h.workerClient, "POST", api.Path("agents", h.worker.ID, "usage"), authReq); err != nil {
+			t.Fatalf("authoritative text settlement failed: %v", err)
+		}
+		authReplay := authReq
+		authReplay.OperationID = "op_text_auth_settle_replay"
+		if _, err := api.Call[domain.UsageReportOutcome](ctx, h.workerClient, "POST", api.Path("agents", h.worker.ID, "usage"), authReplay); err != nil {
+			t.Fatalf("authoritative text replay failed: %v", err)
+		}
+
+		// Message 2 (500,000 <= 800,000 remaining) is now admitted and handled cleanly!
+		if _, err := restartedEngine.Step(ctx, false); err != nil {
+			t.Fatalf("expected message 2 admitted after authoritative settlement, got %v", err)
+		}
+		if restartedExec.calls.Load() != 1 {
+			t.Fatalf("expected 1 provider call for message 2 after settlement, got %d", restartedExec.calls.Load())
+		}
+		finalBudget, err := api.Call[domain.AgentCreditBudgetStatus](ctx, h.workerClient, "GET", api.Path("agents", h.worker.ID, "budget"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finalBudget.Periods[0].UsedMicroCredits != 500_000 || finalBudget.Periods[0].ReservedMicroCredits != 0 || *finalBudget.Periods[0].RemainingMicroCredits != 500_000 {
+			t.Fatalf("expected 500k total authoritative spend (200k + 300k), got %+v", finalBudget.Periods[0])
+		}
+	})
+}

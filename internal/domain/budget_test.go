@@ -202,4 +202,11 @@ func TestCreditBudgetValidation(t *testing.T) {
 	}, now); err == nil {
 		t.Fatal("non-future expires_at must be rejected")
 	}
+
+	if !AuthoritativeCreditSource(CreditSourceProvider, "codex") ||
+		!AuthoritativeCreditSource(CreditSourceLocal, "local") ||
+		AuthoritativeCreditSource(CreditSourceEstimated, "codex") ||
+		AuthoritativeCreditSource(CreditSourceLocal, "codex") {
+		t.Fatal("AuthoritativeCreditSource misclassified credit source")
+	}
 }

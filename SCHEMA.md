@@ -2182,12 +2182,16 @@ shipped SQL1-SQL18 are unchanged.
   period and remaining allowance and records a durable `reservation-blocked`
   audit event. Local zero-credit invocations remain allowed even under a `0`
   cap, and agents with no caps configured retain unchanged behavior.
-- **Settlement and uncertain charges**: Recording invocation usage atomically
-  settles its matching reservation to actual ledger micro-credits once,
-  releasing unused headroom. If an invocation ends without settled usage
-  telemetry, its reservation transitions to `uncertain` and remains counted
-  against the reserved period window so retries, fallbacks and worker restarts
-  cannot double-spend the same allowance.
+- **Settlement and uncertain charges**: Recording authoritative invocation usage
+  (`credit_source="provider"`, or `"local"` for local zero-credit execution)
+  atomically settles its matching reservation to actual ledger micro-credits
+  once, releasing unused headroom. Synthesized or estimated display usage
+  (`credit_source="estimated"`) and invocations ending without authoritative
+  billing telemetry transition the reservation to `uncertain` and keep the full
+  reserved bound deducted against the reserved period window so retries,
+  fallbacks and restarts cannot double-spend the same allowance; a single later
+  authoritative usage report for the same `invocation_id` may supersede a prior
+  display estimate and settle the reservation once without double-counting.
 - **Founder-only exceptions and audit trail**: Only Founder may change caps,
   grant or revoke single-use scoped exceptions (`operation_scope`,
   `affected_periods`, `extra_micro_credits`, `reason`, `expires_at`), or query

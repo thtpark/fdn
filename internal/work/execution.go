@@ -221,14 +221,14 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
-	reportedUsage := e.recordInvocationUsage(saveCtx, j, len(prompt), reply, capturedUsage, invokeErr, runCtx.Err(), invokeDuration)
-	if !reportedUsage {
-		e.markReservationUncertain(saveCtx, &j, "coding invocation ended without settled usage telemetry")
+	settledUsage := e.recordInvocationUsage(saveCtx, j, len(prompt), reply, capturedUsage, invokeErr, runCtx.Err(), invokeDuration)
+	if !settledUsage {
+		defer func() {
+			e.markReservationUncertain(saveCtx, &j, "coding invocation ended without authoritative usage telemetry")
+		}()
 	}
 	if checkCleanup(invokeErr) {
-		if reportedUsage {
-			e.flushUsageReports(saveCtx)
-		}
+		e.flushUsageReports(saveCtx)
 		j.State, j.Problem = "uncertain", "provider process-tree cleanup is unproven; confirm it stopped before recovery"
 		saveErr := e.State.SaveJournal(saveCtx, j)
 		return errors.Join(invokeErr, saveErr, e.invocationBlocked(saveCtx, c, j, launch, invokeErr))
