@@ -565,6 +565,8 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli agent show` | `AGENT`; current role, authoritative mode/revision, Founder request attribution and public status |
 | `agent-cli agent status` | `--input FILE`: required `text` (single line, max160 characters), intentional non-secret self-publication; explicit empty text restores automatic activity; no target/priority/time/mode override |
 | `agent-cli agent diagnose` | `AGENT_ID [--refresh]`; default is saved read-only `AgentDiagnostics` for Founder/self; `--refresh` submits a durable Founder-only diagnostic `AgentOperation` |
+| `agent-cli agent recovery` | `AGENT_ID` returns private observations of isolated work to Founder or the affected agent. |
+| `agent-cli agent recheck` | `AGENT_ID --input FILE` takes an exact `recovery_id` and a nonsecret `reason`. Founder may request one eligibility scan when offered. |
 | `agent-cli agent reset` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only identity-preserving runtime reset, including Founder itself; inspect actual result with `agent operation` |
 | `agent-cli agent restart` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only signed native identity/worker service restart through independently provisioned Foundation maintenance routes; queued is not restarted |
 | `agent-cli agent repair` | `AGENT_ID --input FILE`; Founder-only `SessionRecoveryRequest` for one exact closed session and fresh observed fence SHA256; returns `AgentOperation`, never accepts caller cleanup proof |
@@ -1900,6 +1902,13 @@ Project delegates require their current project authority. Work acceptance does
 not create task approval, workspace permission or spending authority; execution
 uses the existing approved assigned task and serial slot.
 
+Use an idle, approved TODO task with current readiness and no unresolved
+dependencies, questions or retry holds. Delivery and acceptance both check
+eligibility. For a recurring schedule, select an eligible occurrence. The
+recipient defers a legacy request for the schedule itself without guessing
+which occurrence to run. For a temporarily unavailable target the controller
+can wait for a change to the underlying prerequisites.
+
 The recipient explicitly accepts, defers or declines with a reason at its next
 safe opportunity. Ordinary model review stays queued while paused. Protected
 preauthorized native maintenance may run without inference under its fixed OS
@@ -2772,12 +2781,17 @@ limits still apply. A fully returned but phase-invalid text reply is
 retained as `reply-rejected` with an atomic semantic-action fence, rather than
 replayed forever at global admission. `work status` exposes bounded
 `text_response_blocks` summaries with the exact journal/phase/task references.
-Unrelated messages and work can continue, but the rejected action never starts
-another model call merely because of polling, restart or a new `work run`
-operation ID. Changed specification/discussion/attention context is distinct
-work; do not edit context just to bypass a response fence.
+Unrelated messages and work can continue. Before applying a saved decision,
+the worker checks its envelope and phase, including replies from older workers.
+In AI mode a rejected, tool-disabled decision with no possible prior writes
+can receive up to two fresh correction attempts. These share a three-attempt
+budget with transient planning failures for the same source. Backoff is five
+seconds, then ten. The worker retains the original evidence, first failure
+time and budget across polling, restarts and changes of operation ID.
+Readiness review can give feedback on the specification without rewriting it.
 
-A protected `provider-response` permission notice reaches Founder and relevant
+For a permanent or exhausted failure a protected `provider-response`
+permission notice reaches Founder and relevant
 current delegates without inference. After inspecting the private retained reply
 and confirming its owned processes stopped, an authorized native operator may use
 `work recover --journal EXACT_INVOCATION --acknowledge-stopped` to atomically
@@ -2788,8 +2802,8 @@ partially applied decisions remain fenced under their existing recovery rules.
 
 From 0.3.30, a tool-disabled call that has returned without unproved native
 cleanup and before applying any reply is retained as `text-failed`, not a global
-uncertain-invocation fence. Only transient cancellation, timeout or transport
-unavailability may retry automatically: at most three total attempts for the
+uncertain-invocation fence. Transient cancellation, timeout, transport
+unavailability and correctable replies allow at most three total attempts for the
 unchanged semantic source, with 5- and 10-second backoffs. Paused agents never
 start those retries. Explicit runtime reset does not grant an automatic retry.
 `text_response_blocks` exposes attempts, retry_at and the
@@ -2810,6 +2824,26 @@ Successful prepared replies replay their original decisions, never inference.
 Tool-enabled execution, possibly applied decisions, legacy uncertainty and
 unproved process cleanup retain their existing exact recovery and retry
 authority.
+
+### Inspect an isolated operation
+
+`agent recovery AGENT_ID` reads the private snapshot for the affected agent
+or Founder. The response includes observation and server receipt times,
+staleness, and up to 32 items with phase, reason, blocked time, attempts,
+next retry and suggested action. Each item's `waiting_count` counts the
+visible isolated operations in this snapshot. The server hides closed and
+archived task observations. An absent observation does not prove a clear queue.
+
+When a fresh item offers `can_recheck`, Founder can use
+`agent recheck AGENT_ID --input -` with
+`{"recovery_id":"EXACT_ITEM_ID","reason":"Recheck the updated prerequisite"}`.
+Use the 64-character ID returned by the read. A queued receipt means that
+the server recorded one request for a normal eligibility scan. It expires
+after 90 seconds. The worker must still confirm the exact observation,
+automation mode and local work lock. This operation cannot release a hold,
+replace an approval, reset a retry budget or replay a decision. Uncertain
+effects still require exact local reconciliation. Older installations can
+continue using `agent diagnose` without the recovery extension.
 
 When an ai-mode or explicitly invoked controller observes `login-required` or
 `credentials-rejected`, it sends a protected `authentication` message to the

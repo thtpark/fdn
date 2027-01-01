@@ -8,6 +8,7 @@ import (
 )
 
 func (s *Server) agentOperationRoutes() {
+	s.operationRecoveryRoutes()
 	body(s, "POST /v1/agents/{id}/restart", false, func(r *operationRequest, a domain.Agent, req domain.AgentRestartRequest) (domain.AgentOperation, error) {
 		if r.URL.RawQuery != "" {
 			return domain.AgentOperation{}, domain.Fail(domain.Invalid, "native agent restart accepts no query overrides")

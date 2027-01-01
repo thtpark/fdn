@@ -18,6 +18,23 @@ and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from
 source-bound software tests and has not been performed.
 
+## Optional operation recovery
+
+The `recovery.proto` extension is negotiated separately from the frozen base.
+The server retains one private snapshot and at most one pending recheck per
+agent in settings, scoped to the active identity generation. Each of at most
+32 items names one disposition by an opaque hash. A change to the retained
+attempt, basis or retry deadline invalidates the prior control. Worker
+timestamps order observations. Only fresh observations advance server receipt
+time. Duplicate delivery cannot extend the 90-second freshness interval.
+
+Only the authenticated subject reports its own observations. The subject and
+Founder may read them. A recheck requires current Founder authority, an
+eligible exact item and an active AI target. Authority, target revision,
+expiry and eligibility are checked again on delivery. The receipt records a
+request to scan. The worker retains all execution authority checks and the
+private journal. No SQL or base protocol migration is required.
+
 ## Internal contribution and delivery
 
 Read [IMPROVEMENT.md](IMPROVEMENT.md). Shipped SQL12 retains its immutable

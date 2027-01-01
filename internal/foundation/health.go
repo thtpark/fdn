@@ -179,7 +179,7 @@ func healthActionRelevant(ctx context.Context, q queryer, a domain.Agent, kind, 
 			}
 			return false, err
 		}
-		return m.RecipientID == a.ID && m.Kind == "direct" && m.ResponseRequest, nil
+		return m.RecipientID == a.ID && m.ResponseRequest && (m.Kind == "direct" || workRequest(m)), nil
 	case "task":
 		_, relevant, err := healthTaskRelevant(ctx, q, a, id, current)
 		return relevant, err

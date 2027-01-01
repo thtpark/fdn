@@ -48,6 +48,9 @@ func invocationPrompt(context []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if launch.CorrectionAttempt > 0 && !domain.CodingRun(launch.Phase) {
+		contract += "A previous reply was rejected before application. Return a fresh decision limited to the fields permitted by this phase. Omit unrelated optional fields. Never assume the rejected reply granted authority or completed work.\n"
+	}
 	if launch.Task != nil && launch.Task.Coordination != nil {
 		contract += "Task coordination keeps the outcome owner accountable through delegation. Check the actual outcome against the acceptance criteria. Escalation signals a need for attention and never grants approval, permission, or retry authority.\n"
 	}
@@ -112,6 +115,7 @@ type Status struct {
 }
 
 type Launch struct {
+	CorrectionAttempt     int                    `json:"correction_attempt,omitempty"`
 	CodingLimits          *CodingLimits          `json:"coding_limits,omitempty"`
 	Phase                 string                 `json:"phase"`
 	AgentID               string                 `json:"agent_id"`
@@ -179,6 +183,7 @@ type Engine struct {
 	responsibilityRetry    map[string]time.Time // accessed only while holding the worker slot
 	configMu               sync.RWMutex
 	statusWake             chan struct{}
+	workWake               chan struct{}
 	projectionMu           sync.Mutex
 	projection             domain.ActivitySummary
 	healthWake             chan struct{}
@@ -199,7 +204,7 @@ type Engine struct {
 
 func New(c config.Worker, path string, client *api.Client, state *local.State, executor provider.Executor) *Engine {
 	return &Engine{Config: c, ConfigPath: path, Client: client, State: state, Executor: executor, Log: slog.Default(), Now: time.Now,
-		statusWake: make(chan struct{}, 1), healthWake: make(chan struct{}, 1), controlWake: make(chan struct{}, 1), authorities: make(map[*authoritySubscription]struct{})}
+		workWake: make(chan struct{}, 1), statusWake: make(chan struct{}, 1), healthWake: make(chan struct{}, 1), controlWake: make(chan struct{}, 1), authorities: make(map[*authoritySubscription]struct{})}
 }
 
 func (e *Engine) currentConfig() (config.Worker, error) {
@@ -1014,7 +1019,7 @@ func (e *Engine) text(ctx context.Context, c config.Worker, launch Launch, manua
 	if err := e.phaseHealth(ctx, "preparing", &launch, "", 120, false); err != nil {
 		return local.Journal{}, err
 	}
-	autoRecoveredReason, err := e.checkTextResponseFence(ctx, c, launch)
+	autoRecoveredReason, err := e.checkTextResponseFence(ctx, c, &launch)
 	if err != nil {
 		return local.Journal{}, err
 	}
@@ -1102,7 +1107,7 @@ func (e *Engine) invokeText(ctx context.Context, c config.Worker, j *local.Journ
 	e.recordInvocationUsage(saveCtx, *j, len(prompt), reply, capturedUsage, err, invocationCtx.Err(), invokeDuration)
 	if err != nil {
 		if !checkCleanup(err) {
-			if invocationCtx.Err() == nil {
+			if invocationCtx.Err() == nil && launch.CorrectionAttempt == 0 {
 				if recovered, recErr := e.tryRecoverTextInvocation(invocationCtx, saveCtx, c, j, launch, path, prompt, initialTimeout, stallTimeout, maxTimeout, err); recovered {
 					return recErr
 				}

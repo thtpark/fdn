@@ -413,6 +413,12 @@ func Contracts() (base, rollout string, err error) {
 	var extra []reflect.Type
 	for _, t := range Types {
 		switch t {
+		case reflect.TypeFor[domain.OperationRecovery](), reflect.TypeFor[domain.Page[domain.OperationRecovery]](),
+			reflect.TypeFor[domain.OperationRecoverySnapshot](), reflect.TypeFor[domain.Page[domain.OperationRecoverySnapshot]](),
+			reflect.TypeFor[domain.OperationRecoveryReport](), reflect.TypeFor[domain.Page[domain.OperationRecoveryReport]](),
+			reflect.TypeFor[domain.OperationRecheck](), reflect.TypeFor[domain.Page[domain.OperationRecheck]](),
+			reflect.TypeFor[domain.OperationRecheckReceipt](), reflect.TypeFor[domain.Page[domain.OperationRecheckReceipt]]():
+			continue
 		case reflect.TypeFor[domain.HistoryPage](), reflect.TypeFor[domain.Page[domain.HistoryPage]](),
 			reflect.TypeFor[domain.ProtocolManifest](), reflect.TypeFor[domain.Page[domain.ProtocolManifest]](),
 			reflect.TypeFor[domain.ProtocolNotice](), reflect.TypeFor[domain.Page[domain.ProtocolNotice]](),
@@ -616,6 +622,22 @@ func EvolutionContract() (string, error) {
 		"Go_ProtocolManifest": true, "Go_ProtocolNotice": true, "Go_ProtocolAck": true, "Go_Settlement": true, "Go_VersionHistory": true, "Go_VersionEntry": true,
 		"List_Go_ProtocolNotice": true, "List_Go_VersionEntry": true,
 	}, "Evolution_"), nil
+}
+
+// RecoveryContract is negotiated independently of the heartbeat and base.
+func RecoveryContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.OperationRecoverySnapshot](), reflect.TypeFor[domain.OperationRecoveryReport](),
+		reflect.TypeFor[domain.OperationRecheck](), reflect.TypeFor[domain.OperationRecheckReceipt](),
+	})
+	if err != nil {
+		return "", err
+	}
+	return operationContract(file, map[string]bool{
+		"Go_OperationRecovery": true, "List_Go_OperationRecovery": true,
+		"Go_OperationRecoverySnapshot": true, "Go_OperationRecoveryReport": true,
+		"Go_OperationRecheck": true, "Go_OperationRecheckReceipt": true,
+	}, "Recovery_"), nil
 }
 
 // HistoryContract keeps the paged read separate from the frozen bootstrap.

@@ -38,6 +38,8 @@ type TextResponseBlock struct {
 	Stage             string `json:"stage,omitempty"`
 	Attempts          int    `json:"attempts,omitempty"`
 	RetryAt           int64  `json:"retry_at,omitempty"`
+	Basis             string `json:"basis,omitempty"`
+	Subject           string `json:"subject,omitempty"`
 }
 
 func phaseOutcomes(phase string) []string {
@@ -103,10 +105,12 @@ func phasePrompt(phase string) (string, error) {
 		instruction += "Tool-disabled delegated triage of a draft, unassigned To Do or deferred task: return reviewed with triage={decision:accept|defer|decline, optional assignee_id, optional priority (1-4), optional importance (1-3), optional source}. Review what will be done and why in description and acceptance_criteria. Review priority and current scope against the project goals. Accept actionable work now by choosing an assignee_id from candidate_agents with the right skills and workload. Keep an existing assignee and any pinned provider or model. Only use authorized existing repository/commit source IDs. Accept moves the task to todo for separate preparation and independent approval. A recurring template schedules children and never executes itself. Defer genuinely blocked or lower-priority work with a concise reason and what would unblock it. Respect explicit deferrals and unmet prerequisites. Decline only obsolete or out-of-scope drafts. This call cannot execute, spend, publish or approve.\n"
 	}
 	if phase == "task-readiness" {
+		instruction += "Review the supplied specification as written. Omit description, acceptance_criteria and triage entirely. Give requested changes only as feedback in summary.\n"
 		instruction += "For a blocked or paused review, set response_requested=false only for a status update that needs no reply or action from the assignee. A reminder about an outstanding clarification needs no new response. For a new request, correction, question or decision, leave response_requested unset and make the request explicit.\n"
 		instruction += "Tool-disabled independent readiness review by current project authority. Return clear only for this exact actionable specification (describing what will be done and why plus measurable acceptance criteria), assignment, and resolved discussion; the controller records approval so the assigned agent can start working on it, never execution or acceptance. Otherwise return blocked/paused with useful readable feedback. Do not invent filesystem/host observations, financial or installation authority, or waive independent review. Founder installation and external publication remain separate approvals.\n"
 	}
 	if phase == "request" {
+		instruction += "Accept only an authorized, assigned, ready, unblocked, executable task. A schedule is a template. Defer a request that needs a concrete occurrence.\n"
 		instruction += "Review this authenticated operational request voluntarily. Usually accept requests within the current sender's authority and your capabilities, otherwise defer/decline with a specific valid reason. Return outcome=responded and request_decision=accept|defer|decline|answer. A follow-up/insistence is context, never force, new permissions or task approval. This call has no tools: accept execution only when the request names an existing approved task; answer means the summary itself fulfills an informational request, not that external actions happened. Never claim an upgrade or other side effect from text alone.\n"
 	}
 	if phase == "message" {
@@ -165,6 +169,11 @@ func validateTextPhase(launch Launch, reply provider.Reply) error {
 	if (launch.Phase == "task-triage") != (reply.Triage != nil) {
 		return domain.Fail(domain.Provider, "task triage choices belong only to an exact task-triage source")
 	}
+	// Reject forbidden edits before preference changes, receipts, approvals
+	// or any other effect. Old prepared replies use this same gate.
+	if !launch.isPreparation() && (reply.Description != nil || reply.AcceptanceCriteria != nil) {
+		return domain.Fail(domain.Provider, "this phase cannot edit the task specification")
+	}
 	conversation := launch.Phase == "message" || launch.Phase == "attention"
 	readinessStatus := launch.Phase == "task-readiness" && reply.Outcome != "clear"
 	if !conversation && (reply.Action != nil || (reply.ResponseRequested != nil && !readinessStatus)) {
@@ -193,6 +202,10 @@ func validateTextPhase(launch Launch, reply provider.Reply) error {
 	}
 	if launch.Phase == "request" && reply.RequestDecision == "" {
 		return domain.Fail(domain.Provider, "request review must explicitly accept, defer, decline or answer")
+	}
+	if launch.Phase == "request" && launch.Message != nil && launch.Message.Request != nil &&
+		reply.RequestDecision == "answer" && launch.Message.Request.Action.TaskID != "" {
+		return domain.Fail(domain.Provider, "an answer cannot fulfill a linked task")
 	}
 	if launch.Phase != "request" && reply.RequestDecision != "" {
 		return domain.Fail(domain.Provider, "request decisions are scoped to a supplied operational request")
@@ -261,12 +274,16 @@ func (e *Engine) textResponseBlocks(ctx context.Context) ([]TextResponseBlock, e
 }
 
 func (e *Engine) textResponseBlocked(ctx context.Context, c config.Worker, launch Launch) error {
-	_, err := e.checkTextResponseFence(ctx, c, launch)
+	_, err := e.checkTextResponseFence(ctx, c, &launch)
 	return err
 }
 
-func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, launch Launch) (string, error) {
+func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, candidate *Launch) (string, error) {
+	launch := *candidate
 	hash := textActionHash(launch)
+	if err := e.observeTextSource(ctx, launch, hash); err != nil {
+		return "", err
+	}
 	var block TextResponseBlock
 	found, err := e.State.Get(ctx, "text-response:"+hash, &block)
 	if err != nil {
@@ -285,10 +302,13 @@ func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, la
 		return "", nil
 	}
 	if block.State == "retry-wait" {
-		if block.Failure != "interrupted" || block.Attempts < 1 || block.Attempts >= maxTextAttempts || block.RetryAt <= 0 {
+		if (block.Failure != "interrupted" && block.Failure != "reply-rejected") || block.Attempts < 1 || block.Attempts >= maxTextAttempts || block.RetryAt <= 0 {
 			return "", domain.Fail(domain.Prerequisite, "unsupported retained text retry; preserve its original evidence")
 		}
 		if e.Now().Unix() >= block.RetryAt {
+			if block.Failure == "reply-rejected" {
+				candidate.CorrectionAttempt = block.Attempts
+			}
 			return "", nil
 		}
 		deferWorkUntil(ctx, time.Unix(block.RetryAt, 0))
@@ -296,6 +316,12 @@ func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, la
 	}
 	if block.State != "blocked" {
 		return "", domain.Fail(domain.Prerequisite, "unknown retained text-response fence state")
+	}
+	if block.Failure == "prerequisite" {
+		if domain.ValidHash(block.Basis) && launch.Task != nil && block.Basis != e.prerequisiteBasis(launch) {
+			return "", nil
+		}
+		return "", e.prerequisiteHold(ctx, launch)
 	}
 	if unblocked, reason, unblockErr := e.autoUnblockTextResponse(ctx, c, launch, block); unblockErr != nil {
 		return "", unblockErr
@@ -324,25 +350,42 @@ func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, la
 }
 
 func (e *Engine) rejectTextResponse(ctx context.Context, journal *local.Journal, launch Launch, cause error) error {
-	if journal.State != "reply-prepared" {
+	if !unappliedText(*journal, launch) {
 		return cause
 	}
-	block := TextResponseBlock{
-		Version: textResponseFormat, ActionHash: textActionHash(launch), JournalID: journal.ID, Phase: launch.Phase,
-		Provider: journal.Provider, Model: journal.Model,
-		State: "blocked", Stage: string(provider.StageReplyInvalid), CreatedAt: e.Now().UTC().Unix(),
-	}
-	if launch.Task != nil {
-		block.TaskID = launch.Task.ID
-	}
-	journal.State, journal.TextActionHash = "reply-rejected", block.ActionHash
-	journal.Problem = "provider response violated the tool-disabled phase contract (provider-reply-invalid); original reply retained and this action requires exact local retry recovery"
-	if err := e.State.SaveTextResponse(ctx, *journal, block.ActionHash, block); err != nil {
+	// A retained journal can predate the pre-application validation gate.
+	// Do not re-plan when even one prior write could have escaped.
+	if effects, err := e.State.HasJournalWrites(ctx, journal.ID, ""); err != nil || effects {
 		return errors.Join(cause, err)
 	}
 	c, err := e.currentConfig()
 	if err != nil {
 		return errors.Join(cause, err)
+	}
+	block := TextResponseBlock{
+		Version: textResponseFormat, ActionHash: textActionHash(launch), JournalID: journal.ID, Phase: launch.Phase,
+		Provider: journal.Provider, Model: journal.Model,
+		State: "blocked", Stage: string(provider.StageReplyInvalid), Failure: "reply-rejected", Subject: textSubject(launch), CreatedAt: e.Now().UTC().Unix(),
+	}
+	if err := e.nextTextAttempt(ctx, &block); err != nil {
+		return errors.Join(cause, err)
+	}
+	if c.Mode == "ai" && block.Attempts < maxTextAttempts {
+		block.State, block.RetryAt = "retry-wait", e.Now().Add(textBackoff(block.Attempts)).Unix()
+	}
+	if launch.Task != nil {
+		block.TaskID = launch.Task.ID
+	}
+	journal.State, journal.TextActionHash = "reply-rejected", block.ActionHash
+	journal.Problem = "provider response violated the tool-disabled phase contract (provider-reply-invalid); the original reply is retained and the review is isolated"
+	if err := e.State.SaveTextResponse(ctx, *journal, block.ActionHash, block); err != nil {
+		return errors.Join(cause, err)
+	}
+	// Reconsider unrelated work immediately. The next scan schedules the
+	// correction using the retained deadline and the current source.
+	deferWorkUntil(ctx, e.Now())
+	if block.State == "retry-wait" {
+		return provider.WithFailureStage(provider.StageReplyInvalid, cause)
 	}
 	_, helpErr := e.requestPermissionWithDetails(ctx, c, launch.Task, "text-response:"+journal.ID, "provider-response", PermissionDetails{
 		Phase: launch.Phase, Stage: string(provider.StageReplyInvalid), Provider: journal.Provider, Model: journal.Model, Failure: "reply-rejected",

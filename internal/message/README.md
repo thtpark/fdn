@@ -33,6 +33,17 @@ An adapter must allowlist each `Operation`, bind its exact input/output types,
 validate its narrow `Target`/`Query`, and apply current application authority.
 Correlation IDs are connection-local and unrelated to durable operation IDs.
 
+## Recovery observations
+
+`recovery.proto` defines a separate offer for
+`query.agents.by_id.recovery.v1`, `command.agents.by_id.recovery.v1` and
+`command.agents.by_id.recheck.v1`. A client must negotiate all three before
+using this extension. Reports carry bounded summaries and optional wake
+acknowledgements. A recheck names an exact observation and returns a queued
+receipt. No provider replies, credentials, executable instructions or
+authorization to repeat effects cross this boundary. Existing heartbeat,
+diagnostic and named profile contracts are unchanged.
+
 ## Upgrade rollout compatibility
 
 The v0.3.90 base contract stays byte-identical so an existing receiver can

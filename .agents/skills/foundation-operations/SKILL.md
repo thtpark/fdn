@@ -159,18 +159,18 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    that names a missing or ineligible referenced task is `reply-rejected` before
    the action starts. A task ID mentioned in an older chat message can fall
    outside the four references loaded for the request. Check the current request,
-   its quoted parent and the newest context first. Inspect the rejection
-   in `work status` `text_response_blocks` and a protected `provider-response`
-   notice. Scope/acceptance/preflight require clear/blocked/paused, not reviewed.
-   The exact semantic action stays fenced without blocking unrelated inbox work;
-   polling, restart and a new work-run operation never authorize another model
-   call. Exact native journal recovery can authorize a fresh text review after
-   stopped-process confirmation. Never coerce the retained reply or clear an
-   uncertain/possibly applied decision under this rule. From 0.3.30, settled
-   unapplied tool-disabled interruptions use source-scoped `text-failed` and
-   at most three total transient attempts (5/10-second backoff). Inspect attempts
-   and retry_at in text_response_blocks; do not renew exhausted budgets or
-   convert old uncertain journals. From 0.3.73, settled tool-disabled execution/
+   its quoted parent and the newest context first. Inspect `work status`
+   `text_response_blocks` for attempts and retry deadlines. In AI mode, safe
+   corrections and transient planning failures share three total attempts
+   per source with 5/10-second backoff. Unrelated work can proceed. Permanent
+   or exhausted failures send a protected `provider-response` notice.
+   Scope, acceptance and preflight require clear, blocked or paused.
+   Founder or self can inspect `agent recovery AGENT_ID` where supported.
+   Founder can request an offered [recheck](../../../COMMANDS.md#inspect-an-isolated-operation)
+   of current conditions. Preserve approvals, pauses and retry budgets.
+   Exact native journal recovery can authorize a fresh text review after
+   stopped-process confirmation. Never coerce a retained reply or clear
+   a decision that may have taken effect. From 0.3.73, settled tool-disabled execution/
    protocol errors attempt bounded local fallback (verified managed binary over a
    broken `provider_paths` wrapper, provider-default model when an unpinned
    `--model` fails, or another installed authenticated local provider) and notify

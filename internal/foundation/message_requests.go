@@ -78,6 +78,15 @@ func (s *Store) prepareMessageAction(ctx context.Context, tx *sql.Tx, sender dom
 		if task.ProjectID != action.ProjectID || task.AssigneeID != req.RecipientID || task.ArchivedAt != 0 {
 			return nil, false, domain.Fail(domain.Denied, "work request must name the target's current unarchived task and project")
 		}
+		if task.Repetitive {
+			return nil, false, domain.Fail(domain.Invalid, "a recurring schedule cannot execute. Request its pending occurrence or send an informational message")
+		}
+		if task.Status.Terminal() {
+			return nil, false, domain.Fail(domain.Invalid, "a closed task cannot accept execution. Select a pending task")
+		}
+		if err := s.checkRequestTask(ctx, tx, task); err != nil {
+			return nil, false, err
+		}
 		state.SpecGeneration, state.ResultGeneration = task.SpecGeneration, task.ResultGeneration
 	}
 	if action.Kind == "upgrade" {
@@ -118,7 +127,41 @@ func (s *Store) prepareMessageAction(ctx context.Context, tx *sql.Tx, sender dom
 	return state, system, nil
 }
 
-func (s *Store) messageActionCurrent(ctx context.Context, tx *sql.Tx, m domain.Message, next string) error {
+// Use the same server-owned gate at delivery and acceptance. Only the
+// recipient can decide a legacy request, including a deferral or refusal.
+func (s *Store) checkRequestTask(ctx context.Context, tx queryer, task domain.Task) error {
+	if task.Repetitive {
+		return domain.Fail(domain.Prerequisite, "a recurring schedule cannot execute. Defer or decline this request and use an eligible occurrence")
+	}
+	if task.Status != domain.Todo || task.ActiveRun != nil || task.Waiting != nil || task.NextAttemptAt > s.timestamp() ||
+		task.UnsafeRetry && task.RetryApproval == nil {
+		return domain.Fail(domain.Prerequisite, "work request requires an idle TODO task with no current holds")
+	}
+	project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
+	if err != nil {
+		return err
+	}
+	approved, err := s.validApproval(ctx, tx, project, task, task.Readiness, false)
+	if err != nil {
+		return err
+	}
+	if !approved {
+		return domain.Fail(domain.Prerequisite, "work request requires current task readiness approval")
+	}
+	if err := requireDependencies(ctx, tx, task); err != nil {
+		return err
+	}
+	open, err := hasOpenQuestions(ctx, tx, task)
+	if err != nil {
+		return err
+	}
+	if open {
+		return domain.Fail(domain.Prerequisite, "resolve open questions on the linked task before requesting execution")
+	}
+	return nil
+}
+
+func (s *Store) messageActionCurrent(ctx context.Context, tx queryer, m domain.Message, next string) error {
 	if m.Request == nil {
 		return domain.Fail(domain.Invalid, "message has no operational request")
 	}
@@ -133,8 +176,10 @@ func (s *Store) messageActionCurrent(ctx context.Context, tx *sql.Tx, m domain.M
 	if !active || generation != m.Request.SenderGeneration {
 		return domain.Fail(domain.Denied, "request issuer identity generation changed")
 	}
-	instance, err := identityInstance(ctx, tx)
-	if err != nil {
+	// Requests already bind an initialized instance. Reading their eligibility
+	// from diagnostics must never mint one.
+	var instance string
+	if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='instance_id'").Scan(&instance); err != nil {
 		return err
 	}
 	if m.RecipientID != instance {
@@ -172,17 +217,7 @@ func (s *Store) messageActionCurrent(ctx context.Context, tx *sql.Tx, m domain.M
 			return domain.Fail(domain.Conflict, "request task assignment, specification or archive state changed")
 		}
 		if next == "accepted" {
-			project, err := get[domain.Project](ctx, tx, "projects", task.ProjectID)
-			if err != nil {
-				return err
-			}
-			approved, err := s.validApproval(ctx, tx, project, task, task.Readiness, false)
-			if err != nil {
-				return err
-			}
-			if !approved || task.Status != domain.Todo || task.Repetitive || task.ActiveRun != nil || task.Waiting != nil {
-				return domain.Fail(domain.Prerequisite, "accepting task execution requires current readiness, assignment and resolved blockers")
-			}
+			return s.checkRequestTask(ctx, tx, task)
 		}
 		if next == "executing" && (task.ActiveRun == nil || task.ActiveRun.Kind == domain.VerificationRun ||
 			task.ActiveRun.AgentID != m.RecipientID || task.ActiveRun.SpecGeneration != m.Request.SpecGeneration || task.ActiveRun.StopRequested) {

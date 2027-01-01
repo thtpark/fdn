@@ -1704,6 +1704,43 @@ If Foundation itself is down, its watchdog cannot guarantee detection/delivery.
 Keep native service/process and outside control-plane monitoring; no successful
 local diagnostic or fixture result is live Agent1/deployment qualification.
 
+### Supervise queues independently of worker heartbeats
+
+Foundation checks for outstanding work decisions, due standing assignments
+and ready tasks on each server health sweep. A `work-stalled` incident uses
+server time from the first observation of waiting work. The clock resets on
+a completed action or a changed queue target. Repeated attempts, phase updates
+and output from a provider do not count as completion. Manual pauses, live
+invocations, active sessions and safety holds keep their own monitoring rules.
+
+The default thresholds need no configuration change. To customize them after
+the server upgrade, add this optional object to the server configuration.
+Set all three values in increasing order, in positive seconds from the same
+observation. The service reads them at startup.
+
+```json
+{
+  "work_supervision": {
+    "investigate_after_seconds": 300,
+    "notify_after_seconds": 600,
+    "escalate_after_seconds": 1200
+  }
+}
+```
+
+At five minutes the server records a diagnostic. At ten minutes it checks
+independent delegate coverage and privately notifies an available delegate
+when authorized. If the queue still has no progress at twenty minutes, it
+escalates to another eligible delegate or the active Founder. A blocked,
+paused, busy or unobserved delegate cannot receive this notice. Each
+notice is recorded with the observation so restarting the service cannot
+repeat it. These observations grant no approval, retry or reassignment.
+
+Send task execution requests only for eligible individual tasks. For a
+recurring schedule, select the current occurrence. The server checks readiness,
+assignment and blockers both before delivery and when the recipient accepts.
+The recipient can still defer or decline an older ineligible request.
+
 ### Phase-invalid task reviews and independent inbox progress
 
 A provider can finish a tool-disabled scope review yet return the wrong outcome
@@ -1711,8 +1748,10 @@ A provider can finish a tool-disabled scope review yet return the wrong outcome
 `clear`/`blocked`/`paused`). This is a response-contract failure, not sign-out or
 proof that execution occurred. The controller preserves the original response
 and exposes its `reply-rejected` journal in `work status` `text_response_blocks`.
-It sends a protected `provider-response` notice and fences that semantic action
-without indefinitely replaying it or blocking unrelated requested replies.
+In AI mode an unapplied tool-disabled review can receive two bounded
+corrections within the existing three-attempt planning budget. A permanent
+or exhausted failure sends a protected `provider-response` notice. Other
+eligible work can continue while this operation waits.
 
 Inspect the exact private journal reference and current work. Only after native
 confirmation that its owned processes stopped, an authorized operator can use

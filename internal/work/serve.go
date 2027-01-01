@@ -38,7 +38,9 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 		e.feedRunning = false
 		e.authorityMu.Unlock()
 	}()
-	wake := make(chan struct{}, 1)
+	wake := e.workWake
+	monitorDone := make(chan struct{})
+	go func() { defer close(monitorDone); e.monitorRecovery(ctx) }()
 	ready := make(chan struct{})
 	watchDone, heartbeatDone, environmentDone, localDone := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() { defer close(watchDone); e.watch(ctx, wake, ready, sessions) }()
@@ -64,6 +66,7 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 		<-heartbeatDone
 		<-environmentDone
 		<-localDone
+		<-monitorDone
 		if operationDone != nil {
 			<-operationDone
 		}

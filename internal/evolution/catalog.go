@@ -27,7 +27,14 @@ var profileV1 = strings.Fields(`
     query.history query.version-history
 `)
 
-func Supports(base string) bool { return slices.Contains(profileV1, base) }
+// Recovery operations are optional. Never add them to an existing named profile.
+const RecoveryOffer = "query.agents.by_id.recovery.v1,command.agents.by_id.recovery.v1,command.agents.by_id.recheck.v1"
+
+var recoveryOps = strings.Split(RecoveryOffer, ",")
+
+func Supports(base string) bool {
+	return slices.Contains(profileV1, base) || slices.Contains(recoveryOps, base+".v1")
+}
 
 // Life cycles remain in the catalog after retirement so clients that slept
 // through an announcement still get its migration instructions. Only the

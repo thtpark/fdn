@@ -119,6 +119,9 @@ func (e *Engine) scanMessages(ctx context.Context, c config.Worker, urgent, manu
 						return false, err
 					}
 					task = &value
+					if handled, err := e.deferInvalidRequest(ctx, message, value); handled || err != nil {
+						return handled, err
+					}
 				}
 				launch, err := e.launch(ctx, "request", task)
 				if err != nil {

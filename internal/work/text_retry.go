@@ -12,44 +12,62 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 )
 
-const maxTextAttempts = 3
+const maxTextAttempts = domain.MaxPlanningAttempts
+
+func textBackoff(failures int) time.Duration {
+	return (5 * time.Second) << min(max(failures-1, 0), 5)
+}
+
+// Share the same budget across malformed replies and interrupted calls.
+// Alternating failure kinds or restarting must not buy another attempt.
+func (e *Engine) nextTextAttempt(ctx context.Context, block *TextResponseBlock) error {
+	var previous TextResponseBlock
+	found, err := e.State.Get(ctx, "text-response:"+block.ActionHash, &previous)
+	if err != nil {
+		return err
+	}
+	block.Attempts = 1
+	if found {
+		if previous.Version != textResponseFormat || previous.ActionHash != block.ActionHash || !domain.ValidOperation(previous.JournalID) {
+			return domain.Fail(domain.Prerequisite, "retained text retry does not match the exact source")
+		}
+		if previous.State == "retry-wait" {
+			block.Attempts += previous.Attempts
+			block.CreatedAt = previous.CreatedAt
+			block.AutoRecoveredBy = previous.AutoRecoveredBy
+		}
+		if previous.State == "retry-authorized" {
+			block.AutoRecoveredBy = previous.AutoRecoveredBy
+		}
+	}
+	return nil
+}
 
 func (e *Engine) settleTextFailure(saveCtx, scheduling context.Context, c config.Worker, journal *local.Journal, launch Launch, path string, cause error) error {
 	hash := textActionHash(launch)
-	var previous TextResponseBlock
-	found, err := e.State.Get(saveCtx, "text-response:"+hash, &previous)
-	if err != nil {
-		return errors.Join(cause, err)
-	}
-	attempts := 1
-	carriedAutoRecovery := ""
-	if found {
-		if previous.Version != textResponseFormat || previous.ActionHash != hash || !domain.ValidOperation(previous.JournalID) {
-			return errors.Join(cause, domain.Fail(domain.Prerequisite, "retained text retry does not match the exact source"))
-		}
-		if previous.State == "retry-wait" {
-			attempts += previous.Attempts
-		}
-		if previous.State == "retry-authorized" {
-			carriedAutoRecovery = previous.AutoRecoveredBy
-		}
-	}
 	stage := provider.ProviderFailureStage(cause)
 	block := TextResponseBlock{
 		Version: textResponseFormat, ActionHash: hash, JournalID: journal.ID,
 		Phase: launch.Phase, Provider: journal.Provider, Model: journal.Model,
 		ProviderSignature: e.fullTextProviderSignature(saveCtx, c, launch, journal.Provider, path, journal.ProviderVersion, journal.Model),
-		AutoRecoveredBy:   carriedAutoRecovery,
-		State:             "blocked", CreatedAt: e.Now().UTC().Unix(), Failure: "interrupted", Stage: string(stage), Attempts: attempts,
+		State:             "blocked", CreatedAt: e.Now().UTC().Unix(), Failure: "interrupted", Stage: string(stage), Subject: textSubject(launch),
 	}
+	if err := e.nextTextAttempt(saveCtx, &block); err != nil {
+		return errors.Join(cause, err)
+	}
+	attempts := block.Attempts
 	if launch.Task != nil {
 		block.TaskID = launch.Task.ID
 	}
 	transient := !errors.Is(cause, errRuntimeReset) &&
 		(errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) || domain.AsFault(cause).Code == domain.Unavailable)
+	if stage == provider.StageReplyInvalid && !errors.Is(cause, errRuntimeReset) {
+		block.Failure = "reply-rejected"
+		transient = c.Mode == "ai"
+	}
 	if transient && attempts < maxTextAttempts {
 		block.State = "retry-wait"
-		block.RetryAt = e.Now().Add(time.Duration(5*attempts) * time.Second).Unix()
+		block.RetryAt = e.Now().Add(textBackoff(attempts)).Unix()
 	}
 	journal.State, journal.TextActionHash = "text-failed", hash
 	if stage != "" {
@@ -72,7 +90,7 @@ func (e *Engine) settleTextFailure(saveCtx, scheduling context.Context, c config
 		deferWorkUntil(scheduling, time.Unix(block.RetryAt, 0))
 	} else {
 		_, helpErr = e.requestPermissionWithDetails(saveCtx, c, launch.Task, "text-response:"+journal.ID, "provider-response", PermissionDetails{
-			Phase: launch.Phase, Stage: string(stage), Provider: journal.Provider, Model: journal.Model, Failure: "interrupted",
+			Phase: launch.Phase, Stage: string(stage), Provider: journal.Provider, Model: journal.Model, Failure: block.Failure,
 		})
 		e.postRoomTextFailureNotice(saveCtx, launch, *journal, string(stage), false)
 	}
@@ -91,7 +109,7 @@ func (e *Engine) resolveTextRetry(ctx context.Context, launch Launch) error {
 	if err != nil || !found {
 		return err
 	}
-	if block.Failure != "interrupted" {
+	if block.Failure != "interrupted" && block.Failure != "reply-rejected" && block.Failure != "prerequisite" {
 		return nil
 	}
 	if block.Version != textResponseFormat || block.ActionHash != hash || !domain.ValidOperation(block.JournalID) {

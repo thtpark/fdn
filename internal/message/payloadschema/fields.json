@@ -3635,6 +3635,124 @@
       "name": "target_id"
     }
   },
+  "OperationRecheck": {
+    "ExpectedRevision": {
+      "id": 2,
+      "name": "expected_revision"
+    },
+    "OperationID": {
+      "id": 1,
+      "name": "operation_id"
+    },
+    "Reason": {
+      "id": 4,
+      "name": "reason"
+    },
+    "RecoveryID": {
+      "id": 3,
+      "name": "recovery_id"
+    }
+  },
+  "OperationRecheckReceipt": {
+    "AgentID": {
+      "id": 1,
+      "name": "agent_id"
+    },
+    "RecoveryID": {
+      "id": 2,
+      "name": "recovery_id"
+    },
+    "RequestID": {
+      "id": 4,
+      "name": "request_id"
+    },
+    "State": {
+      "id": 3,
+      "name": "state"
+    }
+  },
+  "OperationRecovery": {
+    "Attempts": {
+      "id": 9,
+      "name": "attempts"
+    },
+    "BlockedSinceAt": {
+      "id": 7,
+      "name": "blocked_since_at"
+    },
+    "CanRecheck": {
+      "id": 11,
+      "name": "can_recheck"
+    },
+    "ID": {
+      "id": 1,
+      "name": "id"
+    },
+    "NextAction": {
+      "id": 5,
+      "name": "next_action"
+    },
+    "NextRetryAt": {
+      "id": 8,
+      "name": "next_retry_at"
+    },
+    "Phase": {
+      "id": 2,
+      "name": "phase"
+    },
+    "Reason": {
+      "id": 4,
+      "name": "reason"
+    },
+    "State": {
+      "id": 3,
+      "name": "state"
+    },
+    "TaskID": {
+      "id": 6,
+      "name": "task_id"
+    },
+    "WaitingCount": {
+      "id": 10,
+      "name": "waiting_count"
+    }
+  },
+  "OperationRecoveryReport": {
+    "AcknowledgedID": {
+      "id": 3,
+      "name": "acknowledged_id"
+    },
+    "Items": {
+      "id": 2,
+      "name": "items"
+    },
+    "ObservedAt": {
+      "id": 1,
+      "name": "observed_at"
+    }
+  },
+  "OperationRecoverySnapshot": {
+    "AgentID": {
+      "id": 1,
+      "name": "agent_id"
+    },
+    "Items": {
+      "id": 5,
+      "name": "items"
+    },
+    "ObservedAt": {
+      "id": 2,
+      "name": "observed_at"
+    },
+    "ReceivedAt": {
+      "id": 3,
+      "name": "received_at"
+    },
+    "Stale": {
+      "id": 4,
+      "name": "stale"
+    }
+  },
   "OwnerCertificate": {
     "Certificate": {
       "id": 1,
