@@ -27,8 +27,8 @@ func validateContent(t domain.Task, requireSpec bool) error {
 			return err
 		}
 	}
-	if t.Priority < 1 || t.Priority > 4 || t.Importance < 1 || t.Importance > 3 {
-		return domain.Fail(domain.Invalid, "priority must be 1-4 and importance 1-3")
+	if !domain.PriorityRank(t.Priority).Valid() || t.Importance < 1 || t.Importance > 3 {
+		return domain.Fail(domain.Invalid, "priority rank must be 1-4 (4 is P1) and importance 1-3")
 	}
 	if err := domain.ValidateProviderModel(t.Provider, t.Model); err != nil {
 		return err
@@ -114,7 +114,7 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			return domain.Task{}, domain.Fail(domain.Denied, "enabling skip_verification requires current project authority")
 		}
 		if req.Priority == 0 {
-			req.Priority = 2
+			req.Priority = domain.DefaultTaskRank
 		}
 		if req.Importance == 0 {
 			req.Importance = 2

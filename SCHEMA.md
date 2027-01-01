@@ -1719,8 +1719,20 @@ Use stable, specific titles and link existing work when known.
 
 ## Tasks and execution
 
-Ordinary fields are title, description, acceptance criteria, priority 1-4 and
-importance 1-3. Defaults are 2/2. Project/creator/parent identity is not freely
+Ordinary fields are title, description, acceptance criteria, priority P1–P4 and
+importance 1–3. P1 runs first among eligible tasks in a queue. Within a
+priority, higher importance still wins. Defaults are P3 and importance 2.
+
+The existing `priority` field is a scheduling rank. P1, P2, P3 and P4
+correspond to 4, 3, 2 and 1 respectively. Apply this conversion only at
+presentation and input boundaries. The server, old clients and new clients
+can coexist without rewriting any task or incrementing a revision.
+SQLite columns, task JSON, protobuf fields, history, offline journals,
+approvals and operation receipts keep their prior representation. This also
+preserves task order on rollback. New recurring occurrences inherit the
+parent's current rank. Existing occurrences retain their own rank.
+
+Project/creator/parent identity is not freely
 editable. `repetitive` parents are non-executable: marker-only parents without
 `recurrence` stay inert, while configured recurring parents let the assigned
 worker generate one deterministic ordinary child per eligible `parent_id +

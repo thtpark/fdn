@@ -150,8 +150,8 @@ func (r Reply) Validate() error {
 				}
 			}
 		}
-		if r.Triage.Priority != 0 && (r.Triage.Priority < 1 || r.Triage.Priority > 4) {
-			return domain.Fail(domain.Provider, "triage priority must be 1-4")
+		if r.Triage.Priority != 0 && !r.Triage.Priority.Valid() {
+			return domain.Fail(domain.Provider, "triage priority must be P1 (highest) through P4 (lowest)")
 		}
 		if r.Triage.Importance != 0 && (r.Triage.Importance < 1 || r.Triage.Importance > 3) {
 			return domain.Fail(domain.Provider, "triage importance must be 1-3")

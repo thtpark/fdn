@@ -118,7 +118,7 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	t.ManagementKey, t.ManagementSubject = req.ManagementKey, req.ManagementSubject
 	t.ProjectID, t.CreatedBy, t.AssigneeID = p.ID, a.ID, a.ID
 	t.CreatedAt, t.SpecGeneration, t.Status = s.timestamp(), 1, domain.Todo
-	t.Priority, t.Importance = 3, 2
+	t.Priority, t.Importance = domain.RankP2, 2
 	t.Policy.RequiredActors = []string{}
 	t.RetryPolicy = domain.RetryPolicy{MaxRetries: 0, BackoffSeconds: 30}
 	t.SkipVerification = new(true)
