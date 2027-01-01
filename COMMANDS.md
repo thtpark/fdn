@@ -1376,6 +1376,99 @@ process arguments, credentials, transcripts or workspace paths. The private
 identity proxy narrowly forwards the exact control routes; it does not grant
 authority or forward caller-supplied identity headers.
 
+## Completion modes and assistance
+
+A Founder or current project delegate can set the completion mode on an
+individual project task. Choose it independently of priority. Existing tasks
+use **Collaborative**. They keep their current assignment, owner and urgency.
+
+| Mode | Who carries the outcome |
+| --- | --- |
+| `collaborative` | The project uses normal assignments and handoffs. |
+| `finish-it` | The assignee owns the outcome through acceptance and asks the delegate to coordinate missing capabilities. |
+| `review-only` | The assignee assesses supplied material without a tool session or workspace and returns evidence. Independent acceptance still follows the task policy. |
+
+For a new task, add `"completion_mode":"finish-it"` and
+`"coordination":{"owner_id":"agent_owner"}` to the ordinary create input.
+To change an existing task, use `agent-cli task change TASK_ID --input FILE`.
+Replace all example IDs and revisions with current values.
+
+```json
+{
+  "kind": "completion-mode",
+  "completion_mode": "finish-it",
+  "agent_id": "agent_owner",
+  "expected_revision": 8,
+  "reason": "Carry this outcome through acceptance."
+}
+```
+
+Omitting `agent_id` keeps the current assignee. Only Finish it accepts that
+field. Switching modes requires a fresh approval and clarity review. Resolve
+active runs, pending verification, assistance, build assignments and retry
+holds first. Individual occurrences are eligible. Templates, standalone
+Adhoc records, fixed management inspections and support children use their
+existing workflow. Review only cannot require a writable contribution or build.
+
+### Request assistance
+
+The owner can yield during execution at a safe checkpoint. This releases
+the work slot and retains the outcome. Outside a run, the owner or project
+lead can use the following task change.
+
+```json
+{
+  "kind": "request-support",
+  "expected_revision": 12,
+  "reason": "An independent measurement is needed.",
+  "support_request": {
+    "capability": "Calibration",
+    "outcome": "Confirm the reference reading",
+    "acceptance_criteria": "Record the measurement, units and uncertainty."
+  }
+}
+```
+
+Read `support_requests` on the parent for status, assigned helper, escalations,
+priority and accepted evidence. Open `task show SUPPORT_TASK_ID` for the
+full result. The child carries `support_for`. Use
+`task list --depends-on SUPPORT_TASK_ID` to find tasks waiting on that helper.
+Pending help appears in `pending_dependencies`. Accepted help makes the owner
+eligible to continue once the remaining prerequisites and approvals are
+satisfied. A stopped or cancelled request never counts as acceptance.
+
+### Schedule supporting work
+
+Project leadership can configure capability pools with
+`agent-cli project change PROJECT_ID --input FILE`. This revision-checked
+operation replaces all routes. Read the project first and retain other pools.
+Send an empty array to clear them.
+
+```json
+{
+  "expected_revision": 4,
+  "reason": "Route routine measurements to an available qualified worker.",
+  "support_routes": [
+    {"capability": "Calibration", "agent_ids": ["agent_a", "agent_b"], "automatic": true}
+  ]
+}
+```
+
+An automatic route prefers a free slot, then the smallest queue at the
+request's priority or higher, then the order in the pool. The parent owner
+is excluded. An unavailable helper may be replaced before starting, with
+fresh approval. A manual assignment, a running job, a hold or prior work
+requires delegate attention. If no route exists, the delegate must identify
+a qualified helper. A route grants no access to resources or credentials.
+
+Use the normal assignment and approval actions on the child. Its priority
+follows the parent until a delegate explicitly edits that priority. Use
+`{"kind":"inherit-priority","reason":"Follow the parent again."}` on the child
+to restore inheritance. Leadership can use `dismiss-support` with
+`support_task_id` and a reason on the parent to retire an obsolete request.
+An unfinished, inactive request is cancelled and its record remains available.
+Resolve uncertain effects and active verification first.
+
 ## Task coordination
 
 Use the task's acceptance criteria to define the outcome. Assign an owner to

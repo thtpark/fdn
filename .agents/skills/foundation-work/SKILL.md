@@ -15,6 +15,8 @@ read receipt/approval/inference. Preserve checkpoints.
 Track outcomes via `task list --owner AGENT_ID`. Wait for
 `pending_dependencies` to clear. See [coordination](../../../COMMANDS.md#task-coordination).
 
+See [Finish it](../../../COMMANDS.md#completion-modes-and-assistance).
+
 ## Standing responsibilities
 
 Use `responsibility list --owner AGENT_ID` and `responsibility show ID` for

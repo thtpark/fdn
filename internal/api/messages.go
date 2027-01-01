@@ -80,7 +80,7 @@ func operationName(pattern string) string {
 	switch pattern {
 	case "GET /v1/projects", "GET /v1/projects/{id}", "POST /v1/projects", "POST /v1/projects/{id}/change",
 		"POST /v1/project-creation-grants", "POST /v1/projects/{id}/delegates",
-		"GET /v1/ownership", "GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/tasks", "POST /v1/tasks/{id}/change", "POST /v1/tasks/{id}/report":
+		"GET /v1/ownership", "GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/tasks", "POST /v1/tasks/{id}/change", "POST /v1/tasks/{id}/report", "POST /v1/tasks/{id}/claim", "POST /v1/tasks/{id}/settle":
 		return name + "." + message.TaskSchemaSHA256()
 	case "GET /v1/agents/{id}/model-options", "POST /v1/agents/{id}/model-options", "POST /v1/agents/{id}/preferences":
 		return name + "." + message.CatalogSchemaSHA256()

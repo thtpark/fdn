@@ -4,7 +4,9 @@ import (
 	"context"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,15 +64,27 @@ func (c *Client) discover(ctx context.Context) (domain.ProtocolManifest, error) 
 			}
 		}
 		cache.loading = make(chan struct{})
+		previousProfile := cache.result.Profile
 		cache.mu.Unlock()
 		var m domain.ProtocolManifest
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
-		data, err := session.Call(check, message.Request{Operation: "query.protocol", Query: map[string]string{"profile": evolution.Profile}})
+		profile := evolution.Profile
+		probe := func() ([]byte, error) {
+			return session.Call(check, message.Request{Operation: "query.protocol", Query: map[string]string{"profile": profile}})
+		}
+		data, err := probe()
+		// Only an older server's explicit rejection of the read-only profile
+		// name permits a v1 probe. Never retry a business command, malformed
+		// discovery result or established v2 session under a weaker profile.
+		if err != nil && domain.AsFault(err).Code == domain.Invalid && previousProfile != evolution.Profile {
+			profile = evolution.LegacyProfile
+			data, err = probe()
+		}
 		cancel()
 		if err == nil {
 			err = message.UnmarshalPayload(data, &m)
 			if err == nil {
-				err = evolution.Validate(m, evolution.Profile)
+				err = evolution.Validate(m, profile)
 			}
 		}
 		cache.mu.Lock()
@@ -92,15 +106,33 @@ func (c *Client) discover(ctx context.Context) (domain.ProtocolManifest, error) 
 
 func (c *Client) selectOperation(ctx context.Context, request *message.Request) error {
 	base := capabilityBase(request.Operation)
-	if !evolution.Supports(base) {
+	if !evolution.Supports(base) && !evolution.SupportsCompletion(base) {
 		return nil
 	}
 	m, err := c.discover(ctx)
 	if err != nil {
 		return err
 	}
-	if m.Bootstrap == 0 {
-		return nil
+	if m.Bootstrap == 0 || m.Profile == evolution.LegacyProfile {
+		if base == evolution.Claim || base == evolution.Settlement {
+			request.Operation = base
+		} else if m.Bootstrap == 0 {
+			if old := frozenOperation(base, strings.TrimPrefix(request.Operation, base+".")); old != "" {
+				request.Operation = old
+			}
+		}
+		if evolution.SupportsCompletion(base) && len(request.Payload) > 0 {
+			// Fail locally before sending a new field using an old operation.
+			spec := messageCatalog()[request.Operation]
+			if spec != nil && spec.inputType != nil {
+				if err := versionOneLimits.UnmarshalPayload(request.Payload, reflect.New(spec.inputType).Interface()); err != nil {
+					return domain.Fail(domain.Prerequisite, "this request requires the new Foundation task contract")
+				}
+			}
+		}
+		if m.Bootstrap == 0 || base == evolution.Claim {
+			return nil
+		}
 	}
 	name, ok := m.Selected[base]
 	if !ok {

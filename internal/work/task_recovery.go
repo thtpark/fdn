@@ -30,6 +30,9 @@ type TaskRecoveryContext struct {
 // Reject known holds before fetching project notes, task history or private
 // recovery evidence. Recheck at admission, including the backoff timer.
 func (e *Engine) taskRecoveryEligibility(ctx context.Context, task domain.Task) error {
+	if task.CompletionMode == domain.CompletionReviewOnly {
+		return domain.Fail(domain.Prerequisite, "review-only work cannot launch tool-based recovery. Review the interrupted report before authorizing a retry")
+	}
 	if err := dependencyHold(task); err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ func (a *executionAuthority) owns(task, approved domain.Task, actor string) bool
 	run, active := a.run, task.ActiveRun
 	return active != nil && !active.StopRequested && task.ArchivedAt == 0 &&
 		task.ID == approved.ID && task.ProjectID == approved.ProjectID && task.AssigneeID == approved.AssigneeID &&
+		task.CompletionMode == approved.CompletionMode &&
 		task.SpecGeneration == approved.SpecGeneration && run.TaskID == task.ID && run.SpecGeneration == task.SpecGeneration &&
 		run.ID != "" && run.ID == active.ID && run.Kind == active.Kind && run.AgentID == actor && active.AgentID == actor &&
 		active.SpecGeneration == run.SpecGeneration && active.Attempt == run.Attempt

@@ -574,6 +574,10 @@ func promptPhaseMeta(prompt string) (phase string, isConversation bool) {
 }
 
 func localReplySchema(phase string, coding, isConversation bool) map[string]any {
+	return localInvocationSchema(phase, coding, isConversation, false)
+}
+
+func localInvocationSchema(phase string, coding, isConversation, allowSupport bool) map[string]any {
 	outcomes := []string{"reviewed", "clear", "blocked", "completed", "paused", "failed", "responded", "researched", "reconciled"}
 	switch phase {
 	case "onboarding":
@@ -607,6 +611,18 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 	}
 	required := []string{"outcome", "summary", "evidence", "questions", "answer_ids", "safe_to_retry"}
 
+	if allowSupport && phase == domain.ExecutionRun && coding && !isConversation {
+		props["outcome"] = map[string]any{"type": "string", "enum": append(outcomes, "support")}
+		props["support_request"] = map[string]any{
+			"type": "object", "additionalProperties": false,
+			"required": []string{"capability", "outcome", "acceptance_criteria"},
+			"properties": map[string]any{
+				"capability":          map[string]any{"type": "string", "minLength": 1, "maxLength": 128},
+				"outcome":             map[string]any{"type": "string", "minLength": 1, "maxLength": 512},
+				"acceptance_criteria": map[string]any{"type": "string", "minLength": 1, "maxLength": 8192},
+			},
+		}
+	}
 	if !coding {
 		props["description"] = map[string]any{"type": []string{"string", "null"}}
 		props["acceptance_criteria"] = map[string]any{"type": []string{"string", "null"}}
@@ -1082,7 +1098,7 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 	}()
 
 	phase, isConversation := promptPhaseMeta(inv.Prompt)
-	schema := localReplySchema(phase, inv.Coding, isConversation)
+	schema := localInvocationSchema(phase, inv.Coding, isConversation, inv.AllowSupport)
 	numCtx := m.resolveLocalContextLength(ctx, address, model)
 	options := map[string]any{"num_ctx": numCtx, "temperature": 0.1}
 

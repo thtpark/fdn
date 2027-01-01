@@ -12,12 +12,12 @@ import (
 const taskPolicy095 = "8f003006ca9accecf61793204d486d1ef1975d2edf466458aa1ae10b6ced68f6"
 
 var baseTaskLimits = message.FieldLimits{
-	"Go_Task": 49, "Go_TaskRequest": 18, "Go_TaskChange": 34,
+	"Go_ProjectChange": 6, "Go_ReportRequest": 14, "Go_Task": 49, "Go_TaskRequest": 18, "Go_TaskChange": 34,
 	"Go_ProviderCatalogBinding": 2, "Go_GrantRequest": 4, "Go_Project": 9,
 }
 
 var policy095Limits = message.FieldLimits{
-	"Go_Task": 52, "Go_TaskRequest": 22, "Go_TaskChange": 35,
+	"Go_ProjectChange": 6, "Go_ReportRequest": 14, "Go_Task": 52, "Go_TaskRequest": 22, "Go_TaskChange": 35,
 	"Go_ProviderCatalogBinding": 2, "Go_GrantRequest": 5, "Go_Project": 10,
 }
 

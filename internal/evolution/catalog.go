@@ -10,7 +10,9 @@ import (
 	"github.com/thtpark/fdn/internal/domain"
 )
 
-const Profile = "foundation-1"
+const LegacyProfile = "foundation-1"
+const Profile = "foundation-2"
+const Claim = "command.tasks.by_id.claim"
 const Settlement = "command.tasks.by_id.settle"
 const RichReport = "command.tasks.by_id.report"
 
@@ -58,11 +60,29 @@ func Digest(m domain.ProtocolManifest) string {
 	return domain.Hash(string(b))
 }
 
+// Only these operations carry new task, routing, or settlement data.
+func SupportsCompletion(base string) bool {
+	switch base {
+	case "query.projects", "query.projects.by_id", "command.projects", "command.projects.by_id.change",
+		"command.project-creation-grants", "command.projects.by_id.delegates", "query.ownership",
+		"query.tasks", "query.tasks.by_id", "command.tasks", "command.tasks.by_id.change", Settlement, Claim:
+		return true
+	}
+	return false
+}
+
 func offers(profile string) ([]string, error) {
-	if profile == Profile {
-		out := make([]string, 0, len(profileV1))
+	if profile == LegacyProfile || profile == Profile {
+		out := make([]string, 0, len(profileV1)+1)
 		for _, name := range profileV1 {
-			out = append(out, name+".v1")
+			if profile == Profile && SupportsCompletion(name) {
+				out = append(out, name+".v2")
+			} else {
+				out = append(out, name+".v1")
+			}
+		}
+		if profile == Profile {
+			out = append(out, Claim+".v2")
 		}
 		return out, nil
 	}
@@ -124,7 +144,14 @@ func Negotiate(profile, release string, successors map[string]string) (domain.Pr
 			}
 		}
 		base, ok := strings.CutSuffix(offer, ".v1")
-		if !ok || !Supports(base) {
+		ok = ok && Supports(base)
+		if newer, v2 := strings.CutSuffix(offer, ".v2"); v2 {
+			base, ok = newer, SupportsCompletion(newer)
+		}
+		if ok && out.Selected[base] != "" {
+			return domain.ProtocolManifest{}, domain.Fail(domain.Invalid, "offer a single revision per operation")
+		}
+		if !ok {
 			out.Unsupported = append(out.Unsupported, offer)
 		} else {
 			out.Selected[base] = offer
@@ -151,7 +178,7 @@ func Validate(m domain.ProtocolManifest, profile string) error {
 		remaining[o] = true
 	}
 	for base, name := range m.Selected {
-		if !remaining[name] || name != base+".v1" {
+		if !remaining[name] || !(name == base+".v1" && Supports(base) || name == base+".v2" && SupportsCompletion(base)) {
 			return invalid
 		}
 		delete(remaining, name)

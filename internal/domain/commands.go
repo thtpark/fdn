@@ -38,6 +38,7 @@ type ProjectRequest struct {
 }
 
 type ProjectChange struct {
+	SupportRoutes *[]SupportRoute `json:"support_routes,omitempty"`
 	Command
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
@@ -53,6 +54,7 @@ type GrantRequest struct {
 }
 
 type TaskRequest struct {
+	CompletionMode     string   `json:"completion_mode,omitempty"`
 	ManagementEvidence []string `json:"management_evidence,omitempty"`
 	ManagementKey      string   `json:"management_key,omitempty"`
 	ManagementSubject  string   `json:"management_subject,omitempty"`
@@ -79,6 +81,9 @@ type TaskRequest struct {
 }
 
 type TaskChange struct {
+	SupportRequest *SupportRequest `json:"support_request,omitempty"`
+	SupportTaskID  string          `json:"support_task_id,omitempty"`
+	CompletionMode string          `json:"completion_mode,omitempty"`
 	Command
 	Source                *TaskSource             `json:"source,omitempty"`
 	AttachmentIDs         *[]string               `json:"attachment_ids,omitempty"`
@@ -190,6 +195,7 @@ type SessionChange struct {
 }
 
 type ClaimRequest struct {
+	CompletionMode string `json:"completion_mode,omitempty"`
 	Command
 	Kind             string `json:"kind,omitempty"`
 	SourceRunID      string `json:"source_run_id,omitempty"`
@@ -202,6 +208,7 @@ type ClaimRequest struct {
 }
 
 type ReportRequest struct {
+	SupportRequest *SupportRequest `json:"support_request,omitempty"`
 	Command
 	RunID            string   `json:"run_id"`
 	Token            string   `json:"token"`

@@ -66,6 +66,15 @@ reads and existing result reports have bounded legacy aliases. Definition
 writes require a contract that includes scoped tools. All extension digests
 from 0.3.98 remain registered. Unrecognized suffixes are denied.
 
+## Completion profile
+
+`foundation-2` selects explicit v2 task and project operations, including
+claim and settlement. The base handshake stays fixed. The v1 profile and
+prior digests reject extended request fields and project the earlier replies.
+In particular, new execution modes require the matching claim field. A v1
+worker cannot start a review-only task with tools. Only read-only discovery
+may probe an older profile after an explicit unsupported-profile error.
+
 ## API and lifetime
 
 * `Call(ctx, Request)` multiplexes both directions. Calls run concurrently and

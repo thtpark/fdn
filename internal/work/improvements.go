@@ -135,6 +135,7 @@ func triageWorkers(roster []domain.Agent, me domain.Agent, project domain.Projec
 	var workers []domain.Agent
 	for _, a := range roster {
 		if !a.Active || a.Banned || a.ID == me.ID || a.Founder || a.Mode != "ai" ||
+			!eligibleSupporter(project, task, a.ID) ||
 			(task.AssigneeID != "" && task.AssigneeID != a.ID) ||
 			(a.Status != nil && (a.Status.Stale || a.Status.State == "paused" || a.Status.State == "blocked")) {
 			continue
@@ -229,6 +230,10 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 	var roster []domain.Agent
 	board := delegateBoard{load: make(map[string]delegateLoad), recent: make(map[string][]dependencyCandidate)}
 	var unassigned, readiness []domain.Task
+	// Support requested during execution is a current commitment even if
+	// the helper still needs triage. Use the parent projections to avoid
+	// polling every project's draft lane ahead of ordinary readiness.
+	priorityDrafts := make(map[string][]domain.Task)
 	byID := make(map[string]domain.Project)
 	for _, p := range managed {
 		byID[p.ID] = p
@@ -238,6 +243,9 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 		}
 		board.observe(p, todos, domain.Todo)
 		for _, t := range todos {
+			if !me.Founder && slices.ContainsFunc(t.SupportRequests, func(r domain.SupportSummary) bool { return r.Status == domain.Draft }) {
+				priorityDrafts[p.ID] = nil
+			}
 			if t.ProjectID != p.ID || t.Status != domain.Todo || !delegateReviewable(t) {
 				continue
 			}
@@ -291,26 +299,41 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 			readiness = append(readiness, t)
 		}
 	}
-	sortTasksByPriority(readiness)
-	for _, t := range readiness {
-		if acted, err := e.reviewDelegateTask(ctx, c, manual, byID[t.ProjectID], t, nil, board); err != nil || acted {
-			return acted, t.ID, err
+	for _, project := range managed {
+		if _, needed := priorityDrafts[project.ID]; !needed {
+			continue
+		}
+		drafts, err := e.delegateTasks(ctx, project.ID, domain.Draft)
+		if err != nil {
+			return false, "", err
+		}
+		board.observe(project, drafts, domain.Draft)
+		for _, t := range drafts {
+			if t.SupportFor == nil {
+				priorityDrafts[project.ID] = append(priorityDrafts[project.ID], t)
+			} else if t.ProjectID == project.ID && t.Status == domain.Draft && delegateReviewable(t) &&
+				t.Result == nil && t.LastRunID == "" && t.AssigneeID != me.ID {
+				unassigned = append(unassigned, t)
+			}
 		}
 	}
 	for _, status := range []domain.Status{domain.Todo, domain.Draft, domain.Backlogged} {
-		if me.Founder && status != domain.Draft {
+		if me.Founder && status == domain.Backlogged {
 			continue
 		}
 		var queue []domain.Task
 		if status == domain.Todo {
-			queue = unassigned
+			queue = append(readiness, unassigned...)
 		} else {
 			for _, p := range managed {
-				batch, err := e.delegateTasks(ctx, p.ID, status)
-				if err != nil {
-					return false, "", err
+				batch, fetched := priorityDrafts[p.ID]
+				if status != domain.Draft || !fetched {
+					batch, err = e.delegateTasks(ctx, p.ID, status)
+					if err != nil {
+						return false, "", err
+					}
+					board.observe(p, batch, status)
 				}
-				board.observe(p, batch, status)
 				for _, t := range batch {
 					if t.ProjectID != p.ID || t.Status != status || !delegateReviewable(t) || t.Result != nil ||
 						t.LastRunID != "" || t.AssigneeID == me.ID {
@@ -333,28 +356,34 @@ func (e *Engine) delegateStep(ctx context.Context, c config.Worker, manual bool,
 		if len(queue) == 0 {
 			continue
 		}
-		if roster == nil {
-			roster, err = api.Call[[]domain.Agent](ctx, e.Client, http.MethodGet, "/v1/agents", nil)
-			if err != nil {
-				return false, "", err
-			}
-			// Only collect additional workload context if triage is needed.
-			// Treat running work separately from pauses even when a public
-			// heartbeat still reports the worker idle.
-			for _, p := range managed {
-				for _, lane := range []domain.Status{domain.Running, domain.Paused, domain.Completed} {
-					err := e.scanDelegateTasks(ctx, p.ID, lane, func(page []domain.Task) {
-						board.observe(p, page, lane)
-					})
-					if err != nil {
-						return false, "", err
-					}
-				}
-			}
-		}
 		sortTasksByPriority(queue)
 		for _, t := range queue {
 			p := byID[t.ProjectID]
+			if t.Status == domain.Todo && t.AssigneeID != "" {
+				if acted, err := e.reviewDelegateTask(ctx, c, manual, p, t, nil, board); err != nil || acted {
+					return acted, t.ID, err
+				}
+				continue
+			}
+			if roster == nil {
+				roster, err = api.Call[[]domain.Agent](ctx, e.Client, http.MethodGet, "/v1/agents", nil)
+				if err != nil {
+					return false, "", err
+				}
+				// Only collect additional workload context if triage is needed.
+				// Treat running work separately from pauses even when a public
+				// heartbeat still reports the worker idle.
+				for _, p := range managed {
+					for _, lane := range []domain.Status{domain.Running, domain.Paused, domain.Completed} {
+						err := e.scanDelegateTasks(ctx, p.ID, lane, func(page []domain.Task) {
+							board.observe(p, page, lane)
+						})
+						if err != nil {
+							return false, "", err
+						}
+					}
+				}
+			}
 			candidates := triageWorkers(roster, me, p, t, board.load)
 			if len(candidates) == 0 {
 				// Worker status changes need not produce a task update.

@@ -6,6 +6,22 @@ package fdn.payload.v1;
 
 import "internal/message/payload.proto";
 
+message Policy_Go_ClaimRequest {
+  reserved 11;
+  reserved "maintenance_id";
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String kind = 3;
+  Signed spec_generation = 4;
+  Signed result_generation = 5;
+  Signed project_epoch = 6;
+  String token_hash = 7;
+  String provider = 8;
+  String model = 9;
+  String source_run_id = 10;
+  String completion_mode = 12;
+}
+
 message Policy_Go_GrantRequest {
   String operation_id = 1;
   Signed expected_revision = 2;
@@ -36,6 +52,17 @@ message Policy_Go_Project {
   Bool archived = 8;
   Signed created_at = 9;
   List_String verifiers = 10;
+  Policy_List_Go_SupportRoute support_routes = 11;
+}
+
+message Policy_Go_ProjectChange {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String name = 3;
+  String description = 4;
+  Bool archived = 5;
+  String reason = 6;
+  Policy_List_Go_SupportRoute support_routes = 7;
 }
 
 message Policy_Go_ProviderCatalogBinding {
@@ -49,6 +76,58 @@ message Policy_Go_ReportOutcome {
   Bool stale = 2;
   Policy_Go_Task task = 3;
   Go_Run run = 4;
+}
+
+message Policy_Go_ReportRequest {
+  String operation_id = 1;
+  Signed expected_revision = 2;
+  String run_id = 3;
+  String token = 4;
+  Signed spec_generation = 5;
+  Signed result_generation = 6;
+  String decision = 7;
+  Bool approve_rework = 8;
+  String outcome = 9;
+  String summary = 10;
+  List_String evidence = 11;
+  String checkpoint = 12;
+  Bool safe_to_retry = 13;
+  Go_Waiting waiting = 14;
+  Policy_Go_SupportRequest support_request = 15;
+}
+
+message Policy_Go_SupportLink {
+  String task_id = 1;
+  String owner_id = 2;
+  String capability = 3;
+  Bool priority_override = 4;
+  Bool automatic = 5;
+  String escalation = 6;
+  Bool dismissed = 7;
+}
+
+message Policy_Go_SupportRequest {
+  String capability = 1;
+  String outcome = 2;
+  String acceptance_criteria = 3;
+}
+
+message Policy_Go_SupportRoute {
+  String capability = 1;
+  List_String agent_ids = 2;
+  Bool automatic = 3;
+}
+
+message Policy_Go_SupportSummary {
+  String task_id = 1;
+  String capability = 2;
+  String outcome = 3;
+  String assignee_id = 4;
+  String status = 5;
+  Signed priority = 6;
+  Bool priority_override = 7;
+  String escalation = 8;
+  String evidence = 9;
 }
 
 message Policy_Go_Task {
@@ -109,6 +188,11 @@ message Policy_Go_Task {
   Signed coordination_since = 55;
   Signed escalated_at = 56;
   Signed dependency_revision = 57;
+  String completion_mode = 58;
+  Policy_Go_SupportLink support_for = 59;
+  Policy_List_Go_SupportSummary support_requests = 60;
+  Signed handoff_count = 61;
+  Signed rework_count = 62;
 }
 
 message Policy_Go_TaskChange {
@@ -148,6 +232,9 @@ message Policy_Go_TaskChange {
   Bool external_effects_inspected = 34;
   Bool skip_verification = 35;
   Policy_Go_TaskCoordination coordination = 36;
+  Policy_Go_SupportRequest support_request = 37;
+  String support_task_id = 38;
+  String completion_mode = 39;
 }
 
 message Policy_Go_TaskCoordination {
@@ -181,10 +268,21 @@ message Policy_Go_TaskRequest {
   String management_subject = 21;
   List_String management_evidence = 22;
   Policy_Go_TaskCoordination coordination = 23;
+  String completion_mode = 24;
 }
 
 message Policy_List_Go_Project {
   repeated Policy_Go_Project items = 1;
+  bool present = 2;
+}
+
+message Policy_List_Go_SupportRoute {
+  repeated Policy_Go_SupportRoute items = 1;
+  bool present = 2;
+}
+
+message Policy_List_Go_SupportSummary {
+  repeated Policy_Go_SupportSummary items = 1;
   bool present = 2;
 }
 

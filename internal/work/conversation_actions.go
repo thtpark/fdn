@@ -249,6 +249,9 @@ func (e *Engine) validateConversationSource(ctx context.Context, launch Launch) 
 		if err != nil {
 			return err
 		}
+		if requiresTaskExecution(&task) || requiresTaskExecution(launch.Task) {
+			return domain.Fail(domain.Conflict, "use the coordinated task for this comment's work")
+		}
 		project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", task.ProjectID), nil)
 		if err != nil {
 			return err

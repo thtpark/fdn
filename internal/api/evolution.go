@@ -28,6 +28,7 @@ var versionOneLimits = message.FieldLimits{
 	"Go_Project": 10, "Go_GrantRequest": 5, "Go_Task": 57, "Go_TaskChange": 36, "Go_TaskRequest": 23, "Go_TaskCoordination": 4,
 	"Go_ProviderCatalogBinding": 3, "Go_ProviderModelCatalog": 8, "Go_Responsibility": 19, "Go_ResponsibilityRequest": 13,
 	"Go_UpgradeRollout": 8, "Go_UpgradeRolloutStep": 7, "Go_UpgradeRolloutRequest": 6,
+	"Go_ClaimRequest": 10, "Go_ProjectChange": 6, "Go_ReportRequest": 14,
 	"Go_ReportOutcome": 4, "Go_Settlement": 6, "Go_HistoryPage": 10, "Go_VersionHistory": 4, "Go_VersionEntry": 4,
 }
 
@@ -54,8 +55,8 @@ func frozenOperation(base, current string) string {
 	return ""
 }
 
-var currentProfile = sync.OnceValue(func() domain.ProtocolManifest {
-	m, err := protocolManifest(evolution.Profile)
+var legacyProfile = sync.OnceValue(func() domain.ProtocolManifest {
+	m, err := protocolManifest(evolution.LegacyProfile)
 	if err != nil {
 		panic(err)
 	}
@@ -64,13 +65,20 @@ var currentProfile = sync.OnceValue(func() domain.ProtocolManifest {
 
 func registerCompatibilityOperations(s *Server, spec *messageOperation) {
 	base := capabilityBase(spec.name)
-	if !evolution.Supports(base) {
+	if !evolution.Supports(base) && !evolution.SupportsCompletion(base) {
 		return
 	}
 	// Stable names are always aliases for the same guarded handler. Frozen
 	// projections are extended here only alongside a new explicit revision.
-	if selected := currentProfile().Selected[base]; selected != "" {
+	if evolution.SupportsCompletion(base) {
+		s.addLegacyMessageOperation(spec, base+".v2", nil, nil)
+	}
+	if selected := legacyProfile().Selected[base]; selected != "" {
 		s.addLegacyMessageOperation(spec, selected, versionOneLimits, nil)
+	}
+	if base == evolution.Claim || base == evolution.Settlement {
+		s.addLegacyMessageOperation(spec, base, versionOneLimits, nil)
+		return
 	}
 	if old := frozenOperation(base, strings.TrimPrefix(spec.name, base+".")); old != "" && old != spec.name {
 		s.addLegacyMessageOperation(spec, old, versionOneLimits, nil)
@@ -153,7 +161,7 @@ func (s *Server) evolutionRoutes() {
 		return report, nil
 	})
 	body(s, "POST /v1/protocol/ack", false, func(r *operationRequest, a domain.Agent, q domain.ProtocolAck) (string, error) {
-		if q.Profile != evolution.Profile {
+		if q.Profile != evolution.Profile && q.Profile != evolution.LegacyProfile {
 			return "", domain.Fail(domain.Invalid, "unknown acknowledgement profile")
 		}
 		offer, err := protocolManifest(q.Profile)
@@ -179,7 +187,7 @@ func (s *Server) evolutionRoutes() {
 // .87 added the informational and recovery inputs. Keep these inputs pinned
 // even if a caller offers an older profile but constructs a newer payload.
 func restrictLegacyBase(r *operationRequest, base int, operation string) error {
-	if capabilityBase(operation) != operation || strings.HasSuffix(operation, ".v1") || operation == evolution.Settlement || operation == "command.protocol.ack" || operation == "query.protocol" || operation == "query.history" || operation == "query.version-history" ||
+	if capabilityBase(operation) != operation || strings.HasSuffix(operation, ".v1") || strings.HasSuffix(operation, ".v2") || operation == evolution.Settlement || operation == "command.protocol.ack" || operation == "query.protocol" || operation == "query.history" || operation == "query.version-history" ||
 		base == 84 && (strings.HasPrefix(operation, "command.responsibilities") || strings.HasPrefix(operation, "query.responsibilities")) {
 		return domain.Fail(domain.Denied, "operation is outside the selected base contract")
 	}
