@@ -31,6 +31,7 @@ type projectHealthEpisode struct {
 type projectWorker struct {
 	agent              domain.Agent
 	paused, live, busy bool
+	routable           bool
 	lastSeen           int64
 }
 
@@ -38,7 +39,7 @@ type projectWorker struct {
 // transport heartbeat alone does not prove that automation is running.
 type projectRoster map[string]projectWorker
 
-func (r projectRoster) lookup(ctx context.Context, tx *sql.Tx, id string, now int64) (projectWorker, error) {
+func (r projectRoster) lookup(ctx context.Context, tx queryer, id string, now int64) (projectWorker, error) {
 	if w, ok := r[id]; ok || id == "" {
 		return w, nil
 	}
@@ -65,6 +66,10 @@ func (r projectRoster) lookup(ctx context.Context, tx *sql.Tx, id string, now in
 			w.live = report.UnobservedAt == 0 && now-report.ReceivedAt <= domain.HealthReportSeconds &&
 				now-report.HeartbeatAt <= domain.HealthHeartbeatSeconds
 			h := report.Health
+			// Scheduling a new assignment requires more than a live heartbeat.
+			// A transient occupied slot can queue work, a broken controller cannot.
+			_, blocked := healthBlockerAction(h.Blocker)
+			w.routable = w.live && h.Mode == "ai" && (h.Blocker == "" || !blocked) && (h.Authentication == "authenticated" || h.Authentication == "signed-in")
 			w.busy = w.live && (healthWorking(h) || h.Phase == "session" || h.PendingReports != 0 ||
 				h.Blocker == "session-active" || h.Blocker == "slot-occupied" || h.Blocker == "maintenance")
 		}
@@ -247,7 +252,7 @@ func (s *Store) observeProjectQueue(ctx context.Context, tx *sql.Tx, roster proj
 	if !p.Archived {
 		rows, err := tx.QueryContext(ctx, `SELECT data FROM tasks WHERE project_id=? AND archived=0 AND id>?
 AND (status IN ('completed','paused','todo','backlogged')
- OR (status='draft' AND json_extract(data,'$.coordination.escalate_after_minutes')>0))
+ OR (status='draft' AND (json_extract(data,'$.coordination.escalate_after_minutes')>0 OR json_extract(data,'$.support_for') IS NOT NULL)))
 ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
 		if err != nil {
 			return err
@@ -264,6 +269,18 @@ ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
 	}
 	recovery := make(recoveryNotices)
 	for _, t := range batch {
+		if t.SupportFor != nil {
+			if err := s.scheduleSupport(ctx, tx, roster, p, &t, false); err != nil {
+				return err
+			}
+		}
+		// A helper earlier in this same page can have updated the parent.
+		if len(t.SupportRequests) > 0 {
+			t, err = get[domain.Task](ctx, tx, "tasks", t.ID)
+			if err != nil {
+				return err
+			}
+		}
 		// A project-wide alert can coalesce ordinary notices, but must not
 		// prevent evaluation of individual timers later in the same page.
 		configured, err := s.observeTaskEscalation(ctx, tx, founder, p, t, now)

@@ -73,10 +73,20 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	verification := launch.Phase == domain.VerificationRun
 	recovery := launch.Phase == domain.RecoveryRun
+	if launch.Task == nil || launch.Task.ID != task.ID || launch.Task.CompletionMode != task.CompletionMode {
+		return domain.Fail(domain.Conflict, "task completion mode changed before launch")
+	}
+	if recovery && task.CompletionMode == domain.CompletionReviewOnly {
+		return domain.Fail(domain.Prerequisite, "review-only work cannot launch tool-based recovery")
+	}
+	reviewOnly := launch.reviewOnly()
+	if reviewOnly && launch.ConversationID != "" {
+		return domain.Fail(domain.Prerequisite, "review-only work cannot perform conversation actions")
+	}
 	var binding local.Binding
 	if verification {
 		binding, err = e.projectWorkspace(ctx, c, task.ProjectID)
-	} else {
+	} else if !reviewOnly {
 		binding, err = e.State.Workspace(ctx, task.WorkspaceRef)
 	}
 	if err != nil {
@@ -96,6 +106,9 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		return err
 	}
 	initialTimeout, stallTimeout, maxTimeout := codingInvocationTimeouts(c, binding, launch)
+	if reviewOnly {
+		initialTimeout, stallTimeout, maxTimeout = textInvocationTimeouts(c, launch)
+	}
 	launch.CodingLimits = codingLimits(initialTimeout, stallTimeout, maxTimeout)
 	// A retained launch may describe an earlier checkout. Only the selected
 	// workspace for this invocation may supply product requirements.
@@ -112,7 +125,10 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	j.Claim = &domain.ClaimRequest{Command: domain.Command{OperationID: j.ID + ".claim", ExpectedRevision: task.Revision}, SpecGeneration: task.SpecGeneration, TokenHash: domain.Hash(j.Token), Provider: health.Provider, Model: model}
 	if verification {
 		j.Claim.Kind, j.Claim.ResultGeneration, j.Claim.ProjectEpoch = domain.VerificationRun, task.ResultGeneration, launch.Project.Epoch
-	} else if recovery {
+	} else {
+		j.Claim.CompletionMode = task.CompletionMode
+	}
+	if recovery {
 		if launch.Recovery == nil || launch.Project == nil {
 			return domain.Fail(domain.Internal, "recovery invocation omitted its exact prior run or project")
 		}
@@ -134,8 +150,10 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if err := e.State.SaveJournal(ctx, j); err != nil {
 		return err
 	}
-	if _, err := e.State.Workspace(ctx, binding.Ref); err != nil {
-		return e.notStarted(ctx, &j, "workspace authorization changed before provider launch")
+	if !reviewOnly {
+		if _, err := e.State.Workspace(ctx, binding.Ref); err != nil {
+			return e.notStarted(ctx, &j, "workspace authorization changed before provider launch")
+		}
 	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -158,7 +176,11 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if verification && task.ResultSource != nil {
 		source = task.ResultSource
 	}
-	if source != nil {
+	if reviewOnly {
+		// Keep normal claims and guards, but do not materialize a source,
+		// read workspace policy or expose a workspace to a text-only review.
+		workspace = ""
+	} else if source != nil {
 		scope := task.ID + "-" + fmt.Sprint(task.SpecGeneration)
 		if verification && task.ResultGeneration > 1 {
 			scope = fmt.Sprintf("%s-result-%d", scope, task.ResultGeneration)
@@ -168,7 +190,9 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 			return errors.Join(err, e.notStarted(ctx, &j, "source preparation could not be verified; existing files were preserved"))
 		}
 	}
-	prompt = workspacePolicyPrompt(workspace, launch, &j, prompt, domain.MaxPromptBytesForModel(j.Provider, j.Model))
+	if !reviewOnly {
+		prompt = workspacePolicyPrompt(workspace, launch, &j, prompt, domain.MaxPromptBytesForModel(j.Provider, j.Model))
+	}
 	if err := e.phaseHealth(ctx, "invoking", &launch, j.ID, max(1, launch.CodingLimits.FirstWindowSeconds), true); err != nil {
 		return err
 	}
@@ -184,7 +208,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	startedInvoke := e.Now()
 	var capturedUsage *provider.ObservedUsage
 	reply, invokeErr := e.Executor.Invoke(runCtx, provider.Invocation{ID: j.ID, Provider: j.Provider, Path: health.Path, Model: model,
-		Prompt: prompt, Workspace: workspace, Coding: true, TaskID: task.ID, RunID: run.ID,
+		Prompt: prompt, Workspace: workspace, Coding: !reviewOnly, AllowSupport: launch.canRequestSupport(), TaskID: task.ID, RunID: run.ID,
 		Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 		OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(runCtx, j.ID, deadline) },
 		OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
@@ -247,7 +271,8 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	}
 	allowMessages := launch.ConversationID != "" && (launch.RoomMessage != nil || launch.Message != nil)
 	validReply := reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil && reply.Recovery == nil &&
-		(launch.ConversationID != "" || reply.ResponseRequested == nil) && (allowMessages || len(reply.Messages) == 0) && validExecutionOutcome(reply.Outcome)
+		(launch.ConversationID != "" || reply.ResponseRequested == nil) && (allowMessages || len(reply.Messages) == 0) &&
+		(validExecutionOutcome(reply.Outcome) || reply.Outcome == "support" && launch.canRequestSupport())
 	if launch.ConversationID != "" {
 		validReply = validReply && reply.PublicReport != nil
 	} else {
@@ -268,7 +293,7 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 	if err != nil {
 		return err
 	}
-	if reply.Description != nil || reply.AcceptanceCriteria != nil || !validReply {
+	if reply.Description != nil || reply.AcceptanceCriteria != nil || !validReply || !launch.validCompletion(reply) {
 		return e.rejectCodingReply(saveCtx, &j, nil)
 	}
 	j.State = "reply-prepared"
@@ -375,6 +400,9 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 	if launch.Task == nil {
 		return domain.Fail(domain.Internal, "coding invocation omitted its task context")
 	}
+	if !launch.validCompletion(reply) {
+		return e.rejectCodingReply(ctx, j, nil)
+	}
 	// Recovery requires a current online ownership check and a matching
 	// local inspection. Leave the durable reply pending through an outage.
 	if j.Kind == domain.RecoveryRun {
@@ -454,7 +482,7 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 		return err
 	}
 	j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
-		SpecGeneration: j.SpecGeneration, Outcome: outcome, Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID, Waiting: waiting, SafeToRetry: reply.SafeToRetry}
+		SpecGeneration: j.SpecGeneration, Outcome: outcome, Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID, Waiting: waiting, SafeToRetry: reply.SafeToRetry, SupportRequest: reply.SupportRequest}
 	if err := e.queueReport(ctx, j); err != nil {
 		return err
 	}

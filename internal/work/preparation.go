@@ -38,7 +38,8 @@ func contentHash(task domain.Task) string {
 		SkipVerification                                        bool                     `json:",omitempty"`
 		Coordination                                            *domain.TaskCoordination `json:",omitempty"`
 		DependencyRevision                                      int64                    `json:",omitempty"`
-	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence, task.SkipsVerification(), task.Coordination, task.DependencyRevision})
+		CompletionMode                                          string                   `json:",omitempty"`
+	}{task.Title, task.Description, task.AcceptanceCriteria, task.AssigneeID, task.Provider, task.Model, task.Policy, task.RetryPolicy, task.InputFiles, task.PublicationPins, task.Recurrence, task.SkipsVerification(), task.Coordination, task.DependencyRevision, task.CompletionMode})
 	return domain.Hash(string(data) + improvementContent(task))
 }
 

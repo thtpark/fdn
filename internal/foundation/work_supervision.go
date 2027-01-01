@@ -147,6 +147,9 @@ ORDER BY t.id LIMIT 1`, id, after, now).Scan(&data)
 		if err != nil {
 			return waitingWork{}, err
 		}
+		if t.SupportFor != nil && !mayExecuteSupport(p, t, id) {
+			continue
+		}
 		return waitingWork{task: t, project: p, scope: domain.Hash(fmt.Sprintf("%s/%d/%d", t.ID, t.SpecGeneration, p.Epoch))}, nil
 	}
 }

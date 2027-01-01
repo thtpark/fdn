@@ -119,6 +119,9 @@ func (s *Store) CreateSoftwareBuild(ctx context.Context, actor string, req domai
 		if err != nil {
 			return zero, err
 		}
+		if task.CompletionMode == domain.CompletionReviewOnly {
+			return zero, domain.Fail(domain.Prerequisite, "review-only work cannot require a build")
+		}
 		if task.Source == nil || task.Source.RepositoryID != product.RepositoryID || task.ProjectID != project.ID ||
 			task.ActiveRun != nil || task.BuildID != "" || task.Source.Ref != "" || task.ArchivedAt != 0 || project.Archived ||
 			!deliveryPlatform(req.Platform) || (product.Provenance != "internal" && product.Provenance != "fork") {

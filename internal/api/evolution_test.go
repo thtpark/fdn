@@ -27,7 +27,7 @@ func TestDiscoveryWireHistoryAndReceipt(t *testing.T) {
 	client := messageFixtureClient(t, f.server, f.target.ID)
 	ctx := t.Context()
 	manifest, err := client.Discover(ctx)
-	if err != nil || manifest.Release != history.Latest() || manifest.Selected["query.tasks"] != "query.tasks.v1" || len(manifest.Notices) == 0 {
+	if err != nil || manifest.Release != history.Latest() || manifest.Selected["query.tasks"] != "query.tasks.v2" || len(manifest.Notices) == 0 {
 		t.Fatal("profile", manifest, err)
 	}
 	for _, op := range manifest.Selected {
@@ -42,8 +42,8 @@ func TestDiscoveryWireHistoryAndReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if counts := f.server.MessageCounts(); counts["query.tasks.v1"] != 2 || counts["query.protocol"] != 1 {
-		t.Fatal("wrong dispatch or discovery count", counts["query.tasks.v1"], counts["query.protocol"])
+	if counts := f.server.MessageCounts(); counts["query.tasks.v2"] != 2 || counts["query.protocol"] != 1 {
+		t.Fatal("wrong dispatch or discovery count", counts["query.tasks.v2"], counts["query.protocol"])
 	}
 	h, err := Call[domain.VersionHistory](ctx, client, "GET", "/v1/history?from=0.3.96&to=0.3.98", nil)
 	if err != nil || len(h.Entries) != 2 || h.Entries[0].Status != "unpublished" {
@@ -82,7 +82,7 @@ func TestDiscoveryDoesNotRetryOrRedirectWrites(t *testing.T) {
 					return message.MarshalPayload(m)
 				}
 				writes.Add(1)
-				if r.Operation != "command.tasks.v1" {
+				if r.Operation != "command.tasks.v2" {
 					t.Errorf("unexpected fallback to %s", r.Operation)
 				}
 				return nil, domain.Fail(domain.Denied, "unauthorized")

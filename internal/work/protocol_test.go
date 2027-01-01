@@ -37,7 +37,7 @@ func TestProtocolAcknowledgementAndOutboxSafety(t *testing.T) {
 						return nil, domain.Fail(domain.Unavailable, "lost acknowledgement")
 					}
 					return message.MarshalPayload(req.Digest)
-				case "command.tasks.by_id.settle.v1":
+				case "command.tasks.by_id.settle.v2":
 					var req domain.ReportRequest
 					if err := message.UnmarshalPayload(r.Payload, &req); err != nil || req.OperationID != original.OperationID || req.Token != original.Token || req.RunID != original.RunID || req.Summary != original.Summary {
 						t.Error("altered report", err)

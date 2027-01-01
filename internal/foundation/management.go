@@ -80,6 +80,12 @@ func (s *Store) managementScope(ctx context.Context, q queryer, a domain.Agent, 
 		if err != nil {
 			return t, err
 		}
+	case domain.IsSupportMessageID(id):
+		var err error
+		t, err = s.currentSupportNotice(ctx, q, a, p, id, key, subject)
+		if err != nil {
+			return t, err
+		}
 	default:
 		return t, domain.Fail(domain.Invalid, "unknown management source")
 	}
@@ -125,12 +131,17 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	// The write transaction serializes simultaneous delegates and worker restarts.
 	prior, err := get[domain.Task](ctx, tx, "tasks", t.ID)
 	if err == nil {
-		if domain.IsSupervisionMessageID(sourceID) {
-			nextState := "deferred"
-			if prior.Status.Terminal() || prior.Attempts > 0 {
-				nextState = "handled"
-			}
+		nextState := "deferred"
+		if prior.Status.Terminal() || prior.Attempts > 0 {
+			nextState = "handled"
+		}
+		switch {
+		case domain.IsSupervisionMessageID(sourceID):
 			if err := settleSupervisionMessage(ctx, tx, sourceID, nextState, false); err != nil {
+				return empty, err
+			}
+		case domain.IsSupportMessageID(sourceID):
+			if err := s.claimSupportEpisode(ctx, tx, sourceID, a.ID, prior.ID, nextState); err != nil {
 				return empty, err
 			}
 		}
@@ -142,7 +153,12 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	t.ManagementKey, t.ManagementSubject = req.ManagementKey, req.ManagementSubject
 	t.ProjectID, t.CreatedBy, t.AssigneeID = p.ID, a.ID, a.ID
 	t.CreatedAt, t.SpecGeneration, t.Status = s.timestamp(), 1, domain.Todo
-	t.Priority, t.Importance = domain.RankP2, 2
+	if t.Priority == 0 {
+		t.Priority = domain.RankP2
+	}
+	if t.Importance == 0 {
+		t.Importance = 2
+	}
 	t.Policy.RequiredActors = []string{}
 	t.RetryPolicy = domain.RetryPolicy{MaxRetries: 0, BackoffSeconds: 30}
 	t.SkipVerification = new(true)
@@ -153,8 +169,13 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	if err := s.saveTask(ctx, tx, &t, a.ID, "delegate-inspection"); err != nil {
 		return empty, err
 	}
-	if domain.IsSupervisionMessageID(sourceID) {
+	switch {
+	case domain.IsSupervisionMessageID(sourceID):
 		if err := settleSupervisionMessage(ctx, tx, sourceID, "deferred", false); err != nil {
+			return empty, err
+		}
+	case domain.IsSupportMessageID(sourceID):
+		if err := s.claimSupportEpisode(ctx, tx, sourceID, a.ID, t.ID, "deferred"); err != nil {
 			return empty, err
 		}
 	}
@@ -168,7 +189,7 @@ func (s *Store) checkManagementClaim(ctx context.Context, tx *sql.Tx, a domain.A
 	if _, err := s.managementScope(ctx, tx, a, p, t.ManagementKey, t.ManagementSubject); err != nil {
 		return err
 	}
-	if sourceID, _, _ := strings.Cut(t.ManagementKey, "."); domain.IsSupervisionMessageID(sourceID) {
+	if sourceID, _, _ := strings.Cut(t.ManagementKey, "."); domain.IsSupervisionMessageID(sourceID) || domain.IsSupportMessageID(sourceID) {
 		return settleSupervisionMessage(ctx, tx, sourceID, "handled", true)
 	}
 	return nil

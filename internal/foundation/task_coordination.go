@@ -70,7 +70,12 @@ func configureTask(ctx context.Context, tx *sql.Tx, actor domain.Agent, project 
 		}
 	}
 
-	if len(c.DependsOn) > domain.MaxTaskDependencies {
+	for _, link := range t.SupportRequests {
+		if slices.Contains(c.DependsOn, link.TaskID) {
+			return domain.Fail(domain.Invalid, "support dependencies are managed by the request")
+		}
+	}
+	if len(c.DependsOn)+len(t.SupportRequests) > domain.MaxTaskDependencies {
 		return domain.Fail(domain.Invalid, "too many direct task dependencies")
 	}
 	c.DependsOn = slices.Clone(c.DependsOn)
@@ -139,17 +144,26 @@ func validateDependencies(ctx context.Context, tx *sql.Tx, t domain.Task, ids []
 	return nil
 }
 
+func taskPrerequisites(t domain.Task) []string {
+	var ids []string
+	if t.Coordination != nil {
+		ids = slices.Clone(t.Coordination.DependsOn)
+	}
+	for _, support := range t.SupportRequests {
+		ids = append(ids, support.TaskID)
+	}
+	return ids
+}
+
 func indexDependencies(ctx context.Context, tx *sql.Tx, t domain.Task) error {
 	if t.Revision > 1 {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM task_dependencies WHERE task_id=?", t.ID); err != nil {
 			return err
 		}
 	}
-	if t.Coordination != nil {
-		for _, id := range t.Coordination.DependsOn {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO task_dependencies(task_id,prerequisite_id) VALUES(?,?)", t.ID, id); err != nil {
-				return err
-			}
+	for _, id := range taskPrerequisites(t) {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO task_dependencies(task_id,prerequisite_id) VALUES(?,?)", t.ID, id); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -159,9 +173,12 @@ func indexDependencies(ctx context.Context, tx *sql.Tx, t domain.Task) error {
 // awaiting independent verification or a cancelled task is not sufficient.
 func pendingDependencies(ctx context.Context, tx queryer, t domain.Task) ([]string, error) {
 	if t.Coordination == nil || len(t.Coordination.DependsOn) == 0 {
-		return nil, nil
+		// Assistance may be the only dependency, even after execution began.
+		if len(t.SupportRequests) == 0 {
+			return nil, nil
+		}
 	}
-	ids, err := json.Marshal(t.Coordination.DependsOn)
+	ids, err := json.Marshal(taskPrerequisites(t))
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +214,7 @@ func requireDependencies(ctx context.Context, tx queryer, t domain.Task) error {
 // An admitted run keeps its snapshot. Recheck on return to the executable
 // queue, including rework. Never interrupt a running effect or change history.
 func (s *Store) refreshCoordination(ctx context.Context, tx *sql.Tx, t *domain.Task, old domain.Status, changed bool) error {
-	if t.Coordination == nil {
+	if t.Coordination == nil && len(t.SupportRequests) == 0 {
 		t.PendingDependencies = nil
 		t.DependencyRevision = 0
 		t.CoordinationSince, t.EscalatedAt = 0, 0
@@ -220,7 +237,10 @@ func (s *Store) refreshCoordination(ctx context.Context, tx *sql.Tx, t *domain.T
 		t.Clarity = nil
 		// Interrupted work needs the original approval to reconcile its
 		// effects. Recovery and execution claims still check the live graph.
-		if !t.UnsafeRetry || t.Waiting == nil || t.Waiting.Kind != "retry" {
+		// A temporary support request suspends execution without changing
+		// the approved outcome. Normal dependency edits still require approval.
+		ordinary := slices.ContainsFunc(pending, func(id string) bool { return t.Coordination != nil && slices.Contains(t.Coordination.DependsOn, id) })
+		if ordinary && (!t.UnsafeRetry || t.Waiting == nil || t.Waiting.Kind != "retry") {
 			t.Readiness = nil
 		}
 	}
@@ -249,6 +269,10 @@ func (s *Store) refreshDependents(ctx context.Context, tx *sql.Tx, source domain
 		}
 		for _, t := range waiters {
 			after = t.ID
+			// The support projection already refreshed its parent.
+			if source.SupportFor != nil && source.SupportFor.TaskID == t.ID {
+				continue
+			}
 			if t.ActiveRun != nil {
 				continue
 			}

@@ -13,6 +13,9 @@ import (
 )
 
 func validateContent(t domain.Task, requireSpec bool) error {
+	if t.CompletionMode == domain.CompletionReviewOnly && (t.BuildID != "" || t.Source != nil && t.Source.Ref != "") {
+		return domain.Fail(domain.Invalid, "review-only cannot require a build or a writable contribution")
+	}
 	for _, field := range []struct {
 		value    string
 		name     string
@@ -46,6 +49,17 @@ func (s *Store) saveTask(ctx context.Context, tx *sql.Tx, t *domain.Task, actor,
 			return err
 		}
 	}
+	if t.CompletionMode == domain.CompletionFinishIt && (t.Coordination == nil || t.Coordination.OwnerID == "" || t.AssigneeID != t.Coordination.OwnerID) {
+		return domain.Fail(domain.Conflict, "the accountable owner must remain assigned")
+	}
+	if previous == domain.Completed && t.Status == domain.Todo {
+		t.ReworkCount++
+	}
+	if len(t.SupportRequests) > 0 && (action == "edit" || action == "revert") {
+		if err := s.inheritPriority(ctx, tx, t, actor); err != nil {
+			return err
+		}
+	}
 	if err := s.refreshCoordination(ctx, tx, t, previous, action == "coordinate"); err != nil {
 		return err
 	}
@@ -55,8 +69,14 @@ func (s *Store) saveTask(ctx context.Context, tx *sql.Tx, t *domain.Task, actor,
 	if err := s.syncProjectRoomFileGrants(ctx, tx, t.ProjectID); err != nil {
 		return err
 	}
-	if action == "coordinate" || previous == "" && t.Coordination != nil {
+	supportChanged := action == "dismiss-support" || action == "request-support" || action == "report" && len(t.SupportRequests) > 0
+	if action == "coordinate" || supportChanged || previous == "" && t.Coordination != nil {
 		if err := indexDependencies(ctx, tx, *t); err != nil {
+			return err
+		}
+	}
+	if t.SupportFor != nil && previous != "" && !t.SupportFor.Dismissed {
+		if err := s.syncSupportParent(ctx, tx, *t, actor); err != nil {
 			return err
 		}
 	}
@@ -91,6 +111,9 @@ ON CONFLICT(id) DO UPDATE SET data=excluded.data, assignee_id=excluded.assignee_
 
 func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskRequest) (domain.Task, error) {
 	return mutate(ctx, s, actor, "task.create", req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Task, error) {
+		if req.CompletionMode != "" && req.CompletionMode != domain.CompletionCollaborative && (req.ManagementKey != "" || req.ManagementSubject != "" || len(req.ManagementEvidence) > 0) {
+			return domain.Task{}, domain.Fail(domain.Invalid, "management scope is fixed")
+		}
 		if req.ManagementKey != "" || req.ManagementSubject != "" || len(req.ManagementEvidence) > 0 {
 			return s.createManagement(ctx, tx, a, req)
 		}
@@ -132,6 +155,15 @@ func (s *Store) CreateTask(ctx context.Context, actor string, req domain.TaskReq
 			RetryPolicy: domain.RetryPolicy{MaxRetries: 3, BackoffSeconds: 30}}
 		if req.Coordination != nil {
 			if err := configureTask(ctx, tx, a, p, &t, req.Coordination); err != nil {
+				return t, err
+			}
+		}
+		if req.CompletionMode != "" && req.CompletionMode != domain.CompletionCollaborative {
+			var owner string
+			if req.CompletionMode == domain.CompletionFinishIt && req.Coordination != nil {
+				owner = req.Coordination.OwnerID
+			}
+			if err := s.setCompletion(ctx, tx, a, p, &t, req.CompletionMode, owner); err != nil {
 				return t, err
 			}
 		}
@@ -287,6 +319,10 @@ func validateChange(req domain.TaskChange) error {
 	fields := map[string]string{
 		"edit":                 "title description acceptance_criteria priority importance attachment_ids input_file_ids publication_version_ids project_epoch",
 		"coordinate":           "coordination project_epoch",
+		"completion-mode":      "completion_mode agent_id project_epoch",
+		"request-support":      "support_request project_epoch",
+		"dismiss-support":      "support_task_id project_epoch",
+		"inherit-priority":     "project_epoch",
 		"recurrence":           "recurrence",
 		"recurrence-reconcile": "reconcile",
 		"verification-policy":  "skip_verification",
@@ -384,7 +420,38 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 				return t, err
 			}
 		}
+		if err := guardSupportChange(p, &t, a, req); err != nil {
+			return t, err
+		}
 		switch req.Kind {
+		case "completion-mode":
+			if err := s.setCompletion(ctx, tx, a, p, &t, req.CompletionMode, req.AgentID); err != nil {
+				return t, err
+			}
+		case "request-support":
+			if err := validateSupport(a, p, &t, req.SupportRequest); err != nil {
+				return t, err
+			}
+			if err := s.requestSupport(ctx, tx, a, p, &t, req.SupportRequest); err != nil {
+				return t, err
+			}
+		case "dismiss-support":
+			if err := s.dismissSupport(ctx, tx, a, p, &t, req.SupportTaskID, req.Reason); err != nil {
+				return t, err
+			}
+		case "inherit-priority":
+			if err := requireAuthority(a, p); err != nil {
+				return t, err
+			}
+			if t.SupportFor == nil || !t.SupportFor.PriorityOverride {
+				return t, domain.Fail(domain.Invalid, "there is no support priority override")
+			}
+			parent, err := get[domain.Task](ctx, tx, "tasks", t.SupportFor.TaskID)
+			if err != nil {
+				return t, err
+			}
+			t.Priority = parent.Priority
+			t.SupportFor.PriorityOverride = false
 		case "coordinate":
 			if err := configureTask(ctx, tx, a, p, &t, req.Coordination); err != nil {
 				return t, err
@@ -485,6 +552,9 @@ func (s *Store) ChangeTask(ctx context.Context, actor, id string, req domain.Tas
 					}
 				}
 				if t.AssigneeID != req.AgentID {
+					if t.AssigneeID != "" {
+						t.HandoffCount++
+					}
 					t.WorkspaceRef = ""
 				}
 				t.AssigneeID = req.AgentID
@@ -746,6 +816,9 @@ ON CONFLICT(agent_id,entry_id,generation) DO UPDATE SET state='handled'`, a.ID, 
 			waiting.Since = s.timestamp()
 			t.Waiting, t.Clarity, t.Status = &waiting, nil, domain.Paused
 		case "revert":
+			if len(t.SupportRequests) > 0 && !authority(a, p) {
+				return t, domain.Fail(domain.Denied, "reverting coordinated work requires project authority")
+			}
 			var data []byte
 			if err := tx.QueryRowContext(ctx, "SELECT snapshot FROM histories WHERE source_id = ? AND sequence = ?", t.ID, req.HistorySequence).Scan(&data); err != nil {
 				if err == sql.ErrNoRows {
@@ -765,6 +838,16 @@ ON CONFLICT(agent_id,entry_id,generation) DO UPDATE SET state='handled'`, a.ID, 
 				return t, domain.Fail(domain.Prerequisite, "only stopped terminal tasks can be archived")
 			}
 			t.ArchivedAt = s.timestamp()
+			if t.SupportFor != nil {
+				if err := s.expireSupportEscalation(ctx, tx, t.ID); err != nil {
+					return t, err
+				}
+			}
+			for _, r := range t.SupportRequests {
+				if err := s.expireSupportEscalation(ctx, tx, r.TaskID); err != nil {
+					return t, err
+				}
+			}
 		case "stop":
 			if a.ID != t.AssigneeID && !authority(a, p) {
 				return t, domain.Fail(domain.Denied, "only the worker or project authority can stop execution")
@@ -895,6 +978,17 @@ func (s *Store) Tasks(ctx context.Context, actor string, query domain.ListQuery)
 	page.Items, err = scanJSON[domain.Task](rows)
 	if err != nil {
 		return page, err
+	}
+	// A dense task page may include thousands of nested support summaries.
+	// End the page on a whole task, keeping the caller's original cursor key.
+	// This leaves room for the task bodies in the fixed native framing budget.
+	links := 0
+	for i, item := range page.Items {
+		links += len(item.SupportRequests)
+		if links > domain.MaxPageSupportSummaries {
+			limit = min(limit, i)
+			break
+		}
 	}
 	if len(page.Items) > limit {
 		page.Items = page.Items[:limit]

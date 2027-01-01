@@ -70,6 +70,18 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 		if kind != domain.ExecutionRun && kind != domain.VerificationRun && kind != domain.RecoveryRun {
 			return domain.Run{}, domain.Fail(domain.Invalid, "claim kind must be execution, verification or recovery")
 		}
+		if kind == domain.VerificationRun && req.CompletionMode != "" {
+			return domain.Run{}, domain.Fail(domain.Invalid, "independent verification cannot supply an execution mode")
+		}
+		if kind != domain.VerificationRun && req.CompletionMode != t.CompletionMode {
+			return domain.Run{}, domain.Fail(domain.Conflict, "completion mode changed or worker requires an upgrade")
+		}
+		if kind == domain.RecoveryRun && t.CompletionMode == domain.CompletionReviewOnly {
+			return domain.Run{}, domain.Fail(domain.Denied, "review-only does not permit tool-based recovery")
+		}
+		if kind == domain.ExecutionRun && t.SupportFor != nil && !mayExecuteSupport(p, t, a.ID) {
+			return domain.Run{}, domain.Fail(domain.Denied, "current project route does not permit this supporter")
+		}
 		if kind != domain.RecoveryRun && req.SourceRunID != "" {
 			return domain.Run{}, domain.Fail(domain.Invalid, "source_run_id is only valid for a recovery claim")
 		}
@@ -113,7 +125,7 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 			if err != nil {
 				return domain.Run{}, err
 			}
-			if t.WorkspaceRef == "" || t.Waiting != nil || !valid {
+			if t.WorkspaceRef == "" && t.CompletionMode != domain.CompletionReviewOnly || t.Waiting != nil || !valid {
 				return domain.Run{}, domain.Fail(domain.Prerequisite, "current readiness approval, workspace, and resolved blockers are required")
 			}
 			if t.Clarity == nil || t.Clarity.ActorID != a.ID || t.Clarity.SpecGeneration != t.SpecGeneration || t.Clarity.DiscussionGeneration != t.DiscussionGeneration || t.Clarity.ProjectEpoch != p.Epoch {
@@ -190,7 +202,7 @@ func (s *Store) saveRun(ctx context.Context, tx *sql.Tx, run domain.Run) error {
 func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.ReportRequest) (domain.ReportOutcome, error) {
 	return mutate(ctx, s, actor, "task.report:"+taskID, req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.ReportOutcome, error) {
 		var outcome domain.ReportOutcome
-		if !slices.Contains([]string{"completed", "paused", "failed", "stopped", "interrupted", "reconciled", domain.RecoveryNotStarted}, req.Outcome) {
+		if !slices.Contains([]string{"completed", "support", "paused", "failed", "stopped", "interrupted", "reconciled", domain.RecoveryNotStarted}, req.Outcome) {
 			return outcome, domain.Fail(domain.Invalid, "unsupported report outcome")
 		}
 		if err := domain.CheckText(req.Summary, "report summary", 32768, true); err != nil {
@@ -226,6 +238,9 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 		if t.ActiveRun == nil || t.ActiveRun.ID != run.ID || run.State != "running" || req.SpecGeneration != run.SpecGeneration {
 			return outcome, domain.Fail(domain.Conflict, "run is no longer the active ownership generation")
 		}
+		if (req.Outcome == "support") != (req.SupportRequest != nil) || req.SupportRequest != nil && (run.Kind != domain.ExecutionRun || req.Waiting != nil || req.SafeToRetry || t.CompletionMode != domain.CompletionFinishIt) {
+			return outcome, domain.Fail(domain.Invalid, "only a finish-it execution may yield a structured support request")
+		}
 		if (req.Outcome == "reconciled" || req.Outcome == domain.RecoveryNotStarted) && run.Kind != domain.RecoveryRun {
 			return outcome, domain.Fail(domain.Invalid, "only a recovery run can report reconciliation")
 		}
@@ -257,7 +272,12 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 		// reapproval or a pause/resume during that gap cannot authorize the
 		// older execution retroactively. Keep its evidence for reconciliation.
 		// Certificate rotation and repeated AI requests do not count as pauses.
-		if req.Outcome == "completed" {
+		if req.Outcome == "support" && t.DiscussionGeneration != run.DiscussionGeneration {
+			// Do not spawn a helper against a superseded snapshot. Settle this
+			// report with the same retained-evidence fence as other stale work.
+			stale = true
+		}
+		if req.Outcome == "completed" || req.Outcome == "support" {
 			stale = stale || run.ProjectEpoch != project.Epoch || (!a.Founder && a.Mode != "ai")
 			if !stale && run.AgentRevision > 0 && a.Revision > run.AgentRevision {
 				var pauseRevision int64
@@ -295,7 +315,35 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 			}
 		} else {
 			switch req.Outcome {
+			case "support":
+				t.Status, t.UnsafeRetry = domain.Todo, false
+				if err := s.applyRunFeedback(ctx, tx, project, &t, run, req.OperationID, false); err != nil {
+					return outcome, err
+				}
+				if err := validateSupport(a, project, &t, req.SupportRequest); err != nil {
+					// A deterministic rejection must not strand a signed outbox entry.
+					// The request validates before any helper or notice is written.
+					switch domain.AsFault(err).Code {
+					case domain.Invalid, domain.Prerequisite, domain.Conflict:
+						run.State = "paused"
+						t.Failures++
+						t.UnsafeRetry = true
+						t.Readiness = nil
+						t.Status = domain.Paused
+						t.Waiting = &domain.Waiting{Kind: "retry", Reason: "Support needs delegate review: " + err.Error(), Since: s.timestamp()}
+						if err := s.notifySupport(ctx, tx, project, t.ID, "Review the retained support request before retrying."); err != nil {
+							return outcome, err
+						}
+					default:
+						return outcome, err
+					}
+				} else if err := s.requestSupport(ctx, tx, a, project, &t, req.SupportRequest); err != nil {
+					return outcome, err
+				}
 			case "completed":
+				if t.CompletionMode == domain.CompletionReviewOnly && len(req.Evidence) == 0 {
+					return outcome, domain.Fail(domain.Invalid, "review-only requires evidence")
+				}
 				if err := s.captureResultSource(ctx, tx, &t); err != nil {
 					return outcome, err
 				}

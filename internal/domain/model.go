@@ -125,16 +125,17 @@ type Agent struct {
 }
 
 type Project struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	OwnerID     string   `json:"owner_id"`
-	Delegates   []string `json:"delegates"`
-	Verifiers   []string `json:"verifiers,omitempty"`
-	Revision    int64    `json:"revision"`
-	Epoch       int64    `json:"epoch"`
-	Archived    bool     `json:"archived"`
-	CreatedAt   int64    `json:"created_at"`
+	SupportRoutes []SupportRoute `json:"support_routes,omitempty"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	OwnerID       string         `json:"owner_id"`
+	Delegates     []string       `json:"delegates"`
+	Verifiers     []string       `json:"verifiers,omitempty"`
+	Revision      int64          `json:"revision"`
+	Epoch         int64          `json:"epoch"`
+	Archived      bool           `json:"archived"`
+	CreatedAt     int64          `json:"created_at"`
 }
 
 type Status string
@@ -272,6 +273,11 @@ type TaskSummary struct {
 }
 
 type Task struct {
+	CompletionMode       string           `json:"completion_mode,omitempty"`
+	SupportFor           *SupportLink     `json:"support_for,omitempty"`
+	SupportRequests      []SupportSummary `json:"support_requests,omitempty"`
+	HandoffCount         int              `json:"handoff_count,omitempty"`
+	ReworkCount          int              `json:"rework_count,omitempty"`
 	ManagementKey        string           `json:"management_key,omitempty"`
 	ManagementSubject    string           `json:"management_subject,omitempty"`
 	Source               *TaskSource      `json:"source,omitempty"`
@@ -336,7 +342,7 @@ type Task struct {
 // decision even when a template would normally skip it. IndependentVerification
 // limits who may review a result if reviewed. A named reviewer requires review.
 func (t Task) VerificationRequired() bool {
-	return t.ProjectID == FoundationProjectID || t.ProjectID == AdhocProjectID ||
+	return t.SupportFor != nil || t.ProjectID == FoundationProjectID || t.ProjectID == AdhocProjectID ||
 		t.Source != nil || t.ResultSource != nil || t.BuildID != "" || len(t.Policy.RequiredActors) != 0
 }
 

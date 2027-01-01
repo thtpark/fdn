@@ -196,12 +196,12 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 			return "", err
 		}
 		sourceID, _, _ := strings.Cut(item.key, ".")
-		if !domain.IsSupervisionMessageID(sourceID) {
+		if !domain.IsSupervisionMessageID(sourceID) && !domain.IsSupportMessageID(sourceID) {
 			if err := e.State.Put(ctx, "last-management-finding", strings.HasPrefix(item.key, "responsibility_")); err != nil {
 				return "", err
 			}
 		}
-		if saved.Status != domain.Todo {
+		if saved.Status != domain.Todo || saved.AssigneeID != me.ID {
 			continue
 		}
 		return saved.ID, nil
@@ -245,6 +245,49 @@ func (e *Engine) staleInspection(ctx context.Context, t domain.Task, p domain.Pr
 					return false, err
 				}
 				stale = source.ArchivedAt != 0 || source.Status.Terminal()
+			}
+		case domain.IsSupportMessageID(id):
+			if t.ManagementKey != domain.SupportEscalationKey(p, id, e.Client.Credential.AgentID) ||
+				!slices.Contains(p.Delegates, e.Client.Credential.AgentID) {
+				stale = true
+				break
+			}
+			m, err := api.Call[domain.Message](ctx, e.Client, http.MethodGet, api.Path("messages", id), nil)
+			if err != nil {
+				if domain.AsFault(err).Code == domain.NotFound {
+					stale = true
+					break
+				}
+				return false, err
+			}
+			stale = m.Origin != "service" || m.Kind != "health" || m.RecipientID != e.Client.Credential.AgentID ||
+				m.State == "stale" || m.State == "handled"
+			if !stale && t.RelatedTaskID != "" {
+				child, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", t.RelatedTaskID), nil)
+				if err != nil {
+					if domain.AsFault(err).Code == domain.NotFound {
+						stale = true
+						break
+					}
+					return false, err
+				}
+				stale = child.ArchivedAt != 0 || child.SupportFor == nil || child.SupportFor.Dismissed || child.Status == domain.Done
+				if !stale && !child.Status.Terminal() && child.SupportFor.Escalation == "" &&
+					!(child.Status == domain.Paused && !child.UnsafeRetry && child.Waiting != nil && child.Waiting.Kind == "retry" && child.Failures >= child.RetryPolicy.MaxRetries+1) {
+					stale = true
+				}
+				if !stale {
+					parent, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", child.SupportFor.TaskID), nil)
+					if err != nil {
+						if domain.AsFault(err).Code == domain.NotFound {
+							stale = true
+							break
+						}
+						return false, err
+					}
+					stale = parent.ArchivedAt != 0 || parent.Status.Terminal() || parent.CompletionMode != domain.CompletionFinishIt ||
+						!slices.Contains(parent.PendingDependencies, child.ID)
+				}
 			}
 		case t.RelatedTaskID != "":
 			source, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", id), nil)
@@ -307,20 +350,34 @@ func (e *Engine) supervisionNotices(ctx context.Context, me domain.Agent, projec
 			return nil, err
 		}
 		for _, m := range page.Items {
-			if !domain.IsSupervisionMessageID(m.ID) || m.Origin != "service" || m.Kind != "health" ||
+			isSupervision := domain.IsSupervisionMessageID(m.ID)
+			isSupport := domain.IsSupportMessageID(m.ID)
+			if (!isSupervision && !isSupport) || m.Origin != "service" || m.Kind != "health" ||
 				m.State != "pending" || m.RecipientID != me.ID || m.SenderID != me.ID || m.ResponseRequest {
 				continue
 			}
-			p, ok := projects[domain.SupervisionMessageProject(m.Body)]
+			var projectID, opPrefix string
+			if isSupport {
+				projectID, opPrefix = domain.SupportMessageProject(m.Body), "support."
+			} else {
+				projectID, opPrefix = domain.SupervisionMessageProject(m.Body), "supervision."
+			}
+			p, ok := projects[projectID]
 			if !ok {
 				_, receiptErr := commit[domain.Message](ctx, e, http.MethodPost, api.Path("messages", m.ID, "receipt"),
-					domain.MessageReceipt{Command: domain.Command{OperationID: "supervision." + domain.Hash(m.ID) + ".stale", ExpectedRevision: m.Revision}, State: "stale"})
+					domain.MessageReceipt{Command: domain.Command{OperationID: opPrefix + domain.Hash(m.ID) + ".stale", ExpectedRevision: m.Revision}, State: "stale"})
 				if receiptErr != nil && !slices.Contains([]domain.Code{domain.Conflict, domain.NotFound, domain.Denied}, domain.AsFault(receiptErr).Code) {
 					return pending, receiptErr
 				}
 				continue
 			}
-			if key := domain.SupervisionKey(p, m.ID, me.ID); key != "" {
+			var key string
+			if isSupport {
+				key = domain.SupportEscalationKey(p, m.ID, me.ID)
+			} else {
+				key = domain.SupervisionKey(p, m.ID, me.ID)
+			}
+			if key != "" {
 				pending = append(pending, managementCase{project: p, key: key})
 			}
 		}

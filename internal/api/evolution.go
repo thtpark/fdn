@@ -28,6 +28,7 @@ var versionOneLimits = message.FieldLimits{
 	"Go_Project": 10, "Go_GrantRequest": 5, "Go_Task": 57, "Go_TaskChange": 36, "Go_TaskRequest": 23, "Go_TaskCoordination": 4,
 	"Go_ProviderCatalogBinding": 3, "Go_ProviderModelCatalog": 8, "Go_Responsibility": 19, "Go_ResponsibilityRequest": 13,
 	"Go_UpgradeRollout": 8, "Go_UpgradeRolloutStep": 7, "Go_UpgradeRolloutRequest": 6,
+	"Go_ClaimRequest": 10, "Go_ProjectChange": 6, "Go_ReportRequest": 14,
 	"Go_ReportOutcome": 4, "Go_Settlement": 6, "Go_HistoryPage": 10, "Go_VersionHistory": 4, "Go_VersionEntry": 4,
 }
 
@@ -60,8 +61,8 @@ func frozenOperation(base, current string) string {
 	return ""
 }
 
-var currentProfile = sync.OnceValue(func() domain.ProtocolManifest {
-	m, err := protocolManifest(evolution.Profile)
+var legacyProfile = sync.OnceValue(func() domain.ProtocolManifest {
+	m, err := protocolManifest(evolution.LegacyProfile)
 	if err != nil {
 		panic(err)
 	}
@@ -70,16 +71,23 @@ var currentProfile = sync.OnceValue(func() domain.ProtocolManifest {
 
 func registerCompatibilityOperations(s *Server, spec *messageOperation) {
 	base := capabilityBase(spec.name)
-	if !evolution.Supports(base) {
+	if !evolution.Supports(base) && !evolution.SupportsCompletion(base) {
 		return
 	}
 	// Stable names are always aliases for the same guarded handler. Frozen
 	// projections are extended here only alongside a new explicit revision.
-	if selected := currentProfile().Selected[base]; selected != "" {
-		s.addLegacyMessageOperation(spec, selected, versionOneLimits, nil)
+	if evolution.SupportsCompletion(base) {
+		s.addLegacyMessageOperation(spec, base+".v2", nil, nil)
 	}
 	if evolution.SupportsResponsibilityV2(base) {
 		s.addLegacyMessageOperation(spec, base+".v2", responsibilityV2Limits, nil)
+	}
+	if selected := legacyProfile().Selected[base]; selected != "" {
+		s.addLegacyMessageOperation(spec, selected, versionOneLimits, nil)
+	}
+	if base == evolution.Claim || base == evolution.Settlement {
+		s.addLegacyMessageOperation(spec, base, versionOneLimits, nil)
+		return
 	}
 	if old := frozenOperation(base, strings.TrimPrefix(spec.name, base+".")); old != "" && old != spec.name {
 		s.addLegacyMessageOperation(spec, old, versionOneLimits, nil)
@@ -162,7 +170,7 @@ func (s *Server) evolutionRoutes() {
 		return report, nil
 	})
 	body(s, "POST /v1/protocol/ack", false, func(r *operationRequest, a domain.Agent, q domain.ProtocolAck) (string, error) {
-		if q.Profile != evolution.Profile {
+		if q.Profile != evolution.Profile && q.Profile != evolution.LegacyProfile {
 			return "", domain.Fail(domain.Invalid, "unknown acknowledgement profile")
 		}
 		offer, err := protocolManifest(q.Profile)

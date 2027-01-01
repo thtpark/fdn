@@ -81,7 +81,7 @@ func TestResponsibilityOfferOnlySelectsOfferedRevisions(t *testing.T) {
 	}{
 		{Profile, base + ".v1", 0},
 		{ResponsibilityOffer, base + ".v2", 0},
-		{base + ".v1," + base + ".v2,query.tasks.v2", base + ".v2", 2},
+		{base + ".v1," + base + ".v2,query.history.v2", base + ".v2", 2},
 		{base + ".v2," + base + ".v1", base + ".v2", 1},
 	} {
 		m, err := Negotiate(tc.profile, "1.0.0", nil)
@@ -92,7 +92,7 @@ func TestResponsibilityOfferOnlySelectsOfferedRevisions(t *testing.T) {
 			t.Fatal("handoff offer changed", m)
 		}
 	}
-	for _, profile := range []string{ResponsibilityOffer, "query.tasks.v2"} {
+	for _, profile := range []string{ResponsibilityOffer, "query.history.v2"} {
 		m, err := Negotiate(profile, "1.0.0", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -101,7 +101,7 @@ func TestResponsibilityOfferOnlySelectsOfferedRevisions(t *testing.T) {
 			m.Selected[base] = base + ".v1"
 		} else {
 			m.Unsupported = nil
-			m.Selected["query.tasks"] = "query.tasks.v2"
+			m.Selected["query.history"] = "query.history.v2"
 		}
 		m.Digest = Digest(m)
 		if Validate(m, profile) == nil {

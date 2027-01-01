@@ -69,6 +69,7 @@ type ResponsibilityFollowUp struct {
 }
 
 type Reply struct {
+	SupportRequest     *domain.SupportRequest  `json:"support_request,omitempty"`
 	ReadTools          []string                `json:"read_tools,omitempty"`
 	FollowUp           *ResponsibilityFollowUp `json:"follow_up,omitempty"`
 	Triage             *TaskTriageChoice       `json:"triage,omitempty"`
@@ -100,6 +101,18 @@ func (r Reply) RequestsResponse() bool {
 const maxCheckpointBytes = 256
 
 func (r Reply) Validate() error {
+	if r.SupportRequest != nil || r.Outcome == "support" {
+		// Yielding a task for assistance is a single controller operation.
+		// Do not apply any unrelated choice when recovering a retained reply.
+		if r.Outcome != "support" || r.SupportRequest == nil || r.SupportRequest.Validate() != nil ||
+			r.ReadTools != nil || r.FollowUp != nil || r.Triage != nil || r.Decision != "" ||
+			len(r.Messages)+len(r.Questions)+len(r.AnswerIDs) != 0 || r.SafeToRetry ||
+			r.Description != nil || r.AcceptanceCriteria != nil || r.MessageRead ||
+			r.RequestDecision != "" || r.ResponseRequested != nil || r.Action != nil ||
+			r.Recovery != nil || r.PublicReport != nil || r.Preferences != nil {
+			return domain.Fail(domain.Provider, "support requires one scoped capability request and no additional actions")
+		}
+	}
 	if r.ReadTools != nil {
 		// A selection names observations only. The worker resolves the assignment's
 		// grants separately and evaluates the resulting evidence in a new call.
@@ -211,7 +224,7 @@ func (r Reply) Validate() error {
 	if r.RequestDecision != "" && (r.Outcome != "responded" || !slices.Contains([]string{"accept", "defer", "decline", "answer"}, r.RequestDecision)) {
 		return domain.Fail(domain.Provider, "request_decision requires responded and accept/defer/decline/answer")
 	}
-	if !slices.Contains([]string{"reviewed", "clear", "blocked", "completed", "paused", "failed", "responded", "researched", "reconciled"}, r.Outcome) {
+	if !slices.Contains([]string{"reviewed", "clear", "blocked", "completed", "paused", "failed", "responded", "researched", "reconciled", "support"}, r.Outcome) {
 		return domain.Fail(domain.Provider, "provider reply has an unsupported outcome")
 	}
 	if r.Decision != "" && (r.Outcome != "reviewed" || (r.Decision != "accept" && r.Decision != "rework")) {
@@ -258,6 +271,12 @@ func (r Reply) Validate() error {
 }
 
 func (inv Invocation) validateReply(r *Reply) error {
+	if r.SupportRequest != nil {
+		phase, conversation := promptPhaseMeta(inv.Prompt)
+		if !inv.AllowSupport || !inv.Coding || inv.Preparation || phase != domain.ExecutionRun || conversation {
+			return domain.Fail(domain.Provider, "support is only available during the owning task's execution")
+		}
+	}
 	if r.ReadTools != nil {
 		phase, conversation := promptPhaseMeta(inv.Prompt)
 		if phase != "responsibility" || inv.Coding || inv.Preparation || conversation {
@@ -295,6 +314,7 @@ type Invocation struct {
 	Prompt       string
 	Workspace    string
 	Coding       bool
+	AllowSupport bool
 	Preparation  bool
 	Timeout      time.Duration
 	StallTimeout time.Duration

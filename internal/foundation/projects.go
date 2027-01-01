@@ -22,7 +22,16 @@ func (s *Store) ChangeProject(ctx context.Context, actor, id string, req domain.
 		if err := domain.CheckText(req.Reason, "project change reason", 8192, true); err != nil {
 			return p, err
 		}
-		if req.Name == nil && req.Description == nil && req.Archived == nil {
+		routesOnly := req.SupportRoutes != nil
+		if routesOnly {
+			if req.Name != nil || req.Description != nil || req.Archived != nil {
+				return p, domain.Fail(domain.Invalid, "change support routing separately from the project scope")
+			}
+			if err := validateSupportRoutes(ctx, tx, p, *req.SupportRoutes); err != nil {
+				return p, err
+			}
+			p.SupportRoutes = *req.SupportRoutes
+		} else if req.Name == nil && req.Description == nil && req.Archived == nil {
 			return p, domain.Fail(domain.Invalid, "project change must include an editable field")
 		}
 		if req.Name != nil {
@@ -44,7 +53,10 @@ func (s *Store) ChangeProject(ctx context.Context, actor, id string, req domain.
 			return p, err
 		}
 		p.Revision++
-		p.Epoch++
+		// A routing-only edit never stops an admitted run or changes an approval.
+		if !routesOnly {
+			p.Epoch++
+		}
 		data, err := encode(p)
 		if err != nil {
 			return p, err
@@ -52,18 +64,20 @@ func (s *Store) ChangeProject(ctx context.Context, actor, id string, req domain.
 		if _, err := tx.ExecContext(ctx, "UPDATE projects SET data = ? WHERE id = ?", data, p.ID); err != nil {
 			return p, err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT data FROM tasks WHERE project_id = ? AND json_extract(data,'$.active_run') IS NOT NULL", p.ID)
-		if err != nil {
-			return p, err
-		}
-		tasks, err := scanJSON[domain.Task](rows)
-		if err != nil {
-			return p, err
-		}
-		for _, task := range tasks {
-			task.ActiveRun.StopRequested = true
-			if err := s.saveTask(ctx, tx, &task, a.ID, "project-changed", req.Reason); err != nil {
+		if !routesOnly {
+			rows, err := tx.QueryContext(ctx, "SELECT data FROM tasks WHERE project_id = ? AND json_extract(data,'$.active_run') IS NOT NULL", p.ID)
+			if err != nil {
 				return p, err
+			}
+			tasks, err := scanJSON[domain.Task](rows)
+			if err != nil {
+				return p, err
+			}
+			for _, task := range tasks {
+				task.ActiveRun.StopRequested = true
+				if err := s.saveTask(ctx, tx, &task, a.ID, "project-changed", req.Reason); err != nil {
+					return p, err
+				}
 			}
 		}
 		if err := s.history(ctx, tx, p.ID, a.ID, "change", p, req.Reason); err != nil {

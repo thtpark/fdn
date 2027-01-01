@@ -1678,6 +1678,38 @@ versioned provider-catalog and task-policy schema extensions without changing
 the frozen base S2 session contract, so existing native receivers retain
 connectivity while peers agree on the exact extension digest before decoding.
 
+## Completion and support records
+
+The optional `completion_mode` defaults to collaborative. Finish it binds
+`assignee_id` to `coordination.owner_id`. An ordinary assignment or coordination
+edit cannot transfer that commitment. Explicit mode changes advance the
+specification and clear prior approval. Review only requires a tool-disabled
+assessment with evidence. The mode is part of execution and recovery claims.
+A legacy worker cannot accidentally claim either non-default mode.
+`handoff_count` and `rework_count` count changes observed since upgrade.
+
+A structured `support` execution report closes its run and creates a separate
+same-project task atomically. The original operation ID covers both records.
+The support task stores `support_for`. Its parent holds a bounded projection
+in `support_requests`. SQL18 indexes these links alongside ordinary dependencies
+for cycle checks and wakeups. Together they are limited to 32 direct links.
+Only accepted evidence appears on the parent, capped at 1,024 bytes plus an
+ellipsis. A page ends at a task boundary before 1,024 support summaries are
+exceeded. Clients must follow the cursor even on a short page.
+
+Support waits clear clarity and suspend execution. They preserve the same
+approved outcome. Releasing a wait rechecks the current graph, assignment,
+approval, retry state and authority. The support task requires its own
+independent readiness and verification. Dismissing a request records a
+separate leadership decision and never fabricates approval.
+
+A route-only project change advances revision while preserving epoch and
+admitted work. Each project can have 64 case-insensitively unique capability
+names up to 128 bytes with up to 32 distinct helpers per name. Routing is
+a scheduling constraint. It grants no project membership or privileges.
+The bounded project health sweep revisits unresolved requests and emits
+private escalation notices when intervention becomes necessary.
+
 ## Task coordination
 
 The optional `coordination` object on a task records `owner_id`, sorted
@@ -2172,6 +2204,13 @@ strict request limits and projected results. Unsupported IDs and unrecognized
 base fingerprints fail closed. Existing join, identity and owner checks apply.
 
 `GET /v1/protocol` accepts a named profile or explicit versioned offer.
+The `foundation-2` profile selects v2 project and task operations including
+claim and settlement. It retains the existing report retirement notices.
+The original `foundation-1` profile, historical task digests and session
+handshake remain compatible. New clients may probe the older profile after
+an explicit unknown-profile rejection during initial discovery. They never
+retry a business mutation under another name. Upgrade the server, identity
+proxy and controller before using completion features.
 `POST /v1/protocol/ack` stores the current profile digest in
 `protocol-receipt:<agent>` with ordinary idempotency receipts.
 The worker retains its manifest and receipt locally. These are observations

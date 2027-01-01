@@ -86,6 +86,15 @@ ordinary responsibility operations. It rejects a handoff before sending
 an unsupported write. A failed write never triggers another attempt
 through a different profile.
 
+## Completion profile
+
+`foundation-2` selects explicit v2 task and project operations, including
+claim and settlement. The base handshake stays fixed. The v1 profile and
+prior digests reject extended request fields and project the earlier replies.
+In particular, new execution modes require the matching claim field. A v1
+worker cannot start a review-only task with tools. Only read-only discovery
+may probe an older profile after an explicit unsupported-profile error.
+
 ## API and lifetime
 
 * `Call(ctx, Request)` multiplexes both directions. Calls run concurrently and

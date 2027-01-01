@@ -433,9 +433,13 @@ func Contracts() (base, rollout string, err error) {
 			reflect.TypeFor[domain.ResponsibilityHandoffTask](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffTask]]():
 			// These nested messages belong only to the responsibility extension.
 			continue
-		case reflect.TypeFor[domain.TaskCoordination](), reflect.TypeFor[domain.Page[domain.TaskCoordination]]():
-			// Task coordination is nested exclusively in the task extension.
-			// Do not register its standalone page, map and list in the base.
+		case reflect.TypeFor[domain.SupportRequest](), reflect.TypeFor[domain.Page[domain.SupportRequest]](),
+			reflect.TypeFor[domain.SupportRoute](), reflect.TypeFor[domain.Page[domain.SupportRoute]](),
+			reflect.TypeFor[domain.SupportSummary](), reflect.TypeFor[domain.Page[domain.SupportSummary]](),
+			reflect.TypeFor[domain.SupportLink](), reflect.TypeFor[domain.Page[domain.SupportLink]](),
+			reflect.TypeFor[domain.TaskCoordination](), reflect.TypeFor[domain.Page[domain.TaskCoordination]]():
+			// Task coordination and support structures are nested exclusively
+			// in the task extension. Do not register standalone forms in the base.
 			continue
 		}
 		if rolloutRoot(t) {
@@ -462,15 +466,20 @@ func Contracts() (base, rollout string, err error) {
 	// These fields are versioned with their respective operations. Keep the
 	// base descriptor byte-identical so installed maintenance receivers can join.
 	core.MessageType = slices.DeleteFunc(core.MessageType, func(m *descriptorpb.DescriptorProto) bool {
-		return m.GetName() == "Go_TaskCoordination" || handoffMessages[m.GetName()]
+		switch m.GetName() {
+		case "Go_TaskCoordination", "Go_SupportRequest", "Go_SupportLink", "Go_SupportRoute", "Go_SupportSummary", "List_Go_SupportSummary", "List_Go_SupportRoute":
+			return true
+		}
+		return handoffMessages[m.GetName()]
 	})
 	for _, m := range core.MessageType {
 		switch m.GetName() {
-		case "Go_Task", "Go_TaskChange", "Go_TaskRequest", "Go_Project", "Go_GrantRequest":
+		case "Go_Task", "Go_TaskChange", "Go_TaskRequest", "Go_Project", "Go_GrantRequest", "Go_ProjectChange", "Go_ReportRequest", "Go_ClaimRequest":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
 				switch f.GetName() {
 				case "skip_verification", "management_key", "management_subject", "management_evidence", "verification_only", "verifiers",
-					"coordination", "pending_dependencies", "coordination_since", "escalated_at", "dependency_revision":
+					"coordination", "pending_dependencies", "coordination_since", "escalated_at", "dependency_revision",
+					"completion_mode", "support_request", "support_for", "support_requests", "support_task_id", "support_routes", "handoff_count", "rework_count":
 					return true
 				}
 				return false
@@ -537,6 +546,7 @@ func renderContract(file *descriptorpb.FileDescriptorProto, dependency string) s
 func TaskContract() (string, error) {
 	file, err := contractFile([]reflect.Type{
 		reflect.TypeFor[domain.Project](), reflect.TypeFor[domain.GrantRequest](),
+		reflect.TypeFor[domain.ProjectChange](), reflect.TypeFor[domain.ClaimRequest](), reflect.TypeFor[domain.ReportRequest](),
 		reflect.TypeFor[domain.TaskRequest](), reflect.TypeFor[domain.TaskChange](),
 		reflect.TypeFor[domain.ListQuery](), reflect.TypeFor[domain.Page[domain.Task]](),
 		reflect.TypeFor[domain.ReportOutcome](),
@@ -546,6 +556,9 @@ func TaskContract() (string, error) {
 	}
 	names := map[string]bool{
 		"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true,
+		"Go_ProjectChange": true, "Go_ClaimRequest": true, "Go_ReportRequest": true,
+		"Go_SupportLink": true, "Go_SupportSummary": true, "Go_SupportRequest": true, "Go_SupportRoute": true,
+		"List_Go_SupportSummary": true, "List_Go_SupportRoute": true,
 		"Go_ProviderCatalogBinding": true, "Go_ReportOutcome": true, "Go_ListQuery": true,
 		"Go_TaskRequest": true, "Go_TaskChange": true, "Go_TaskCoordination": true,
 		"Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true,

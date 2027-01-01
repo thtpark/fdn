@@ -1350,6 +1350,10 @@
     }
   },
   "ClaimRequest": {
+    "CompletionMode": {
+      "id": 12,
+      "name": "completion_mode"
+    },
     "ExpectedRevision": {
       "id": 2,
       "name": "expected_revision"
@@ -3840,6 +3844,10 @@
       "id": 6,
       "name": "revision"
     },
+    "SupportRoutes": {
+      "id": 11,
+      "name": "support_routes"
+    },
     "Verifiers": {
       "id": 10,
       "name": "verifiers"
@@ -3869,6 +3877,10 @@
     "Reason": {
       "id": 6,
       "name": "reason"
+    },
+    "SupportRoutes": {
+      "id": 7,
+      "name": "support_routes"
     }
   },
   "ProjectRequest": {
@@ -4619,6 +4631,10 @@
     "Summary": {
       "id": 10,
       "name": "summary"
+    },
+    "SupportRequest": {
+      "id": 15,
+      "name": "support_request"
     },
     "Token": {
       "id": 4,
@@ -7081,6 +7097,102 @@
       "name": "result"
     }
   },
+  "SupportLink": {
+    "Automatic": {
+      "id": 5,
+      "name": "automatic"
+    },
+    "Capability": {
+      "id": 3,
+      "name": "capability"
+    },
+    "Dismissed": {
+      "id": 7,
+      "name": "dismissed"
+    },
+    "Escalation": {
+      "id": 6,
+      "name": "escalation"
+    },
+    "OwnerID": {
+      "id": 2,
+      "name": "owner_id"
+    },
+    "PriorityOverride": {
+      "id": 4,
+      "name": "priority_override"
+    },
+    "TaskID": {
+      "id": 1,
+      "name": "task_id"
+    }
+  },
+  "SupportRequest": {
+    "AcceptanceCriteria": {
+      "id": 3,
+      "name": "acceptance_criteria"
+    },
+    "Capability": {
+      "id": 1,
+      "name": "capability"
+    },
+    "Outcome": {
+      "id": 2,
+      "name": "outcome"
+    }
+  },
+  "SupportRoute": {
+    "AgentIDs": {
+      "id": 2,
+      "name": "agent_ids"
+    },
+    "Automatic": {
+      "id": 3,
+      "name": "automatic"
+    },
+    "Capability": {
+      "id": 1,
+      "name": "capability"
+    }
+  },
+  "SupportSummary": {
+    "AssigneeID": {
+      "id": 4,
+      "name": "assignee_id"
+    },
+    "Capability": {
+      "id": 2,
+      "name": "capability"
+    },
+    "Escalation": {
+      "id": 8,
+      "name": "escalation"
+    },
+    "Evidence": {
+      "id": 9,
+      "name": "evidence"
+    },
+    "Outcome": {
+      "id": 3,
+      "name": "outcome"
+    },
+    "Priority": {
+      "id": 6,
+      "name": "priority"
+    },
+    "PriorityOverride": {
+      "id": 7,
+      "name": "priority_override"
+    },
+    "Status": {
+      "id": 5,
+      "name": "status"
+    },
+    "TaskID": {
+      "id": 1,
+      "name": "task_id"
+    }
+  },
   "SystemEnvironment": {
     "Architecture": {
       "id": 4,
@@ -7136,6 +7248,10 @@
       "id": 28,
       "name": "clarity"
     },
+    "CompletionMode": {
+      "id": 58,
+      "name": "completion_mode"
+    },
     "Coordination": {
       "id": 53,
       "name": "coordination"
@@ -7171,6 +7287,10 @@
     "Failures": {
       "id": 33,
       "name": "failures"
+    },
+    "HandoffCount": {
+      "id": 61,
+      "name": "handoff_count"
     },
     "ID": {
       "id": 1,
@@ -7292,6 +7412,10 @@
       "id": 15,
       "name": "revision"
     },
+    "ReworkCount": {
+      "id": 62,
+      "name": "rework_count"
+    },
     "SkipVerification": {
       "id": 50,
       "name": "skip_verification"
@@ -7307,6 +7431,14 @@
     "Status": {
       "id": 6,
       "name": "status"
+    },
+    "SupportFor": {
+      "id": 59,
+      "name": "support_for"
+    },
+    "SupportRequests": {
+      "id": 60,
+      "name": "support_requests"
     },
     "Title": {
       "id": 3,
@@ -7357,6 +7489,10 @@
     "Catalog": {
       "id": 27,
       "name": "catalog"
+    },
+    "CompletionMode": {
+      "id": 39,
+      "name": "completion_mode"
     },
     "Coordination": {
       "id": 36,
@@ -7465,6 +7601,14 @@
     "StoppedAcknowledged": {
       "id": 25,
       "name": "stopped_acknowledged"
+    },
+    "SupportRequest": {
+      "id": 37,
+      "name": "support_request"
+    },
+    "SupportTaskID": {
+      "id": 38,
+      "name": "support_task_id"
     },
     "Title": {
       "id": 5,
@@ -7613,6 +7757,10 @@
     "AttachmentIDs": {
       "id": 11,
       "name": "attachment_ids"
+    },
+    "CompletionMode": {
+      "id": 24,
+      "name": "completion_mode"
     },
     "Coordination": {
       "id": 23,
