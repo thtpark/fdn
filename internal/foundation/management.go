@@ -66,6 +66,12 @@ func (s *Store) managementScope(ctx context.Context, q queryer, a domain.Agent, 
 			t.Title = "Review " + r.Repository + "#" + parts[0] + " at " + parts[1][:12]
 			t.Description += " Limit this inspection to " + r.Repository + "#" + parts[0] + " at head " + parts[1] + ". Confirm it is still open, non-draft and at that exact head. Respect existing task verification holds and do not duplicate a live review. Inspect the diff, tests, base, checks and reviews. Only review or merge under explicit standing authority and satisfied project policy, pinning the exact current head. Otherwise route specific rework or a dependency to its owner. Do not publish a release."
 		}
+	case domain.IsSupportMessageID(id):
+		var err error
+		t, err = s.currentSupportNotice(ctx, q, a, p, id, key, subject)
+		if err != nil {
+			return t, err
+		}
 	default:
 		return t, domain.Fail(domain.Invalid, "unknown management source")
 	}
@@ -106,10 +112,20 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	} else if len(proof) > 0 {
 		return empty, domain.Fail(domain.Invalid, "unexpected observation")
 	}
+	sourceID, _, _ := strings.Cut(req.ManagementKey, ".")
 	t.ID = "task_" + domain.Hash(p.ID + "/" + req.ManagementKey)[:32]
 	// The write transaction serializes simultaneous delegates and worker restarts.
 	prior, err := get[domain.Task](ctx, tx, "tasks", t.ID)
 	if err == nil {
+		if domain.IsSupportMessageID(sourceID) {
+			nextState := "deferred"
+			if prior.Status.Terminal() || prior.Attempts > 0 {
+				nextState = "handled"
+			}
+			if err := s.claimSupportEpisode(ctx, tx, sourceID, a.ID, prior.ID, nextState); err != nil {
+				return empty, err
+			}
+		}
 		return prior, nil
 	}
 	if domain.AsFault(err).Code != domain.NotFound {
@@ -118,7 +134,12 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	t.ManagementKey, t.ManagementSubject = req.ManagementKey, req.ManagementSubject
 	t.ProjectID, t.CreatedBy, t.AssigneeID = p.ID, a.ID, a.ID
 	t.CreatedAt, t.SpecGeneration, t.Status = s.timestamp(), 1, domain.Todo
-	t.Priority, t.Importance = domain.RankP2, 2
+	if t.Priority == 0 {
+		t.Priority = domain.RankP2
+	}
+	if t.Importance == 0 {
+		t.Importance = 2
+	}
 	t.Policy.RequiredActors = []string{}
 	t.RetryPolicy = domain.RetryPolicy{MaxRetries: 0, BackoffSeconds: 30}
 	t.SkipVerification = new(true)
@@ -126,14 +147,26 @@ func (s *Store) createManagement(ctx context.Context, tx *sql.Tx, a domain.Agent
 	if err := validateContent(t, true); err != nil {
 		return empty, err
 	}
-	err = s.saveTask(ctx, tx, &t, a.ID, "delegate-inspection")
-	return t, err
+	if err := s.saveTask(ctx, tx, &t, a.ID, "delegate-inspection"); err != nil {
+		return empty, err
+	}
+	if domain.IsSupportMessageID(sourceID) {
+		if err := s.claimSupportEpisode(ctx, tx, sourceID, a.ID, t.ID, "deferred"); err != nil {
+			return empty, err
+		}
+	}
+	return t, nil
 }
 
 func (s *Store) checkManagementClaim(ctx context.Context, tx *sql.Tx, a domain.Agent, p domain.Project, t domain.Task) error {
 	if t.Status != domain.Todo || t.Attempts != 0 || t.LastRunID != "" || a.ID != t.CreatedBy || a.ID != t.AssigneeID || t.SpecGeneration != 1 || t.Readiness == nil || t.Readiness.ActorID != a.ID || t.Readiness.ProjectEpoch != p.Epoch {
 		return domain.Fail(domain.Denied, "management grant is no longer current")
 	}
-	_, err := s.managementScope(ctx, tx, a, p, t.ManagementKey, t.ManagementSubject)
-	return err
+	if _, err := s.managementScope(ctx, tx, a, p, t.ManagementKey, t.ManagementSubject); err != nil {
+		return err
+	}
+	if sourceID, _, _ := strings.Cut(t.ManagementKey, "."); domain.IsSupportMessageID(sourceID) {
+		return settleSupportMessage(ctx, tx, sourceID, "handled", true)
+	}
+	return nil
 }

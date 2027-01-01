@@ -39,7 +39,7 @@ type projectWorker struct {
 // transport heartbeat alone does not prove that automation is running.
 type projectRoster map[string]projectWorker
 
-func (r projectRoster) lookup(ctx context.Context, tx *sql.Tx, id string, now int64) (projectWorker, error) {
+func (r projectRoster) lookup(ctx context.Context, tx queryer, id string, now int64) (projectWorker, error) {
 	if w, ok := r[id]; ok || id == "" {
 		return w, nil
 	}

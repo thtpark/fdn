@@ -1,9 +1,45 @@
 package domain
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
+
+const supportMessagePrefix = "message_support_"
+
+func SupportMessageID(incident, recipient string) string {
+	return supportMessagePrefix + Hash(incident+":"+recipient)
+}
+
+// IsSupportMessageID is a wake/routing hint only; the server verifies
+// live project delegation, support escalation state, and recipient scope on creation/claim.
+func IsSupportMessageID(id string) bool {
+	suffix, ok := strings.CutPrefix(id, supportMessagePrefix)
+	return ok && ValidHash(suffix)
+}
+
+func SupportMessageProject(body string) string {
+	_, after, ok := strings.Cut(body, " in @")
+	if !ok {
+		return ""
+	}
+	id, _, _ := strings.Cut(after, " ")
+	if !strings.HasPrefix(id, "project_") || !ValidOperation(id) {
+		return ""
+	}
+	return id
+}
+
+// Bind support escalation follow-up to the exact project epoch, server notice
+// and delegate so each escalation episode deduplicates cleanly without sharing
+// a task across distinct delegates.
+func SupportEscalationKey(p Project, messageID, delegateID string) string {
+	if p.Archived || p.ID == "" || p.ID == FoundationProjectID || p.ID == AdhocProjectID || !IsSupportMessageID(messageID) || delegateID == "" {
+		return ""
+	}
+	return messageID + "." + Hash(fmt.Sprintf("%d/%s/%s", p.Epoch, p.ID, delegateID))
+}
 
 func (p Project) RouteFor(capability string) (SupportRoute, bool) {
 	for _, r := range p.SupportRoutes {

@@ -117,7 +117,11 @@ func (s *Store) syncSupportParent(ctx context.Context, tx *sql.Tx, child domain.
 			if err != nil {
 				return err
 			}
-			if err := s.notifySupport(ctx, tx, p, child.ID, next.Escalation); err != nil {
+			if err := s.notifySupportEscalation(ctx, tx, p, parent, child, next.Escalation); err != nil {
+				return err
+			}
+		} else if next.Escalation == "" {
+			if err := s.expireSupportEscalation(ctx, tx, child.ID); err != nil {
 				return err
 			}
 		}
@@ -172,6 +176,9 @@ func (s *Store) dismissSupport(ctx context.Context, tx *sql.Tx, a domain.Agent, 
 		}
 		child.SupportFor.Dismissed = true
 		if err := s.saveTask(ctx, tx, &child, a.ID, "support.dismiss", reason); err != nil {
+			return err
+		}
+		if err := s.expireSupportEscalation(ctx, tx, child.ID); err != nil {
 			return err
 		}
 		parent.SupportRequests = slices.Delete(parent.SupportRequests, i, i+1)

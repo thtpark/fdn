@@ -62,11 +62,11 @@ func (s *Store) scheduleSupport(ctx context.Context, tx *sql.Tx, roster projectR
 	}
 	unavailable := false
 	if old != "" {
-		w, err := roster.lookup(ctx, tx, old, s.timestamp())
+		var err error
+		unavailable, err = supportAssigneeUnavailable(ctx, tx, roster, p, *t, s.timestamp())
 		if err != nil {
 			return err
 		}
-		unavailable = !p.SupportsCapability(old, link.Capability) || !w.routable || link.Automatic && !route.Automatic
 		if !unavailable && oldReason == "" {
 			return nil
 		}

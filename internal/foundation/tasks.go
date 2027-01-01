@@ -838,6 +838,16 @@ ON CONFLICT(agent_id,entry_id,generation) DO UPDATE SET state='handled'`, a.ID, 
 				return t, domain.Fail(domain.Prerequisite, "only stopped terminal tasks can be archived")
 			}
 			t.ArchivedAt = s.timestamp()
+			if t.SupportFor != nil {
+				if err := s.expireSupportEscalation(ctx, tx, t.ID); err != nil {
+					return t, err
+				}
+			}
+			for _, r := range t.SupportRequests {
+				if err := s.expireSupportEscalation(ctx, tx, r.TaskID); err != nil {
+					return t, err
+				}
+			}
 		case "stop":
 			if a.ID != t.AssigneeID && !authority(a, p) {
 				return t, domain.Fail(domain.Denied, "only the worker or project authority can stop execution")

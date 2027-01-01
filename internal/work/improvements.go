@@ -106,6 +106,9 @@ func delegateReadinessKey(t domain.Task, discussion, epoch int64) string {
 }
 
 func delegateReviewable(t domain.Task) bool {
+	if t.SupportFor != nil && (t.SupportFor.Dismissed || t.AssigneeID != "" && t.SupportFor.Escalation != "") {
+		return false
+	}
 	return len(t.PendingDependencies) == 0 && t.ManagementKey == "" && t.ArchivedAt == 0 && t.ActiveRun == nil && t.Waiting == nil && !t.UnsafeRetry &&
 		t.RetryApproval == nil && reviewableTemplate(t) &&
 		strings.TrimSpace(t.Description) != "" && strings.TrimSpace(t.AcceptanceCriteria) != ""

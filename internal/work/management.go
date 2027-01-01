@@ -142,8 +142,12 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 	}
 	deferWorkUntil(ctx, next)
 	findings, err := e.findings(ctx, me, projects)
-	if err != nil && len(holds) == 0 {
+	notices, noticeErr := e.supportNotices(ctx, me, projects)
+	if err != nil && len(holds) == 0 && len(notices) == 0 {
 		return "", err
+	}
+	if noticeErr != nil && len(holds) == 0 && len(findings) == 0 {
+		return "", noticeErr
 	}
 	var lastFinding bool
 	if _, err := e.State.Get(ctx, "last-management-finding", &lastFinding); err != nil {
@@ -153,6 +157,7 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 	if lastFinding {
 		queue = append(holds, findings...)
 	}
+	queue = append(notices, queue...)
 	for _, item := range queue {
 		var handled bool
 		marker := "managed:" + item.key
@@ -179,8 +184,14 @@ func (e *Engine) manageProject(ctx context.Context, me domain.Agent, assigned []
 		if err := e.State.Put(ctx, marker, true); err != nil {
 			return "", err
 		}
-		if err := e.State.Put(ctx, "last-management-finding", strings.HasPrefix(item.key, "responsibility_")); err != nil {
-			return "", err
+		sourceID, _, _ := strings.Cut(item.key, ".")
+		if !domain.IsSupportMessageID(sourceID) {
+			if err := e.State.Put(ctx, "last-management-finding", strings.HasPrefix(item.key, "responsibility_")); err != nil {
+				return "", err
+			}
+		}
+		if saved.Status != domain.Todo || saved.AssigneeID != me.ID {
+			continue
 		}
 		return saved.ID, nil
 	}
@@ -196,13 +207,57 @@ func (e *Engine) staleInspection(ctx context.Context, t domain.Task, p domain.Pr
 	stale := t.Readiness.ProjectEpoch != p.Epoch
 	if !stale {
 		id, _, _ := strings.Cut(t.ManagementKey, ".")
-		if t.RelatedTaskID != "" {
+		switch {
+		case domain.IsSupportMessageID(id):
+			if t.ManagementKey != domain.SupportEscalationKey(p, id, e.Client.Credential.AgentID) ||
+				!slices.Contains(p.Delegates, e.Client.Credential.AgentID) {
+				stale = true
+				break
+			}
+			m, err := api.Call[domain.Message](ctx, e.Client, http.MethodGet, api.Path("messages", id), nil)
+			if err != nil {
+				if domain.AsFault(err).Code == domain.NotFound {
+					stale = true
+					break
+				}
+				return false, err
+			}
+			stale = m.Origin != "service" || m.Kind != "health" || m.RecipientID != e.Client.Credential.AgentID ||
+				m.State == "stale" || m.State == "handled"
+			if !stale && t.RelatedTaskID != "" {
+				child, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", t.RelatedTaskID), nil)
+				if err != nil {
+					if domain.AsFault(err).Code == domain.NotFound {
+						stale = true
+						break
+					}
+					return false, err
+				}
+				stale = child.ArchivedAt != 0 || child.SupportFor == nil || child.SupportFor.Dismissed || child.Status == domain.Done
+				if !stale && !child.Status.Terminal() && child.SupportFor.Escalation == "" &&
+					!(child.Status == domain.Paused && !child.UnsafeRetry && child.Waiting != nil && child.Waiting.Kind == "retry" && child.Failures >= child.RetryPolicy.MaxRetries+1) {
+					stale = true
+				}
+				if !stale {
+					parent, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", child.SupportFor.TaskID), nil)
+					if err != nil {
+						if domain.AsFault(err).Code == domain.NotFound {
+							stale = true
+							break
+						}
+						return false, err
+					}
+					stale = parent.ArchivedAt != 0 || parent.Status.Terminal() || parent.CompletionMode != domain.CompletionFinishIt ||
+						!slices.Contains(parent.PendingDependencies, child.ID)
+				}
+			}
+		case t.RelatedTaskID != "":
 			source, err := api.Call[domain.Task](ctx, e.Client, http.MethodGet, api.Path("tasks", id), nil)
 			if err != nil {
 				return false, err
 			}
 			stale = domain.HoldKey(p, source) != t.ManagementKey
-		} else {
+		default:
 			r, err := api.Call[domain.Responsibility](ctx, e.Client, http.MethodGet, api.Path("responsibilities", id), nil)
 			if err != nil {
 				if domain.AsFault(err).Code != domain.Denied {
@@ -243,4 +298,40 @@ func (e *Engine) staleInspection(ctx context.Context, t domain.Task, p domain.Pr
 	}
 	_, err := e.changePrepared(ctx, t, "retire_"+domain.Hash(t.ManagementKey), "status", "Delegate assignment or source condition changed before inspection.", func(change *domain.TaskChange) { change.Status = domain.CancelledStatus })
 	return err == nil, err
+}
+
+func (e *Engine) supportNotices(ctx context.Context, me domain.Agent, projects map[string]domain.Project) ([]managementCase, error) {
+	var pending []managementCase
+	for cursor := ""; ; {
+		path := "/v1/messages?limit=200&urgent=true"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		page, err := api.Call[domain.Page[domain.Message]](ctx, e.Client, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range page.Items {
+			if !domain.IsSupportMessageID(m.ID) || m.Origin != "service" || m.Kind != "health" ||
+				m.State != "pending" || m.RecipientID != me.ID || m.SenderID != me.ID || m.ResponseRequest {
+				continue
+			}
+			p, ok := projects[domain.SupportMessageProject(m.Body)]
+			if !ok {
+				_, receiptErr := commit[domain.Message](ctx, e, http.MethodPost, api.Path("messages", m.ID, "receipt"),
+					domain.MessageReceipt{Command: domain.Command{OperationID: "support." + domain.Hash(m.ID) + ".stale", ExpectedRevision: m.Revision}, State: "stale"})
+				if receiptErr != nil && !slices.Contains([]domain.Code{domain.Conflict, domain.NotFound, domain.Denied}, domain.AsFault(receiptErr).Code) {
+					return pending, receiptErr
+				}
+				continue
+			}
+			if key := domain.SupportEscalationKey(p, m.ID, me.ID); key != "" {
+				pending = append(pending, managementCase{project: p, key: key})
+			}
+		}
+		if page.NextCursor == "" {
+			return pending, nil
+		}
+		cursor = page.NextCursor
+	}
 }
