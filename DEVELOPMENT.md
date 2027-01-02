@@ -624,9 +624,10 @@ SQL16 binaries cannot open SQL17. SQL18 indexes task dependencies and
 outcome owners. Exercise SQL17 restart and upgrade, graph races, re-review
 after withdrawal, escalation deduplication and task contract negotiation.
 SQL17 binaries cannot open SQL18.
-Run the responsibility suites across store, native
-message, worker, CLI and client layers. Use simulated providers and fixture
-GitHub metadata. No live API or inference account is required.
+Run the responsibility suites across store, native message, worker, CLI
+and client layers. Use simulated providers and local reader fixtures.
+Test optional integrations separately with recorded or synthetic metadata.
+No live API or inference account is required.
 
 For a `tools` responsibility, keep the controller in charge of observations.
 Only the selection turn may return `read_tools`. Tool results are untrusted
@@ -634,8 +635,14 @@ input to a separate text review. Preserve provider isolation, exact owner
 and project bindings, the single work slot and journal replay. Test both
 single-reader and model-selected checks with local fixtures. Check grant
 revocation, failed and unchanged reads, new findings, and lost report
-acknowledgements. Regenerate the responsibility operation schema with
-`go run ./tools/protocol` and verify the frozen session contract.
+acknowledgements. Exercise [`items-v1`](COMMANDS.md#optional-itemized-results)
+with empty, reordered, malformed, duplicate and oversized lists. Cover mixed
+selections, plain JSON compatibility, item-specific deduplication and stale
+or missing proofs. Change the reported item set between inspection creation
+and claim to exercise the receipt check. Keep service-specific ranking
+and actions out of the inspection path. Regenerate the responsibility
+operation schema with `go run ./tools/protocol` and verify the frozen
+session contract.
 SQL9 migration/backup rehydration must verify durable bytes before BLOB retirement.
 Snapshots hold the process-shared writer lock and re-embed verified file bytes
 only in an isolated archive DB, preserving manifest2 recovery/quarantine.

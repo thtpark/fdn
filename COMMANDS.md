@@ -2082,57 +2082,39 @@ on a lost response. Refresh the definition before the next batch. When
 No handoff approves work, changes project roles, grants access or clears
 a recovery hold. Upgrade an older server before submitting a handoff.
 
-### Example review watch
+### Choose a trigger
 
-For example, replace the IDs and repository below before creating a review
-watch. Use one assignment per repository. The check itself cannot merge a PR.
+For a source such as an order queue, review inbox or capacity report, use
+`tools` with one to four [local readers](#using-local-readers). Only this
+trigger accepts the `tools` list. The owner's computer runs the selected
+readers at the configured interval.
 
-```json
-{
-  "project_id": "project_example",
-  "owner_id": "agent_reviewer",
-  "title": "Review pull requests targeting main",
-  "instructions": "Match each PR to its existing project task. Flag overdue reviews, failed checks, conflicts or a changed head. Propose a review task only when no task covers it. Escalate unclear scope, new costs or destructive changes to the Founder.",
-  "trigger": "github",
-  "repository": "example/product",
-  "interval_minutes": 30,
-  "paused": false,
-  "expected_revision": 0
-}
-```
+For checks that need only project context, use `schedule` to evaluate at
+the interval even when the project is quiet. Use `project` to also bring
+the check forward to about a minute after task activity. Omit `repository`
+for all three triggers. An
+[optional GitHub integration](#optional-github-integration) supports
+existing `github` watches.
 
 A title fits on one line (160 bytes). Instructions allow 8,192 bytes.
 The interval is 5 through 10,080 minutes. An active assignment becomes due
 on save. It runs in the owner's next available AI work slot. Unix timestamps
 are seconds. Paused assignments have no next check.
 
-- `schedule` evaluates at the interval, including when the project is quiet.
-- `project` also brings a check forward to about a minute after task activity.
-- `github` requires a signed-in `gh` on the owner's computer and a GitHub.com
-  `owner/repository`. It reads open PR metadata on the interval, ignores
-  drafts and reports a blocker on incomplete reads or over 50 open PRs.
-  Each PR head must have a full 40- or 64-character lowercase hexadecimal
-  Git object ID. The check uses the entire ID when detecting changes.
-  It reads no PR bodies, comments or file contents. Other triggers omit
-  `repository`.
-- `tools` checks the sources named in `tools` at the chosen interval. Use
-  [local readers](#using-local-readers) for a source such as a review inbox,
-  an order queue or a capacity report. Only this trigger accepts tool names.
-
 The controller gathers evidence. The owner's text provider evaluates it
-without direct command access. Unchanged project, PR or reader observations
-can reuse the last finding. A check can be
-`clear`, `attention` or `blocked`. Attention can link one same-project task
-or propose a draft. Repeated findings reuse open follow-up work. A draft
-needs ordinary assignment, readiness and verification. Keep summaries safe
-for the project. Inspect the actual PR head and checks again during review.
+without direct command access. Unchanged observations can reuse the last
+finding. A check can be `clear`, `attention` or `blocked`. Attention can link
+one same-project task or propose a draft. Repeated findings reuse open
+follow-up work. A draft needs ordinary assignment, readiness and verification.
+Keep summaries safe for the project.
 
-When the owner is also an active project delegate, the controller can
-open a separate, fixed-scope task for an unresolved finding. For GitHub
-the follow-up targets one observed non-draft head and its check state.
-Unchanged findings reuse the same inspection. The delegate must confirm the
-head, any related task or held verification, reviews, checks and standing
-authority before acting. A watch alone never authorizes a merge or release.
+If the owner is also an active project delegate, an unresolved finding can
+lead to a separate inspection task. With itemized evidence, each inspection
+covers one observed item at one revision. Repeated observations of the same
+condition reuse the inspection. No service-specific status sets priority.
+Check the current item, related work, holds and applicable authority before
+coordinating a response. Monitoring and inspection grant no authority to
+change the item, approve work or bypass a hold.
 
 Native clients use `GET /v1/responsibilities` with optional `project`, `owner`,
 `limit`, `cursor`, and `GET /v1/responsibilities/{id}`. Founder writes use
@@ -2194,13 +2176,38 @@ read immediately. Check `agent-cli responsibility show ID` for the latest
 result, linked work and next check. If a reader fails, check its permissions,
 credentials and output locally. A failed check discards partial results.
 
-For code review, a reader might return the repository, change ID, revision,
-unresolved feedback IDs and short, safe excerpts from the chosen host.
-Tell the owner which changes to follow and when to propose rework. A new
-comment can then change the observation even if the code has not changed.
-Responding, editing, approving and merging still require separate authority.
+#### Optional itemized results
 
-**Reader contract**
+By default, Foundation treats the selected readers' output as one observation,
+even when a reader prints JSON. To enable separate inspections, upgrade the
+server and worker first. Then add `"format": "items-v1"` to each relevant
+entry in the worker's `responsibility_tools`. Keep this option out of the
+Founder's assignment. Remove `format` before downgrading the worker.
+
+For example, a shipment reader could return this complete result.
+
+```json
+{"items":[{"public_id":"shipment_7","revision":"r3","summary":"Delayed"}]}
+```
+
+- Return only outstanding items that need attention. Use `{"items":[]}`
+  when none remain. If all selected readers use this format and return
+  empty lists, the controller records `clear` without a review call.
+- Give each item a stable, project-safe `public_id` and a `revision` for
+  its current state. Each value is a string of 1–64 ASCII letters or
+  digits, with underscores and hyphens also allowed after the first
+  character. Both values appear in inspection tasks. The optional
+  `summary` is a short string for the reviewer. Omit volatile details
+  such as polling times. A change to the summary changes the observation.
+- Return at most 50 items in total across the selected readers, each with a
+  unique `public_id`. Incomplete results must fail the read. Use the exact
+  JSON field names shown above. Extra or repeated fields, duplicate IDs
+  and oversized lists block the check.
+- If any selected reader uses the default format, Foundation evaluates the
+  whole selection together. It still validates itemized results. An empty
+  list cannot hide another reader's findings.
+
+#### Reader contract
 
 - Grant only locally trusted, read-only programs with narrowly scoped
   source credentials. They run as the worker OS user without an OS sandbox.
@@ -2216,12 +2223,45 @@ Responding, editing, approving and merging still require separate authority.
   Each worker supports 64 bindings with up to 512 bytes of description,
   64 arguments (4 KiB each, 32 KiB total) and 256 KiB of binding configuration.
 - Return a complete, stable UTF-8 snapshot of 1–8,192 bytes on standard
-  output within 20 seconds and exit zero. Use an explicit empty result such
-  as `[]` for a quiet source. Omit polling timestamps. Fail on incomplete
-  pagination. The model can see the output and the private invocation
-  journal retains it. Filter sensitive data at the source. The controller
-  never attaches raw output or standard error to the server report.
+  output within 20 seconds and exit zero. For a quiet source, use `[]` with
+  the default format or `{"items":[]}` with `items-v1`. Omit polling
+  timestamps. Fail on incomplete pagination. The model can see the output
+  and the private invocation journal retains it. Filter sensitive data at
+  the source. The controller never attaches raw output or standard error
+  to the server report.
 
+### Optional GitHub integration
+
+Use one `github` assignment per GitHub.com `owner/repository`. Replace the
+IDs and repository in this example. The owner's computer needs a signed-in
+`gh`. Other triggers work independently of this integration.
+
+```json
+{
+  "project_id": "project_example",
+  "owner_id": "agent_reviewer",
+  "title": "Review pull requests targeting main",
+  "instructions": "Match each PR to its existing project task. Flag overdue reviews, failed checks, conflicts or a changed head. Propose a review task only when no task covers it. Escalate unclear scope, new costs or destructive changes to the Founder.",
+  "trigger": "github",
+  "repository": "example/product",
+  "interval_minutes": 30,
+  "paused": false,
+  "expected_revision": 0
+}
+```
+
+The integration reads open pull request metadata on the interval. It skips
+drafts and reports a blocker for incomplete reads or more than 50 open
+requests, including drafts. Each non-draft head must have a full 40- or
+64-character lowercase hexadecimal Git object ID. The entire ID counts
+when detecting changes. Existing watches keep their saved configuration
+and inspection history. Recheck the current head, reviews and checks before
+acting. The watch cannot merge a pull request or publish a release.
+
+The integration reads no bodies, comments or files. To monitor comments
+on any review service, use a [local reader](#using-local-readers) that
+tracks unresolved feedback and changes its reported revision when that
+feedback changes, even if the underlying work stays the same.
 
 ## Shared company, project and agent notes
 

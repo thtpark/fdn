@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -119,8 +118,6 @@ func (s *Store) Responsibility(ctx context.Context, actor, id string) (domain.Re
 	return item, rows.Err()
 }
 
-var githubRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$`)
-
 func validateResponsibility(req domain.ResponsibilityRequest) error {
 	if req.ProjectID == domain.AdhocProjectID {
 		return domain.Fail(domain.Invalid, "Adhoc is reserved for individual actions")
@@ -128,24 +125,8 @@ func validateResponsibility(req domain.ResponsibilityRequest) error {
 	if req.IntervalMinutes < 5 || req.IntervalMinutes > 10080 {
 		return domain.Fail(domain.Invalid, "interval_minutes must be between 5 and 10080")
 	}
-	if req.Trigger != "tools" && len(req.Tools) != 0 {
-		return domain.Fail(domain.Invalid, "only a tools responsibility accepts tool names")
-	}
-	if req.Trigger != "github" && req.Repository != "" {
-		return domain.Fail(domain.Invalid, "only GitHub accepts a repository")
-	}
-	switch req.Trigger {
-	case "github":
-		if !githubRepository.MatchString(req.Repository) || strings.HasSuffix(req.Repository, "/.") || strings.HasSuffix(req.Repository, "/..") {
-			return domain.Fail(domain.Invalid, "GitHub requires a bounded owner/repository name")
-		}
-	case "tools":
-		if err := domain.ValidateResponsibilityTools(req.Tools); err != nil {
-			return err
-		}
-	case "project", "schedule":
-	default:
-		return domain.Fail(domain.Invalid, "trigger must be project, github, schedule or tools")
+	if err := domain.ValidateResponsibilitySource(req.Trigger, req.Repository, req.Tools); err != nil {
+		return err
 	}
 	if strings.ContainsAny(req.Title, "\r\n") {
 		return domain.Fail(domain.Invalid, "title must fit on a single line")
@@ -269,7 +250,7 @@ func (s *Store) ReportResponsibility(ctx context.Context, actor, id string, req 
 		if req.Outcome != "clear" && req.Outcome != "attention" && req.Outcome != "blocked" {
 			return item, domain.Fail(domain.Invalid, "outcome must be clear, attention or blocked")
 		}
-		if item.Trigger == "tools" && !(req.Outcome == "blocked" && req.Fingerprint == "") && !domain.ValidHash(req.Fingerprint) {
+		if item.Trigger == "tools" && !(req.Outcome == "blocked" && req.Fingerprint == "") && !domain.ValidReaderSignal(req.Fingerprint) {
 			return item, domain.Fail(domain.Invalid, "a tool observation requires a valid fingerprint")
 		}
 		if (req.TaskID != "" && req.Draft != nil) || (req.Outcome != "attention" && (req.TaskID != "" || req.Draft != nil)) {

@@ -84,6 +84,27 @@ func TestGuideCatalogSkillsLinksAndCurrentCommands(t *testing.T) {
 	}
 }
 
+func TestWorkContextKeepsOperatingRulesSeparateFromDevelopment(t *testing.T) {
+	context, err := guidance.WorkContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"## Operating contract", "## Writing and completion report", "read the complete AGENTS.md"} {
+		if !strings.Contains(context, part) {
+			t.Errorf("missing worker guidance %q", part)
+		}
+	}
+	guide, err := guidance.Read("AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"## Choose the workflow", "## Development contract", "Never push directly or force-push"} {
+		if strings.Contains(context, part) || !bytes.Contains(guide, []byte(part)) {
+			t.Errorf("expected %q only in the full guide", part)
+		}
+	}
+}
+
 func TestGuideDocumentsAutonomousToolsEarlyReadAndReadableText(t *testing.T) {
 	for _, path := range []string{"AGENTS.md", ".agents/skills/foundation-work/SKILL.md", ".agents/skills/foundation-develop/SKILL.md"} {
 		data, err := guidance.Read(path)

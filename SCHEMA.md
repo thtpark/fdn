@@ -1712,11 +1712,12 @@ An edit, owner change or pause invalidates an outstanding evaluation.
 Project archival pauses the assignment. Restore and reassess before resuming.
 
 A due check records a concise result, owner, server time and optional task
-link. A monitor cannot approve, claim, execute, verify or merge anything.
+link. A monitor cannot change the source, approve, claim, execute or
+verify work.
 Only actionable results can reference a task in the same project or propose
 a draft. The store records the association in the same transaction as the
 check. Replaying the same operation must never create a second task.
-A standing assignment grants no additional delegation or repository access.
+A standing assignment grants no additional delegation or source access.
 
 The optional handoff receipt lives in the responsibility document.
 Task dispositions, history, the new owner's private notice and the
@@ -1734,9 +1735,10 @@ file access. Prior readiness and clarity are invalidated on that change.
 The new worker needs its own authorization before claiming work.
 
 A `tools` assignment stores only a bounded list of reader names alongside
-the ordinary definition. Executables and arguments remain in the worker's
-local configuration. A new owner, trigger, set of names or instructions
-starts a fresh observation history and follow-up scope for this trigger.
+the ordinary definition. Executables, arguments and the optional reader
+`format` remain in the worker's local configuration. A new owner, trigger,
+set of names or instructions starts a fresh observation history and
+follow-up scope for this trigger.
 Existing tasks and the audit trail remain intact. SQL16 tables are unchanged.
 
 The private worker stores a selected list of names and a digest bound to
@@ -1748,6 +1750,31 @@ linked task closed. The next review can then reassess the same evidence
 without reopening the closed proposal. A matching open draft title keeps
 related findings together. Different subjects can have independent drafts.
 Use stable, specific titles and link existing work when known.
+
+Plain readers retain their existing aggregate fingerprint, including when
+their output is JSON. An optional local
+[`items-v1` binding](COMMANDS.md#optional-itemized-results) returns only
+outstanding items. The worker validates up to 50 distinct public IDs
+across the selection and sorts each list by ID before hashing.
+Each subject binds a public ID and revision to a digest of the item and
+reader binding, excluding the binding description. A mixed selection with
+any plain reader remains aggregate. An entirely itemized empty result
+records `clear`.
+
+For a nonempty itemized result owned by a project delegate, the worker
+caches the context digest and subjects. The reported fingerprint is
+`items-v1:` followed by a digest of this evidence. The server checks the
+full evidence against that fingerprint before creating an inspection.
+The existing settings table holds one receipt per itemized responsibility
+under `management.observation:<id>`. It stores the fingerprint and hashes
+of member subjects. At claim time the server requires a matching current
+fingerprint and membership of the exact subject. A changed observation
+invalidates the previous receipt. This needs no new protocol fields or SQL
+migration.
+
+Existing integration fingerprints and inspection keys retain their original
+encoding. Upgrade the server and worker before enabling the format. Remove
+the local `format` field before downgrading the worker.
 
 ## Tasks and execution
 
@@ -1881,16 +1908,19 @@ choice. Source, build, reserved project and named-reviewer constraints override
 it. A successful eligible report with no open questions transitions directly
 to Done, retaining its run, result and history without a verification approval.
 
-Management tasks have immutable scope, a stable `management_key` derived from
-a specific hold or finding, and an optional `management_subject` for a PR
-revision. Creating one requires current delegated authority and a current
-project revision. A GitHub request supplies the bounded observation matching
-the owner's recorded check. The server serializes a single task per condition
-and checks authority and source again before execution. A new comment or a
-repeated check alone cannot duplicate a hold inspection. These records never
-serve as source approvals. Management tasks cannot recursively generate
-recovery tasks. Project health stores the scan position and notification
-state in existing settings and pages through outstanding work.
+Management tasks have immutable scope, a stable `management_key` derived
+from a specific hold or finding, and an optional `management_subject` for
+a particular observed item and revision. Creation requires current delegated
+authority and a current project revision. An item inspection also requires
+`management_evidence` proving that the subject belongs to the owner's
+recorded observation. Missing item evidence cannot authorize a broader
+inspection. The server serializes one task per condition and rechecks
+authority and source scope before execution. Repeated checks or comments
+alone cannot duplicate a hold inspection. Service-specific status never
+sets priority. Inspection grants no authority over the observed item.
+Management tasks cannot recursively generate recovery tasks. Project health
+stores the scan position and notification state in existing settings and
+pages through outstanding work.
 
 ### Autonomous delegated verification
 

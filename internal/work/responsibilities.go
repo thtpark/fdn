@@ -14,6 +14,7 @@ import (
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/integrations"
 	"github.com/thtpark/fdn/internal/provider"
 )
 
@@ -21,11 +22,12 @@ import (
 // workspace, coding claim or mechanism to change the state of a linked task.
 type responsibilityContext struct {
 	domain.Responsibility
-	Signal      string         `json:"signal"`
-	Observation string         `json:"observation,omitempty"`
-	ToolChoices []readerChoice `json:"tool_choices,omitempty"`
-	ToolResults []readerResult `json:"tool_results,omitempty"`
-	ObservedAt  int64          `json:"observed_at"`
+	IndividualInspections bool           `json:"individual_inspections,omitempty"`
+	Signal                string         `json:"signal"`
+	Observation           string         `json:"observation,omitempty"`
+	ToolChoices           []readerChoice `json:"tool_choices,omitempty"`
+	ToolResults           []readerResult `json:"tool_results,omitempty"`
+	ObservedAt            int64          `json:"observed_at"`
 }
 
 // Select one oldest due check. The cooldown after a check gives other work a
@@ -95,7 +97,7 @@ func (e *Engine) checkResponsibilities(ctx context.Context, c config.Worker, act
 }
 
 // Ignore the server's presentation order and check history. An unchanged
-// repository can still need follow-up when its linked task changes state.
+// source can still need follow-up when its linked task changes state.
 func responsibilitySignal(r domain.Responsibility, project domain.Project, notes []domain.Note, external string) string {
 	tasks := slices.Clone(r.RecentTasks)
 	if r.Trigger == "tools" {
@@ -103,7 +105,7 @@ func responsibilitySignal(r domain.Responsibility, project domain.Project, notes
 		// the same external condition to open another round of work.
 		tasks = nil
 	}
-	if r.Trigger == "github" {
+	if observerFor(r.Trigger) != nil {
 		tasks = slices.DeleteFunc(tasks, func(t domain.ResponsibilityTask) bool { return t.ID != r.LastTaskID })
 	}
 	slices.SortFunc(tasks, func(a, b domain.ResponsibilityTask) int { return strings.Compare(a.ID, b.ID) })
@@ -124,7 +126,8 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 		r.NextCheckAt <= 0 || r.NextCheckAt > e.Now().Unix() {
 		return nil
 	}
-	if r.IntervalMinutes < 5 || r.IntervalMinutes > 10080 || !slices.Contains([]string{"github", "schedule", "project", "tools"}, r.Trigger) {
+	observe := observerFor(r.Trigger)
+	if r.IntervalMinutes < 5 || r.IntervalMinutes > 10080 || (observe == nil && !slices.Contains([]string{"schedule", "project", "tools"}, r.Trigger)) {
 		return domain.Fail(domain.Invalid, "unsupported responsibility schedule")
 	}
 	project, err := api.Call[domain.Project](ctx, e.Client, http.MethodGet, api.Path("projects", r.ProjectID), nil)
@@ -144,18 +147,18 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 		_, err := api.Call[domain.Responsibility](ctx, e.Client, http.MethodPost, api.Path("responsibilities", r.ID, "report"), req)
 		return err
 	}
-	var external, observation string
-	if r.Trigger == "github" {
-		external, observation, err = observeGitHubResponsibilities(ctx, r.Repository)
+	var obs integrations.Observation
+	if observe != nil {
+		obs, err = observe(ctx, r.Repository)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
-			// The adapter only returns sanitized diagnostics, never raw stderr.
-			return record("", "blocked", "GitHub observation failed. "+err.Error(), "")
+			// Adapters return sanitized diagnostics, never private process output.
+			return record("", "blocked", err.Error(), "")
 		}
-		if observation == "" {
-			return record(external, "clear", "No open non-draft pull requests in "+r.Repository+".", "")
+		if obs.EmptySummary != "" {
+			return record(obs.Fingerprint, "clear", obs.EmptySummary, "")
 		}
 	}
 	launch, err := e.launch(ctx, "responsibility", nil)
@@ -208,15 +211,21 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 		if readerScope(r, project, launch.SharedNotes, grants) != scope {
 			return nil
 		}
-		encoded, _ := json.Marshal(results)
-		external = domain.Hash(scope + "/" + string(encoded))
+		obs, err = readerObservation(scope, grants, results)
+		if err != nil {
+			return record("", "blocked", err.Error(), "")
+		}
+		if obs.EmptySummary != "" {
+			return record(obs.Fingerprint, "clear", obs.EmptySummary, "")
+		}
 	}
-	signal := responsibilitySignal(r, project, launch.SharedNotes, external)
-	if r.Trigger == "github" && slices.Contains(project.Delegates, r.OwnerID) {
-		heads := observedHeads{Context: signal, Subjects: managementHeads(r.Repository, observation)}
-		signal = domain.ManagementSignal(append([]string{signal}, heads.Subjects...))
-		heads.Signal = signal
-		if err := e.State.Put(ctx, "observed-heads:"+r.ID, heads); err != nil {
+	signal := responsibilitySignal(r, project, launch.SharedNotes, obs.Fingerprint)
+	individual := len(obs.Subjects) > 0 && slices.Contains(project.Delegates, r.OwnerID)
+	if individual {
+		items := observedItems{Context: signal, Subjects: obs.Subjects}
+		signal = domain.ManagementSignal(items.proof())
+		items.Signal = signal
+		if err := e.State.Put(ctx, observationKey(r.ID), items); err != nil {
 			return err
 		}
 	}
@@ -224,7 +233,7 @@ func (e *Engine) evaluateResponsibility(ctx context.Context, c config.Worker, li
 		return record(signal, r.LastOutcome, r.LastSummary, r.LastTaskID)
 	}
 	r.History = nil // last outcome, summary and task already capture the prior decision
-	launch.Responsibility = &responsibilityContext{Responsibility: r, Signal: signal, Observation: observation, ToolResults: results, ObservedAt: e.Now().Unix()}
+	launch.Responsibility = &responsibilityContext{Responsibility: r, Signal: signal, IndividualInspections: individual, Observation: obs.Text, ToolResults: results, ObservedAt: e.Now().Unix()}
 	return e.reviewResponsibility(ctx, c, launch, manual, record)
 }
 
@@ -260,7 +269,7 @@ func (e *Engine) reviewResponsibility(ctx context.Context, c config.Worker, laun
 func validateResponsibilityReply(launch Launch, reply provider.Reply) error {
 	r := launch.Responsibility
 	if r == nil || r.ID == "" || r.Revision <= 0 || r.OwnerID != launch.AgentID || r.Paused || launch.Project == nil ||
-		r.ProjectID != launch.Project.ID || launch.Task != nil || !domain.ValidHash(r.Signal) {
+		r.ProjectID != launch.Project.ID || launch.Task != nil || !domain.ValidReaderSignal(r.Signal) {
 		return domain.Fail(domain.Internal, "responsibility check lost its project, owner or source")
 	}
 	if reply.Preferences != nil || reply.Description != nil || reply.AcceptanceCriteria != nil || reply.SafeToRetry ||
