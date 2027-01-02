@@ -145,66 +145,55 @@ not itself provision ingress or start the root helper.
 
 ## Upgrade to 0.3.101
 
-`0.3.100` was prepared on `main` and never published. Installations upgrading
-from published `0.3.99` (or earlier) move directly to `0.3.101` and receive
-both the prepared `0.3.100` changes below and the post-`0.3.100` controller
-recovery, handoff, priority and reader updates.
+Upgrade directly from the published 0.3.99 release. The intermediate
+0.3.100 milestone was prepared on main and never published. Its changes
+ship with 0.3.101. Take a verified backup and upgrade the server first,
+then workers and clients. Server SQL18 and local SQL1 are unchanged.
+Servers on 0.3.96 or earlier still apply the SQL18 migration described below.
 
-Prepare a verified backup before upgrading and follow the existing server-first
-rollout. Foundation stays on SQL18 and workers stay on local SQL1; no new
-database migration runs. From `0.3.96` or earlier, the server still applies the
-SQL18 upgrade described below.
+### Preserve in-flight work
 
-- **Controller recovery, operation isolation and queue supervision**: rejected
-  tool-disabled replies (including retained legacy decisions) are validated
-  before effects and isolated to their source under a persistent three-attempt
-  planning budget (5- and 10-second backoffs) so unrelated work continues.
-  Execution requests for ineligible tasks or recurring parent schedules now
-  fail early at submission and acceptance; select an approved concrete
-  occurrence for recurring work (recipients can still defer legacy schedule
-  requests). Server-side `work-stalled` supervision runs automatically at
-  default thresholds (300s diagnostic, 600s delegate coverage, 1200s
-  escalation; optional `work_supervision` server config object). Optional
-  negotiated recovery operations (`query.agents.by_id.recovery.v1`,
-  `command.agents.by_id.recovery.v1`, `command.agents.by_id.recheck.v1`) back
-  `agent-cli agent recovery` and Founder-only exact `agent-cli agent recheck`
-  (90-second expiry; requests a normal eligibility scan without clearing holds,
-  approvals or retry budgets). Upgrade the server before workers and the local
-  CLI; older clients continue using `agent diagnose`.
-- **Stalled recovery routing and responsibility v2 handoffs**: workers schedule
-  post-settlement recovery eligibility checks (including after reconnect) while
-  preserving backoff and the original provider, and the server groups stalled
-  or exhausted recoveries into private delegate notices without resetting
-  budgets or holds. Optional negotiated responsibility `v2` operations
-  (`query.responsibilities.v2`, `query.responsibilities.by_id.v2`,
-  `command.responsibilities.v2`, `command.responsibilities.by_id.report.v2`)
-  surface open linked tasks on owner changes and allow atomic Founder `handoff`
-  writes (up to 32 tasks by exact project epoch and revisions). `v1` stays
-  intact and unsupported handoff writes are rejected before submission against
-  older servers.
-- **P1-highest task priority scale**: P1 (`4`) is now highest through P4 (`1`)
-  across task scheduling, delegate review, verification, agent triage and CLI
-  named priorities (`--priority-labels` displays labels while default JSON
-  stays numeric). Persisted tasks, schedules, receipts and operation identity
-  are unchanged. Operators who created tasks in older UIs where numeric rank 1
-  was labeled highest (such as `fdn-ui-webapp` v0.4.35) should review those
-  tasks manually.
-- **Neutral coordination and optional `items-v1` readers**: shared review,
-  recovery and delivery prompts no longer assume GitHub for ordinary work while
-  preserving hosted-source verification rules, and GitHub watch is isolated
-  without service-specific queue priority. Upgrade the server and participating
-  workers before adding `"format": "items-v1"` to local reader bindings (older
-  servers reject itemized fingerprints). Remove `"format": "items-v1"` before
-  downgrading a worker.
-- **Carried from unpublished `0.3.100`**: `command.tasks.by_id.report.v1`
-  (warned in `0.3.99`) stays retired from `foundation-1` negotiation in favor
-  of `command.tasks.by_id.settle.v1` while pre-negotiation legacy report
-  delivery and pinned `0.3.84–0.3.98` replay probes remain available;
-  `release-policy.json` `client_compatibility` requires upgraded checking and
-  signing tools; official server updaters reclaim verified obsolete
-  `release.zip` downloads unless `keep_server_installer_zips` is `true`; and
-  Founder-only `agent-cli upgrade fleet --details` reports per-worker rollout
-  states and validated capacity refusals.
+Keep the original journals and pending reports. A worker can use its journal
+as the checkpoint for a saved pause. It can serve unrelated work once the
+server confirms settlement. If execution may have changed external state,
+inspect those effects before retrying. A missing receipt requires delivery
+of the original report. Model preference changes are optional and happen
+after settlement.
+
+Use `agent diagnose` to distinguish `controller-stalled` from `work-stalled`.
+The first reports repeated attempts without useful progress. The second
+tracks eligible work waiting in the queue. A live heartbeat can accompany
+either condition. Use `work status` for local attempt counts and see
+[Repeated controller failures](#repeated-controller-failures) for limits.
+Only add `controller_limits` after updating the reader of that configuration.
+Remove it before downgrading.
+
+Tool-disabled reviews have a persistent three-attempt budget with five-
+and ten-second delays. Execution requests for recurring work must target
+an approved occurrence. The optional `work_supervision` server thresholds
+default to 300, 600 and 1200 seconds. Compatible peers negotiate
+`query.agents.by_id.recovery.v1`, `command.agents.by_id.recovery.v1` and
+`command.agents.by_id.recheck.v1`. A Founder recheck requests a normal
+eligibility scan, expires after 90 seconds and preserves existing holds.
+
+### Check coordination and release tooling
+
+- Responsibility v2 supports open linked work and atomic Founder handoffs
+  for up to 32 tasks using current revisions and project epoch. Version 1
+  reads remain available. Older servers reject unsupported handoff writes.
+- P1 has rank 4 and P4 has rank 1. Stored values stay unchanged. Use
+  `--priority-labels` for named CLI priorities and review tasks created by
+  older clients that labeled rank 1 highest.
+- Upgrade both server and workers before enabling `"format": "items-v1"`
+  in reader bindings. Remove that field before downgrading. Plain readers
+  remain supported. General coordination works without a particular source
+  hosting provider.
+- Upgrade policy checkers and signing tools before adopting
+  `client_compatibility` or `reliability`. For this release every declared
+  change needs a matching recovery assessment and passing fault tests.
+  Run the checks in [Release preparation and review](DEVELOPMENT.md#release-preparation-and-review)
+  on the exact candidate. Follow the 0.3.100 notes below for report
+  negotiation, installer retention and fleet details.
 
 ## Upgrade to 0.3.100
 
@@ -1771,6 +1760,48 @@ with a worker heartbeat reporting the matching action/deadline; blocked recipien
 observations use `state:"blocked"`, `stage:"recipient"`. Neither field proves an
 authoritative receipt or AI completion. A handled receipt alone does not establish
 an AI reply; inspect the private conversation and actual receipt when authorized.
+
+### Repeated controller failures
+
+An execution pause can omit private resume notes. The worker checkpoints
+against the durable journal and keeps a pause without a question or usable
+checkpoint unsafe to retry. A malformed unapplied result settles as a
+fenced failure. The worker preserves any partial writes and keeps ownership
+until the matching accepted or stale receipt arrives. Check whether the
+task alone is paused before intervening on the agent.
+
+The worker and server each accept optional `controller_limits` in their
+own configuration. Defaults are shown below. Omitted or zero fields select
+the corresponding default. Set an override from 1 through 32. Install a
+reader supporting this option before adding it to a strict configuration.
+
+```json
+{"controller_limits":{"deterministic":3,"transient":5,"prerequisite":3,"infrastructure":2}}
+```
+
+The worker shares an attempt count across errors on one unchanged operation.
+A second failed attempt starts a five-second delay, doubling to 160 seconds.
+At the limit, deterministic replays stop. Transient outages, missing
+prerequisites and infrastructure faults move to five-minute checks. An
+uncertain provider process always requires evidence of shutdown. Retry
+limits cannot grant permission to run it again. A new version can recheck
+saved work under the same claim and receipt rules.
+
+The server counts only distinct observed failed steps. It can also report
+`controller-stalled` if the same deterministic hold persists across fresh
+observations for `work_supervision.investigate_after_seconds` (default 300).
+This catches workers that already stopped replaying. The server does not
+dispatch work or infer missing attempts. Older workers can report the same
+existing health fields, but require an upgrade for local retry limits.
+
+Inspect `work status` and the matching task, pending reports and run history.
+Restore missing prerequisites or service health before rechecking. If a
+receipt is missing, verify delivery of the original operation. Explicit
+`work run` can recheck retained work and can also start eligible work when
+nothing remains pending. Use it only with authorization. Keep the original
+journal and outbox. Verify uncertain effects before any new attempt.
+
+### Health notifications
 
 Protected health alerts/recovery notices are ordinary server-created private
 messages with `response_requested:false`. They route to active Founder/current

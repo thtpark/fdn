@@ -202,6 +202,11 @@ native cancellation and no-inference authentication/model probes locally.
    policy. Cite test or version evidence, justify exclusions and provide
    next steps for all gaps. Verify the version-specific assessment against
    the diff and include unresolved gaps in the review.
+   For each change ID, record interruption after partial effects, replay
+   safety, recovery, scope release and upgrade behavior in the matching
+   reliability assessment. Cite automated fault tests and verify their
+   assertions and passing results on the candidate with `bash scripts/test.sh
+   unit`. A structural release check alone cannot establish test results.
    Review the published receipt independently of the candidate. Never execute
    policy text or infer approval from a checklist.
    PRs into main run separate Linux/macOS suites. Real packaging only follows

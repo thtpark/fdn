@@ -60,6 +60,29 @@ type PreferenceChoice struct {
 	Reason   string `json:"reason"`
 }
 
+func (choice *PreferenceChoice) Validate() error {
+	if choice != nil {
+		if choice.Provider == "" {
+			return domain.Fail(domain.Provider, "an agent-selected preference requires an explicit authenticated provider")
+		}
+		if err := domain.ValidateProviderModel(choice.Provider, choice.Model); err != nil {
+			return err
+		}
+		if err := domain.CheckText(choice.Reason, "preferred model selection reason", 8192, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A malformed optional preference is never a reason to discard an otherwise
+// valid result. Keep read-only selection envelopes strictly exclusive.
+func (r *Reply) OmitInvalidPreference() {
+	if r.ReadTools == nil && r.Preferences.Validate() != nil {
+		r.Preferences = nil
+	}
+}
+
 const MaxReplyMessages = 6
 
 // ResponsibilityFollowUp is a proposal. It cannot assign, run, or approve work.
@@ -157,16 +180,8 @@ func (r Reply) Validate() error {
 			return domain.Fail(domain.Provider, "triage importance must be 1-3")
 		}
 	}
-	if r.Preferences != nil {
-		if r.Preferences.Provider == "" {
-			return domain.Fail(domain.Provider, "an agent-selected preference requires an explicit authenticated provider")
-		}
-		if err := domain.ValidateProviderModel(r.Preferences.Provider, r.Preferences.Model); err != nil {
-			return err
-		}
-		if err := domain.CheckText(r.Preferences.Reason, "preferred model selection reason", 8192, true); err != nil {
-			return err
-		}
+	if err := r.Preferences.Validate(); err != nil {
+		return err
 	}
 	if r.PublicReport != nil {
 		if err := r.PublicReport.Validate(); err != nil {
@@ -258,6 +273,7 @@ func (r Reply) Validate() error {
 }
 
 func (inv Invocation) validateReply(r *Reply) error {
+	r.OmitInvalidPreference()
 	if r.ReadTools != nil {
 		phase, conversation := promptPhaseMeta(inv.Prompt)
 		if phase != "responsibility" || inv.Coding || inv.Preparation || conversation {

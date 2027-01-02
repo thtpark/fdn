@@ -97,6 +97,12 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    provider version and local evidence. Service startup/registration accepted
    does not prove final health. A singleton conflict is an owner to inspect,
    never a lock file to remove.
+   For `controller-stalled`, compare the last useful completion with the
+   current step, pending report and local `work status` recovery budget.
+   Restore a missing prerequisite or transport first. Confirm the exact
+   report receipt and inspect partial effects before considering new work.
+   A paused task requiring reconciliation can coexist with a healthy worker.
+   Never issue repeated manual work requests to bypass a hold.
 4. Only an authenticated Founder request may pause/resume a non-Founder agent:
    In either native app, open **Agent diagnostics** from agent details or
    Diagnostics/More. Saved observations remain readable offline for the original

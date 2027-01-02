@@ -252,6 +252,7 @@ func validatePreparationReply(launch Launch, reply provider.Reply) error {
 }
 
 func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch, reply provider.Reply) (err error) {
+	reply.OmitInvalidPreference()
 	if err := validateTextPhase(launch, reply); err != nil {
 		if domain.AsFault(err).Code == domain.Provider {
 			return e.rejectTextResponse(ctx, j, launch, err)
@@ -261,6 +262,9 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 	defer func() {
 		if err == nil {
 			err = e.resolveTextRetry(ctx, launch)
+			if err == nil && j.State == "done" {
+				e.tryPreferredModel(ctx, j, reply.Preferences)
+			}
 		}
 	}()
 	if j.State == "reply-prepared" {
@@ -282,7 +286,20 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		return err
 	}
 	defer func() {
+		// A phase-specific check may discover an invalid target only
+		// after reading current state. Use the same bounded correction
+		// path only if no write could have escaped.
+		if err != nil && domain.AsFault(err).Code == domain.Provider && unappliedText(*j, launch) {
+			err = e.rejectTextResponse(ctx, j, launch, err)
+			return
+		}
 		if err != nil && slices.Contains([]domain.Code{domain.Conflict, domain.Denied, domain.NotFound, domain.Invalid}, domain.AsFault(err).Code) {
+			// Never silently retire a partially delivered batch. In particular
+			// the next scan must not regenerate earlier successful effects.
+			if _, received, checkErr := e.State.JournalProgress(ctx, j.ID); checkErr != nil || received > 0 {
+				err = errors.Join(err, checkErr)
+				return
+			}
 			j.State, j.Problem = "stale", "prepared text decision could not apply to the current context; evidence retained"
 			err = errors.Join(err, e.State.SaveJournal(ctx, *j))
 		}
@@ -292,9 +309,6 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 	}
 	if reply.Action != nil {
 		return e.queueConversationAction(ctx, j, launch, reply)
-	}
-	if err := e.applyPreferredModel(ctx, j, reply.Preferences); err != nil {
-		return err
 	}
 	switch launch.Phase {
 	case "task-triage", "task-readiness":
@@ -335,6 +349,10 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 		if err != nil {
 			return err
 		}
+		plan, err := e.planQuestions(ctx, current, reply.Questions)
+		if err != nil {
+			return err
+		}
 		if j.State == "reply-prepared" {
 			if current.SpecGeneration != launch.Task.SpecGeneration || current.DiscussionGeneration != launch.Task.DiscussionGeneration {
 				return domain.Fail(domain.Conflict, "task changed during semantic review")
@@ -360,7 +378,7 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 			edited = true
 		}
 		if len(reply.Questions) != 0 {
-			waiting, err := e.publishQuestions(ctx, j, task, reply.Questions)
+			waiting, err := e.commitQuestions(ctx, j, task, plan)
 			if err != nil {
 				return err
 			}
@@ -596,7 +614,17 @@ func (e *Engine) applyText(ctx context.Context, j *local.Journal, launch Launch,
 	return e.done(ctx, j)
 }
 
-func (e *Engine) publishQuestions(ctx context.Context, j *local.Journal, task domain.Task, questions []provider.Question) (*domain.Waiting, error) {
+type questionPlan struct {
+	waiting *domain.Waiting
+	bodies  []string
+}
+
+// Plan the entire batch before committing an edit or publishing the first
+// question. A later invalid respondent must not strand earlier writes.
+func (e *Engine) planQuestions(ctx context.Context, task domain.Task, questions []provider.Question) (*questionPlan, error) {
+	if len(questions) == 0 {
+		return nil, nil
+	}
 	project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", task.ProjectID), nil)
 	if err != nil {
 		return nil, err
@@ -606,7 +634,26 @@ func (e *Engine) publishQuestions(ctx context.Context, j *local.Journal, task do
 		return nil, err
 	}
 	waiting := &domain.Waiting{Kind: "clarification", Reason: "clarify the published blocking questions", RequestedIDs: []string{}, QuestionIDs: []string{}}
-	for i, question := range questions {
+	plan := &questionPlan{waiting: waiting}
+	active := make(map[string]bool, len(agents))
+	names := make(map[string]int, len(agents))
+	for _, agent := range agents {
+		if agent.Active {
+			active[agent.ID] = true
+			names[strings.ToLower(agent.Name)]++
+		}
+	}
+	for _, question := range questions {
+		for _, token := range domain.MentionTokens(question.Body) {
+			if domain.MentionID(token) {
+				if active[token] {
+					continue
+				}
+			} else if names[strings.ToLower(token)] == 1 {
+				continue
+			}
+			return nil, domain.Fail(domain.Provider, "question includes an unknown or ambiguous mention")
+		}
 		respondents := slices.Clone(question.RespondentIDs)
 		if len(respondents) == 0 {
 			for _, agent := range agents {
@@ -624,14 +671,7 @@ func (e *Engine) publishQuestions(ctx context.Context, j *local.Journal, task do
 			if id == e.Client.Credential.AgentID {
 				return nil, domain.Fail(domain.Provider, "worker must ask an identified responsible actor rather than itself")
 			}
-			valid := false
-			for _, agent := range agents {
-				if agent.ID == id && agent.Active {
-					valid = true
-					break
-				}
-			}
-			if !valid {
+			if !active[id] {
 				return nil, domain.Fail(domain.Provider, "question named an unknown or revoked respondent")
 			}
 			if !strings.Contains(body, "@{"+id+"}") {
@@ -644,6 +684,25 @@ func (e *Engine) publishQuestions(ctx context.Context, j *local.Journal, task do
 		if len(respondents) == 0 {
 			return nil, domain.Fail(domain.Prerequisite, "no active respondent can route this clarification")
 		}
+		if len(waiting.RequestedIDs) > 32 || domain.CheckText(body, "question", 65536, true) != nil {
+			return nil, domain.Fail(domain.Provider, "question batch exceeds the clarification contract")
+		}
+		plan.bodies = append(plan.bodies, body)
+	}
+	return plan, nil
+}
+
+func (e *Engine) publishQuestions(ctx context.Context, j *local.Journal, task domain.Task, questions []provider.Question) (*domain.Waiting, error) {
+	plan, err := e.planQuestions(ctx, task, questions)
+	if err != nil || plan == nil {
+		return nil, err
+	}
+	return e.commitQuestions(ctx, j, task, plan)
+}
+
+func (e *Engine) commitQuestions(ctx context.Context, j *local.Journal, task domain.Task, plan *questionPlan) (*domain.Waiting, error) {
+	waiting := plan.waiting
+	for i, body := range plan.bodies {
 		entry, err := commit[domain.Entry](ctx, e, "POST", api.Path("tasks", task.ID, "entries"), domain.EntryRequest{Command: domain.Command{OperationID: fmt.Sprintf("%s.question%d", j.ID, i)}, Kind: "comment", Body: body})
 		if err != nil {
 			return nil, err

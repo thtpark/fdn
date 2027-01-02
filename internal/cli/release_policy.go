@@ -43,5 +43,8 @@ func releasePolicyCommand(action string, args []string) (any, error) {
 	if r.ClientCompatibility != nil {
 		result["client_compatibility"] = r.ClientCompatibility
 	}
+	if r.Reliability != nil {
+		result["reliability"] = r.Reliability
+	}
 	return result, nil
 }

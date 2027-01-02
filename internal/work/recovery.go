@@ -142,7 +142,14 @@ func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 				return false, err
 			}
 			if err := json.Unmarshal(j.Reply, &reply); err != nil {
-				return false, err
+				cause := domain.Fail(domain.Provider, "saved reply does not match its phase contract")
+				if domain.CodingRun(j.Kind) {
+					if launch.Task == nil || launch.Task.ID != j.TaskID || launch.Phase != j.Kind {
+						return false, cause
+					}
+					return true, e.rejectUnappliedCoding(ctx, &j, cause)
+				}
+				return true, e.rejectTextResponse(ctx, &j, launch, cause)
 			}
 			if domain.CodingRun(j.Kind) {
 				return true, e.finishExecution(ctx, &j, launch, reply)

@@ -34,13 +34,26 @@ func TestHostedReleasePolicyChecksPinnedSourceBeforeSigning(t *testing.T) {
 	put("VERSION", "1.0.0")
 	invalid := commit(pending)
 	valid := commit(prepared)
-	put("release-policy.json", strings.Replace(policy, `"id":"desktop"`, `"id":"desktop","client_compatibility":{"directory":"coverage","clients":["scanner"]}`, 1))
+	clientPolicy := strings.Replace(policy, `"id":"desktop"`, `"id":"desktop","client_compatibility":{"directory":"coverage","clients":["scanner"]}`, 1)
+	put("release-policy.json", clientPolicy)
 	missing := commit(prepared)
 	if err := os.Mkdir(filepath.Join(dir, "coverage"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	put("coverage/1.0.0.json", `{"product":"desktop","version":"1.0.0","changes":[{"id":"index","summary":"Index scanned items.","clients":[{"client":"scanner","status":"supported","evidence":"Scanner index test passed."}]}]}`)
 	assessed := commit(prepared)
+	put("release-policy.json", strings.Replace(clientPolicy, `"id":"desktop"`, `"id":"desktop","reliability":{"schema":1,"directory":"contracts"}`, 1))
+	if err := os.Mkdir(filepath.Join(dir, "contracts"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	put("contracts/1.0.0.json", `{"schema":1,"product":"desktop","version":"1.0.0","changes":[{"id":"index",
+		"interruption":"The index can commit before the receipt arrives.","replay":"Reuse the item key.",
+		"recovery":"Check the saved scan.","scope_release":"Only the interrupted scan remains locked.",
+		"upgrade":"Retain support for legacy scans.",
+		"failure_tests":[{"source":"index.spec","case":"lost_receipt","fault":"Drop the receipt.","expected":"Read the original scan."}]}]}`)
+	missingTest := commit(prepared)
+	put("index.spec", "case lost_receipt")
+	withTest := commit(prepared)
 	// The newer branch tip is deliberately a different version. Neither
 	// decision about the earlier builds can be inferred from current HEAD.
 	put("VERSION", "2.0.0")
@@ -54,7 +67,7 @@ func TestHostedReleasePolicyChecksPinnedSourceBeforeSigning(t *testing.T) {
 	for _, tc := range []struct {
 		name, revision string
 		valid          bool
-	}{{"pending", invalid, false}, {"prepared", valid, true}, {"missing assessment", missing, false}, {"assessed", assessed, true}} {
+	}{{"pending", invalid, false}, {"prepared", valid, true}, {"missing assessment", missing, false}, {"assessed", assessed, true}, {"missing fault test", missingTest, false}, {"matched fault test", withTest, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			ctx := t.Context()

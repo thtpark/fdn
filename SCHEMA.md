@@ -610,6 +610,24 @@ same sequence and changed component problems; it is not a progress claim.
 Sequence 0 before the first controller step is valid unknown-phase diagnostic
 data. Repeated idle steps never advance `last_progress_at`.
 
+The server may return `state=blocked` with `reason=controller-stalled`.
+It stores one bounded observation per identity alongside the health report.
+It compares distinct finished steps for the same journal or action, activity,
+blocker, controller code, pending count and last completed action. Repeated
+heartbeats, scan transitions and progress timestamps cannot add attempts.
+A sustained deterministic hold can also reach the investigation window
+while the observed attempt count stays unchanged. A gap in fresh evidence,
+identity or authority change, or useful progress starts a new observation.
+The observation hash stays private. Clients display the server's safe
+`next_action` without inferring retry permission or parsing it as a command.
+
+Local `work status` may include `controller_recovery` with `phase`, `class`,
+`code`, `attempts`, `limit`, `since`, optional `next_check` (Unix seconds) and
+`intervention`. The worker stores only one current recovery record in local
+key-value state. It binds the retry budget to the version and exact pending
+report or the journal and counts of durable proposals and receipts.
+This projection does not change the version-1 heartbeat or worker authority.
+
 An idle AI worker can report activity `task-readiness` after a completed
 scan found only task-specific waits. The local worker counts distinct held
 tasks for its activity text. The heartbeat carries the existing activity

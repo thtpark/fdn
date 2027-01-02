@@ -37,6 +37,40 @@
       ]
     },
     {
+      "id": "controller-reliability",
+      "summary": "Settle incomplete execution replies, bound replays and distinguish stalled controllers from task-specific holds using the existing diagnostics envelope.",
+      "clients": [
+        {
+          "client": "cli",
+          "status": "supported",
+          "evidence": "Foundation 0.3.101 candidate (#223, f0ad8fec, internal/work/engine.go, internal/cli/worker.go) adds controller_recovery to local work status. Agent diagnostics expose controller-stalled and the next action through existing fields. Older servers lack that specific reason."
+        },
+        {
+          "client": "worker",
+          "status": "supported",
+          "evidence": "Foundation 0.3.101 candidate (#223, internal/work/controller.go, internal/work/execution.go, internal/work/controller_reliability_test.go) checkpoints incomplete pauses, backs off retained operations and requires matching receipts. The server counts distinct failed steps independently of heartbeats (internal/foundation/controller.go). Upgrade workers for local replay protection and upgrade strict configuration readers before adding controller_limits."
+        },
+        {
+          "client": "macos",
+          "status": "gap",
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) predates the new notices. Open thtpark/fdn-ui-macos#45 (a71daa04, Sources/FoundationCore/ControllerReliability.swift and Tests/FoundationCoreTests/ControllerReliabilityTests.swift) separates controller stalls, uncertain execution and task-specific holds in the shared Apple views.",
+          "next_step": "Validate current and stale observations against both server versions, obtain approval and release the shared Apple package and macOS app."
+        },
+        {
+          "client": "ios",
+          "status": "gap",
+          "evidence": "Published fdn-ui-ios v0.3.29 (9c4d7360) lacks these notices and task navigation. Open thtpark/fdn-ui-ios#13 (b62fa96c, Sources/FoundationMobile/MobileNavigation.swift and PhoneTasks.swift) adds authorized access to assignee diagnostics using the shared Apple changes in fdn-ui-macos#45.",
+          "next_step": "Integrate the matching shared Apple package first, verify task and diagnostic access on iPhone and iPad, then review and release."
+        },
+        {
+          "client": "web",
+          "status": "gap",
+          "evidence": "Published fdn-ui-webapp v0.4.35 (45df9e1a) predates these notices. Open thtpark/fdn-ui-webapp#58 (2fe4b08d, shared/controllerReliability.ts and shared/diagnostics.ts) separates stalls from paused tasks in web and Linux views and filters private diagnostics before caching.",
+          "next_step": "Verify older-server fallback, evidence privacy and task notices in the browser and packaged Linux client. Review and publish both builds."
+        }
+      ]
+    },
+    {
       "id": "stalled-recovery-routing-and-handoff",
       "summary": "Reschedule post-settlement recovery eligibility checks including after reconnect, route stalled or exhausted recoveries to eligible independent delegates, and negotiate optional responsibility v2 operations for open-link surfacing and atomic Founder handoff transfers.",
       "clients": [
@@ -99,7 +133,7 @@
         {
           "client": "web",
           "status": "gap",
-          "evidence": "Published fdn-ui-webapp v0.4.35 (45df9e1a, main 4ee2d5c5) still labels numeric rank 1 as highest in the web task editor. Open unmerged PR thtpark/fdn-ui-webapp#49 (e0c1430a, shared/taskDetail.ts, src/components/EditorModal.tsx, src/workspaces/TaskWorkspace.tsx, tests/ui.test.tsx) aligns web and Linux editors and boards on P1 highest and passed DevOp1 validation against main 4ee2d5c5, awaiting independent exact-head approval.",
+          "evidence": "Published fdn-ui-webapp v0.4.35 (45df9e1a, main 4ee2d5c5) still labels numeric rank 1 as highest in the web task editor. Open unmerged PR thtpark/fdn-ui-webapp#49 (e0c1430a, shared/taskDetail.ts, src/components/EditorModal.tsx, src/workspaces/TaskWorkspace.tsx, tests/ui.test.tsx) aligns web and Linux editors and boards on P1 highest against main 4ee2d5c5.",
           "next_step": "Obtain independent exact-head approval, merge, and publish a web and Linux release containing thtpark/fdn-ui-webapp#49 (e0c1430a), and advise operators to review tasks entered under the older rank-1 label."
         }
       ]
@@ -121,7 +155,7 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/ResponsibilitySettings.swift) only edits schedule, project and github triggers without local-reader or GitHub-optional editor support. Open unmerged PR thtpark/fdn-ui-macos#43 (ea5080b2, Sources/FoundationCore/ResponsibilitySettings.swift, Sources/FoundationUI/ResponsibilitiesCard.swift, Tests/FoundationCoreTests/ResponsibilitiesTests.swift) adds local reader support and makes GitHub optional; it is source-only and awaiting native validation and independent review.",
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/ResponsibilitySettings.swift) only edits schedule, project and github triggers without local-reader or GitHub-optional editor support. Open unmerged PR thtpark/fdn-ui-macos#43 (ea5080b2, Sources/FoundationCore/ResponsibilitySettings.swift, Sources/FoundationUI/ResponsibilitiesCard.swift, Tests/FoundationCoreTests/ResponsibilitiesTests.swift) adds local reader support and makes GitHub optional. It is source-only and awaiting native validation and independent review.",
           "next_step": "Complete native macOS validation, independent exact-head approval, merge, and release for thtpark/fdn-ui-macos#43 (ea5080b2), and verify local-reader and itemized-result display against Foundation 0.3.101+."
         },
         {
@@ -140,35 +174,35 @@
     },
     {
       "id": "release-policy",
-      "summary": "Verify repository release-policy.json checklists and version-matched per-client compatibility assessments in local checks, release notes and hosted promotion (carried from unpublished 0.3.100).",
+      "summary": "Verify version-matched client compatibility and reliability assessments against the reviewed source. Foundation CI also checks that each required fault test ran and passed.",
       "clients": [
         {
           "client": "cli",
           "status": "supported",
-          "evidence": "Foundation 0.3.101 candidate source (thtpark/fdn#211, commit 96c21500, internal/cli/release_policy.go, internal/releasepolicy/clients.go, internal/releasepolicy/clients_test.go, internal/cli/release_policy_test.go) parses client_compatibility and checks releases/clients/0.3.101.json via agent-cli release policy and release check. Older 0.3.99 CLIs reject the new field and require upgrading or running go run ./cmd/agent-cli from the candidate checkout."
+          "evidence": "Foundation 0.3.101 candidate (#211 and #223, internal/cli/release_policy.go, internal/releasepolicy/clients.go and reliability.go) reads both assessment scopes in release policy. The release check command validates both files for the selected version and checks test references. The 0.3.99 CLI rejects unknown policy fields. Upgrade the checker or run the candidate CLI from source."
         },
         {
           "client": "worker",
           "status": "supported",
-          "evidence": "Foundation 0.3.101 candidate source (commit 96c21500, internal/work/text_response.go, internal/work/release_policy_test.go, internal/foundation/software.go, internal/foundation/software_release_policy_test.go) updates coding-phase author and reviewer checklists for client_compatibility and enforces per-client assessments during hosted promotion once deployed."
+          "evidence": "Foundation 0.3.101 candidate (internal/work/text_response.go, internal/foundation/software_release_policy_test.go) includes reliability guidance and checks versioned assessments against the pinned source during hosted promotion. Only the product acceptance suite checks actual pass events (scripts/test.sh and tools/history/events.go). Upgrade strict readers before adopting either policy field."
         },
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) has no release-policy or client-assessment inspector. Open unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsReleasesView.swift, Tests/FoundationUITests/ReleaseAssessmentTests.swift) adds read-only release policy and client_compatibility review; it passed 394/394 native tests (issuecomment-8270405677) with exact-head approval, but remains unmerged under its main baseline strict-lint blocker, delivery/recovery hold, and new conflicts against main (ab933bc5).",
-          "next_step": "Reconcile main conflicts, the main baseline strict-lint blocker, and the existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03), revalidate on macOS, merge, and ship a macOS release paired with a 0.3.101+ local CLI."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) lacks a release assessment inspector. The unmerged client compatibility viewer in thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationUI/OperationsReleasesView.swift) predates the reliability field and conflicts with main.",
+          "next_step": "Resolve conflicts and revalidate the macOS viewer with the candidate CLI. Include reliability evidence and clarify which checks still require external test results before release."
         },
         {
           "client": "ios",
           "status": "gap",
-          "evidence": "Published fdn-ui-ios v0.3.29 (9c4d7360) still has no release-policy or client-assessment summary view; the foreground mobile app also has no local Git checkouts.",
-          "next_step": "Provide a read-only summary of reviewed release requirements and client compatibility outcomes from hosted release records without adding desktop checkout tools to mobile."
+          "evidence": "Published fdn-ui-ios v0.3.29 (9c4d7360) has no release assessment view. The mobile runtime does not host a local checkout.",
+          "next_step": "Provide a read-only summary of client coverage and reliability requirements from the reviewed release records."
         },
         {
           "client": "web",
           "status": "gap",
-          "evidence": "Published fdn-ui-webapp v0.4.35 (45df9e1a, main 4ee2d5c5, src/workspaces/DeliveryWorkspace.tsx) supports read-only hosted delivery browsing from observe, but still lacks release policy and client-assessment review views.",
-          "next_step": "Add a read-only release policy and client_compatibility review view in fdn-ui-webapp backed by agent-cli release policy/check (0.3.101+) alongside hosted delivery records."
+          "evidence": "Published fdn-ui-webapp v0.4.35 (45df9e1a, src/workspaces/DeliveryWorkspace.tsx) supports hosted delivery browsing but lacks release policy, client and reliability assessment views.",
+          "next_step": "Expose read-only release check results for the exact reviewed version and distinguish source validation from observed fault test results."
         }
       ]
     },
@@ -184,13 +218,13 @@
         {
           "client": "worker",
           "status": "excluded",
-          "evidence": "Upgrade fleet inspection is Founder-only; non-Founder workers do not query fleet rollout snapshots and their private maintenance fault text stays filtered in internal/foundation/upgrade_fleet.go (6f148b72, internal/foundation/upgrade_automatic_test.go)."
+          "evidence": "Upgrade fleet inspection is Founder-only. Non-Founder workers do not query fleet rollout snapshots and their private maintenance fault text stays filtered in internal/foundation/upgrade_fleet.go (6f148b72, internal/foundation/upgrade_automatic_test.go)."
         },
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/FoundationRollout.swift) queries only aggregate upgrade fleet counts without --details. Open unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) adds upgrade fleet --details drill-down, but remains unmerged under its main baseline strict-lint blocker, delivery/recovery hold, and conflicts against main (ab933bc5).",
-          "next_step": "Reconcile conflicts, the main baseline strict-lint blocker, and the existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03), revalidate on macOS, merge and release it, and verify per-worker states and empty-text fallback against both 0.3.101 and older servers."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/FoundationRollout.swift) queries only aggregate upgrade fleet counts without --details. Open unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) adds upgrade fleet --details drill-down and conflicts with main (ab933bc5).",
+          "next_step": "Resolve conflicts on thtpark/fdn-ui-macos#37 (a4985b03), revalidate on macOS, merge and release it, and verify per-worker states and empty-text fallback against both 0.3.101 and older servers."
         },
         {
           "client": "ios",
@@ -213,12 +247,12 @@
         {
           "client": "cli",
           "status": "excluded",
-          "evidence": "Installer ZIP cleanup runs only inside the Foundation server's native upgrade receiver during a fresh signed upgrade (thtpark/fdn#210, commit b18f9e8a, internal/upgrade/server_installers.go, internal/upgrade/server_installers_test.go); agent-cli upgrade status stays read-only and never deletes downloads."
+          "evidence": "Installer ZIP cleanup runs only inside the Foundation server's native upgrade receiver during a fresh signed upgrade (thtpark/fdn#210, commit b18f9e8a, internal/upgrade/server_installers.go, internal/upgrade/server_installers_test.go). The agent-cli upgrade status command is read-only."
         },
         {
           "client": "worker",
           "status": "excluded",
-          "evidence": "Agent updaters use separate worker rollback and cache retention; keep_server_installer_zips is restricted to foundation-role server policies in internal/upgrade/policy.go (b18f9e8a)."
+          "evidence": "Agent updaters use separate worker rollback and cache retention. The keep_server_installer_zips setting is restricted to foundation-role server policies in internal/upgrade/policy.go (b18f9e8a)."
         },
         {
           "client": "macos",
@@ -239,7 +273,7 @@
     },
     {
       "id": "protocol-notices",
-      "summary": "Negotiate foundation-1 operations plus optional RecoveryOffer v1 and ResponsibilityOffer v2 extensions, retire command.tasks.by_id.report.v1 (ledger successor 0.3.100, shipped in 0.3.101) in favor of command.tasks.by_id.settle.v1, and keep retirement notices visible to returning clients.",
+      "summary": "Negotiate optional RecoveryOffer v1 and ResponsibilityOffer v2. The prepared 0.3.100 ledger records retirement of command.tasks.by_id.report.v1 in favor of command.tasks.by_id.settle.v1. This candidate carries that change and retains notices for returning clients.",
       "clients": [
         {
           "client": "cli",
@@ -254,8 +288,8 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows version history without a dedicated operation notice viewer. Open unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) reads agent-cli protocol to display notices, but remains unmerged under its main baseline strict-lint blocker, delivery/recovery hold, and conflicts against main (ab933bc5).",
-          "next_step": "Reconcile conflicts, the main baseline strict-lint blocker, and the existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03), merge and release it so Founders can inspect retired operations and replacements in Operations."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows version history without a dedicated operation notice viewer. Open unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationCore/Operations.swift, Sources/FoundationUI/OperationsUpdatesView.swift) reads agent-cli protocol to display notices and conflicts with main (ab933bc5).",
+          "next_step": "Resolve conflicts and revalidate thtpark/fdn-ui-macos#37 (a4985b03), merge and release it so Founders can inspect retired operations and replacements in Operations."
         },
         {
           "client": "ios",
@@ -278,17 +312,17 @@
         {
           "client": "cli",
           "status": "excluded",
-          "evidence": "The worker daemon delivers pending results under its own identity; separate operator submission risks duplicating effects."
+          "evidence": "The worker daemon delivers pending results under its own identity. Separate operator submission risks duplicating effects."
         },
         {
           "client": "worker",
           "status": "supported",
-          "evidence": "Foundation 0.3.101 candidate source (internal/work/protocol.go, internal/work/offline_delivery_test.go, internal/api/legacy_tasks_test.go, scripts/test-historical-clients.sh) settles saved reports via command.tasks.by_id.settle.v1 without repeating inference and preserves legacy report replay for pinned 0.3.84 through 0.3.98 clients."
+          "evidence": "Foundation 0.3.101 candidate (internal/work/protocol.go, internal/work/offline_delivery_test.go, internal/api/legacy_tasks_test.go) checks the task and run in legacy receipts and preserves the original request when delivery is uncertain. Negotiated command.tasks.by_id.settle.v1 additionally checks the operation ID. Pinned probes in scripts/test-historical-clients.sh cover 0.3.84, 0.3.86, 0.3.94, 0.3.96 and 0.3.98."
         },
         {
           "client": "macos",
           "status": "excluded",
-          "evidence": "The macOS Founder app observes reports; only the enrolled worker owns settlement of its private report journal."
+          "evidence": "The macOS Founder app observes reports. Only the enrolled worker owns settlement of its private report journal."
         },
         {
           "client": "ios",
@@ -381,8 +415,8 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows related task references without dependency or escalation controls. Open unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationCore/TaskCoordination.swift, Sources/FoundationMedia/TaskCoordinationViews.swift) implements prerequisites, outcome owners and escalation, but remains unmerged under its main baseline strict-lint blocker, delivery/recovery hold, and conflicts against main (ab933bc5).",
-          "next_step": "Reconcile conflicts, the main baseline strict-lint blocker, and the existing delivery/recovery hold on thtpark/fdn-ui-macos#37 (a4985b03), merge and release it so task coordination ships in a published macOS build."
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d) shows related task references without dependency or escalation controls. Open unmerged candidate thtpark/fdn-ui-macos#37 (a4985b03, Sources/FoundationCore/TaskCoordination.swift, Sources/FoundationMedia/TaskCoordinationViews.swift) implements prerequisites, outcome owners and escalation and conflicts with main (ab933bc5).",
+          "next_step": "Resolve conflicts and revalidate thtpark/fdn-ui-macos#37 (a4985b03), merge and release it so task coordination ships in a published macOS build."
         },
         {
           "client": "ios",
@@ -415,7 +449,7 @@
         {
           "client": "macos",
           "status": "gap",
-          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/ResponsibilitySettings.swift) accepts only schedule, project and github triggers and cannot create or edit tools responsibilities. Focused open unmerged candidate thtpark/fdn-ui-macos#43 (ea5080b2, Sources/FoundationCore/ResponsibilitySettings.swift, Sources/FoundationUI/ResponsibilitiesCard.swift) adds local-reader tools support and makes GitHub optional (separate from held PR #37 a4985b03); it is source-only and awaiting native macOS validation and independent review.",
+          "evidence": "Published fdn-ui-macos v0.4.42 (8fb3a03d, Sources/FoundationCore/ResponsibilitySettings.swift) accepts only schedule, project and github triggers and cannot create or edit tools responsibilities. Focused open unmerged candidate thtpark/fdn-ui-macos#43 (ea5080b2, Sources/FoundationCore/ResponsibilitySettings.swift, Sources/FoundationUI/ResponsibilitiesCard.swift) adds local-reader tools support and makes GitHub optional. It is source-only and awaiting native macOS validation and independent review.",
           "next_step": "Complete native macOS validation, independent exact-head approval, merge, and release for thtpark/fdn-ui-macos#43 (ea5080b2) so Founders can configure tools-trigger local-reader responsibilities on macOS."
         },
         {

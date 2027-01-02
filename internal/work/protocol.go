@@ -49,16 +49,16 @@ func (e *Engine) observeProtocol(ctx context.Context) []domain.ProtocolNotice {
 // report and never try a second mutation on transport or authorization errors.
 func (e *Engine) settle(ctx context.Context, item local.Outbox) (ReportReceipt, error) {
 	var empty ReportReceipt
-	if e.Client.IsMessageClient() && item.Method == "POST" && strings.HasSuffix(item.Path, "/report") {
+	var body domain.ReportRequest
+	if err := json.Unmarshal(item.Body, &body); err != nil || body.OperationID != item.OperationID || body.RunID == "" || item.Method != "POST" || !strings.HasSuffix(item.Path, "/report") {
+		return empty, domain.Fail(domain.Invalid, "retained report identity mismatch")
+	}
+	if e.Client.IsMessageClient() {
 		manifest, err := e.Client.Discover(ctx)
 		if err != nil {
 			return empty, err
 		}
 		if manifest.Selected[evolution.Settlement] != "" {
-			var body domain.ReportRequest
-			if err = json.Unmarshal(item.Body, &body); err != nil || body.OperationID != item.OperationID || body.RunID == "" {
-				return empty, domain.Fail(domain.Invalid, "retained report identity mismatch")
-			}
 			path := strings.TrimSuffix(item.Path, "/report") + "/settle"
 			out, err := api.Call[domain.Settlement](ctx, e.Client, "POST", path, item.Body)
 			if err != nil {
@@ -73,6 +73,9 @@ func (e *Engine) settle(ctx context.Context, item local.Outbox) (ReportReceipt, 
 	var out domain.ReportOutcome
 	if err := e.Client.Request(ctx, item.Method, item.Path, item.Body, &out); err != nil {
 		return empty, err
+	}
+	if out.Run.ID != body.RunID || out.Task.ID == "" || item.Path != api.Path("tasks", out.Task.ID, "report") || out.Accepted == out.Stale || out.Run.State == "" {
+		return empty, domain.Fail(domain.Conflict, "legacy settlement does not match the retained report")
 	}
 	return ReportReceipt{TaskID: out.Task.ID, RunID: out.Run.ID, State: out.Run.State, Accepted: out.Accepted, Stale: out.Stale}, nil
 }

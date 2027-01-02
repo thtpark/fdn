@@ -204,6 +204,16 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 		if pending {
 			deferWorkUntil(stepCtx, e.Now().Add(time.Duration(c.PollSeconds)*time.Second))
 		}
+		if guard := status.ControllerRecovery; guard != nil {
+			// Polling must not shorten a controller hold. A changed input
+			// can still wake the worker through the normal update feed.
+			schedule.at = time.Time{}
+			if guard.NextCheck > 0 {
+				schedule.at = time.Unix(guard.NextCheck, 0)
+			} else if !guard.Intervention {
+				schedule.at = e.Now().Add(time.Duration(c.PollSeconds) * time.Second)
+			}
+		}
 		if err := e.finishUpdateWork(ctx, checkpoint, status, stepErr, schedule.at); err != nil {
 			if ctx.Err() != nil {
 				return nil
