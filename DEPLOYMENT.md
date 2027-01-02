@@ -1724,6 +1724,43 @@ If Foundation itself is down, its watchdog cannot guarantee detection/delivery.
 Keep native service/process and outside control-plane monitoring; no successful
 local diagnostic or fixture result is live Agent1/deployment qualification.
 
+### Independent controller watchdog
+
+After the worker upgrade, the installed `agent-service serve` remains the
+native systemd or launchd service. It supervises one direct child of the same
+binary under the same account. No extra unit, listener, credential, provider,
+or project setup is needed. The child runs the controller and holds the
+existing daemon lock. It cancels on loss of the private parent socket.
+An ordinary service stop forwards termination to the child and joins it.
+Embedded clients and one-off CLI commands do not create a watchdog.
+
+The scheduling loop signals its parent while it advances and every 20 seconds
+while idle. These signals do not count as work progress. Supervision starts
+with the first loop signal. Unlocked provider housekeeping suspends the
+check. After three minutes of silence the parent checks every 30 seconds.
+It requires the same local configuration and identity, fresh authenticated
+non-Founder AI authority, a completed idle or controller-error step and
+exclusive work, mode, reset, upgrade and configuration locks. Pending
+journals or reports, live sessions or fences, maintenance, manual mode,
+unknown evidence and an unavailable server prevent intervention. A hung
+step that still owns the work slot requires independent inspection.
+
+For a confirmed safe stall, the parent records the attempt durably before
+requesting termination. After ten seconds it may force-stop only its own
+unresponsive child while still holding the locks. The parent joins the
+child and exits with failure so the existing native manager relaunches the
+service. A manually launched foreground service needs a new launch on exit.
+The watchdog never signals a stored PID, changes mode, clears a hold,
+retires a journal, approves work or resets retry counters.
+
+At most two watchdog restarts are allowed per rolling hour, at least ten
+minutes apart. `agent-service status` and `agent-cli work status` show
+`watchdog.restart_attempts` as Unix seconds when attempts exist. Each
+entry records when the watchdog reserved a restart. A malformed private
+`controller-watchdog.json` blocks automatic restarts. Inspect the service
+log and verify fresh controller health and new work progress after a restart.
+Use Founder diagnostics when the guard cannot establish safe recovery.
+
 ### Supervise queues independently of worker heartbeats
 
 Foundation checks for outstanding work decisions, due standing assignments

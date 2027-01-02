@@ -16,6 +16,7 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 	"github.com/thtpark/fdn/internal/remote"
 	"github.com/thtpark/fdn/internal/secure"
+	"github.com/thtpark/fdn/internal/watchdog"
 	"github.com/thtpark/fdn/internal/work"
 )
 
@@ -147,6 +148,25 @@ func (a *app) service(ctx context.Context, args []string) (value any, err error)
 	if args[0] != "serve" {
 		return nil, domain.Fail(domain.Invalid, "unknown agent-service command")
 	}
+	if watchdog.IsSupervisor(ctx) {
+		c, err := config.LoadWorker(a.configFile)
+		if err != nil {
+			return nil, err
+		}
+		var credential config.Credential
+		if err := config.Read(c.CredentialFile, &credential); err != nil {
+			return nil, err
+		}
+		a.nativeOutput = true // the child owns the service startup/result envelopes
+		return nil, watchdog.Run(ctx, c, credential.AgentID, func(checkCtx context.Context) (string, bool) {
+			r, err := a.loadTransport(checkCtx)
+			if err != nil {
+				return "", false
+			}
+			defer r.close()
+			return r.client.Credential.AgentID, r.autonomousWorker
+		}, a.diagnostic)
+	}
 	r, err := a.load(ctx, true)
 	if err != nil {
 		return nil, err
@@ -211,7 +231,13 @@ func (a *app) localStatus(ctx context.Context, r *resources) (any, error) {
 	if _, err := r.state.Get(ctx, "session-fence", &fence); err != nil {
 		return nil, err
 	}
-	return map[string]any{"daemon_running": running, "work": status, "pending_invocations": items, "session_fence": fence}, nil
+	result := map[string]any{"daemon_running": running, "work": status, "pending_invocations": items, "session_fence": fence}
+	if history, err := watchdog.ReadHistory(r.config.StateDir); err != nil {
+		result["watchdog_error"] = "restart-budget-unavailable"
+	} else if len(history.Attempts) > 0 {
+		result["watchdog"] = history
+	}
+	return result, nil
 }
 
 type cliProposal struct {
