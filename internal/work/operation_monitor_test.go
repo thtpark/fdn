@@ -24,7 +24,7 @@ func TestOperationMonitorRecheckOnlyWakesEligibility(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/protocol":
 			profile := r.URL.Query().Get("profile")
-			if profile != evolution.RecoveryOffer {
+			if profile != evolution.RecoveryOffer && profile != evolution.RecoverWorkOffer {
 				t.Fatal(profile)
 			}
 			m, err := evolution.Negotiate(profile, "fixture", nil)
@@ -32,7 +32,7 @@ func TestOperationMonitorRecheckOnlyWakesEligibility(t *testing.T) {
 				t.Fatal(err)
 			}
 			return f.response(m, nil)
-		case "/v1/agents/" + f.me.ID + "/recovery":
+		case "/v1/agents/" + f.me.ID + "/recovery-status":
 			deliveries++
 			var in domain.OperationRecoveryReport
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -82,5 +82,35 @@ func TestRecoveryMonitorNeverDiscoversByMutation(t *testing.T) {
 	}
 	if calls != 1 || m.supported || m.discoverAt.Before(f.engine.Now().Add(time.Minute)) {
 		t.Fatal(calls, m)
+	}
+}
+
+func TestRecoveryMonitorFallsBackToOriginalReport(t *testing.T) {
+	f := newPushFixture(t)
+	var legacy, extension int
+	f.engine.Client.HTTP.Transport = pushRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/v1/protocol":
+			profile := r.URL.Query().Get("profile")
+			if profile == evolution.RecoverWorkOffer {
+				extension++
+				return f.response(nil, domain.Fail(domain.Denied, "unsupported extension"))
+			}
+			m, err := evolution.Negotiate(profile, "original", nil)
+			if profile != evolution.RecoveryOffer || err != nil {
+				t.Fatal(profile, err)
+			}
+			return f.response(m, nil)
+		case "/v1/agents/" + f.me.ID + "/recovery":
+			legacy++
+			return f.response(domain.OperationRecheckReceipt{AgentID: f.me.ID, State: "observed"}, nil)
+		default:
+			t.Fatal("unexpected write to old peer", r.URL)
+			return nil, nil
+		}
+	})
+	var m recoveryMonitor
+	if err := f.engine.syncRecovery(t.Context(), &m); err != nil || !m.supported || m.recoverWork || legacy != 1 || extension != 1 {
+		t.Fatal("original capability lost", m, legacy, extension, err)
 	}
 }

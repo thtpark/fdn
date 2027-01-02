@@ -41,6 +41,11 @@ func (e *Engine) nextTextAttempt(ctx context.Context, block *TextResponseBlock) 
 			block.AutoRecoveredBy = previous.AutoRecoveredBy
 		}
 		if previous.State == "retry-authorized" {
+			// A single Founder-authorized review cannot replenish the automatic budget.
+			if previous.SingleReview {
+				block.Attempts = maxTextAttempts
+				block.CreatedAt = previous.CreatedAt
+			}
 			block.AutoRecoveredBy = previous.AutoRecoveredBy
 		}
 	}

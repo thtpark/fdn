@@ -166,6 +166,12 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    or exhausted failures send a protected `provider-response` notice.
    Scope, acceptance and preflight require clear, blocked or paused.
    Founder or self can inspect `agent recovery AGENT_ID` where supported.
+   For an affected AI worker, Founder may choose [Recover Agent](../../../COMMANDS.md#recover-one-agent)
+   or `agent recover-work AGENT_ID --input FILE` with a nonsecret reason.
+   This can authorize one paid fresh review or a signed native restart.
+   Track the returned ID with `agent operation` and verify subsequent progress.
+   Preserve uncertain work for inspection. Avoid repeating a request with
+   a new ID after a lost response.
    Founder can request an offered [recheck](../../../COMMANDS.md#inspect-an-isolated-operation)
    of current conditions. Preserve approvals, pauses and retry budgets.
    Exact native journal recovery can authorize a fresh text review after

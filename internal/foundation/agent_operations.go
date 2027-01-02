@@ -93,7 +93,7 @@ func (s *Store) createAgentOperationWithModel(ctx context.Context, tx *sql.Tx, r
 		return domain.AgentOperation{}, err
 	}
 	message := domain.Message{ID: operation.ID, SenderID: requester.ID, RecipientID: target.ID,
-		Body:   "Founder requested a protected runtime inspection, reset or exact closed-session fence check. Only the agent-operation protocol may process this control; it is not model context or work, sign-in, retry, mode, or spending permission.",
+		Body:   "Founder requested a protected agent operation. Only the agent-operation protocol may process its exact scope. The message body grants no permissions.",
 		Origin: "service", Kind: "agent-operation", Urgent: true, State: "pending", CreatedAt: now, ExpiresAt: operation.ExpiresAt, Revision: operation.Revision, AgentOperation: &operation}
 	if _, err := insertMessage(ctx, tx, message); err != nil {
 		return domain.AgentOperation{}, err
@@ -155,7 +155,7 @@ func (s *Store) ListAgentOperations(ctx context.Context, actor, cursor string, l
 	for len(page.Items) <= limit {
 		rows, err := tx.QueryContext(ctx, `SELECT data FROM messages WHERE recipient_id=? AND state='pending' AND id>?
 AND json_extract(data,'$.kind')='agent-operation' AND json_extract(data,'$.origin')='service'
-AND json_extract(data,'$.agent_operation.kind') IN ('diagnostics','session-recovery','runtime-reset','local-model-init')
+AND json_extract(data,'$.agent_operation.kind') IN ('diagnostics','session-recovery','runtime-reset','local-model-init','work-recovery','idle-reset')
 AND json_extract(data,'$.agent_operation.state') IN ('queued','checking')
 AND json_extract(data,'$.agent_operation.target_generation')=? AND json_extract(data,'$.agent_operation.expires_at')>?
 ORDER BY id LIMIT ?`, actor, last, generation, now, limit+1)
@@ -246,7 +246,7 @@ func (s *Store) ReportAgentOperation(ctx context.Context, actor, id string, req 
 			if now >= operation.ExpiresAt && req.State != "expired" && (result.CapturedAt < operation.StartedAt || result.CapturedAt >= operation.ExpiresAt) {
 				return domain.AgentOperation{}, domain.Fail(domain.Conflict, "late evidence requires a pre-expiry server-clock capture bound and prior checking receipt")
 			}
-			if req.State == "recovered" {
+			if req.State == "recovered" && operation.Kind == "session-recovery" {
 				if _, err := agentOperationSession(ctx, tx, operation.TargetID, operation.SessionID, now); err != nil {
 					return domain.AgentOperation{}, err
 				}

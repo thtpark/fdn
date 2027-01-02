@@ -35,6 +35,24 @@ expiry and eligibility are checked again on delivery. The receipt records a
 request to scan. The worker retains all execution authority checks and the
 private journal. No SQL or base protocol migration is required.
 
+### Founder recovery for one worker
+
+The separately negotiated `recover-work` and `recovery-status` operations
+reuse the reason-only request, recovery snapshot and agent-operation receipt
+contracts. A new worker reports support only on the negotiated status path.
+An original report revokes that signal. Identity replacement invalidates the
+snapshot. A worker may continue reporting to an older server.
+
+Selection and enqueue share the original command transaction. The explicit
+`work-recovery` and `idle-reset` kinds require a scope hash and current
+issuer and worker generations. Older workers cannot mistake a guarded idle
+reset for the explicit reset that may cancel work. A private operation
+result identifies the step performed. A rejected reply's one-review grant
+and its pending delivery receipt commit together on the worker. Re-delivery
+cannot authorize another review. The grant does not replenish retries,
+change task decisions or transfer a raw reply. No release pin or database
+schema version changes.
+
 ## Internal contribution and delivery
 
 Read [IMPROVEMENT.md](IMPROVEMENT.md). Shipped SQL12 retains its immutable

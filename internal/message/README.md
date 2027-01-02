@@ -44,6 +44,13 @@ receipt. No provider replies, credentials, executable instructions or
 authorization to repeat effects cross this boundary. Existing heartbeat,
 diagnostic and named profile contracts are unchanged.
 
+A second optional offer pairs `command.agents.by_id.recover-work.v1` and
+`command.agents.by_id.recovery-status.v1`. A compatible worker posts its
+ordinary recovery observations to the status route. A compatible Founder
+may request one selected action using a reason only. Both use existing
+payloads. Original peers continue using their original routes. Unknown
+action kinds carry no authority to execute a fallback.
+
 ## Upgrade rollout compatibility
 
 The v0.3.90 base contract stays byte-identical so an existing receiver can

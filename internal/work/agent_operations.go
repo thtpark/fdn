@@ -185,8 +185,13 @@ func (e *Engine) currentAgentOperation(ctx context.Context, id string) (domain.A
 	}
 	clock.serverAt = operation.ServerObservedAt
 	if operation.Version != domain.AgentOperationVersion || operation.ID != id || operation.TargetID != e.Client.Credential.AgentID ||
-		!domain.ValidOperation(operation.ID) || operation.Revision < 1 || operation.ServerObservedAt <= 0 || !slices.Contains([]string{"diagnostics", "session-recovery", "runtime-reset", "local-model-init"}, operation.Kind) {
+		!domain.ValidOperation(operation.ID) || operation.Revision < 1 || operation.ServerObservedAt <= 0 || !slices.Contains([]string{"diagnostics", "session-recovery", "runtime-reset", "local-model-init", "work-recovery", "idle-reset"}, operation.Kind) {
 		return operation, domain.Agent{}, clock, domain.Fail(domain.Denied, "agent operation does not match this enrolled worker")
+	}
+	if operation.Kind == "work-recovery" || operation.Kind == "idle-reset" {
+		if err := domain.ValidateAgentOperation(operation); err != nil {
+			return operation, domain.Agent{}, clock, err
+		}
 	}
 	me, err := api.Call[domain.Agent](ctx, e.Client, http.MethodGet, "/v1/me", nil)
 	if err != nil {
@@ -199,7 +204,7 @@ func (e *Engine) currentAgentOperation(ctx context.Context, id string) (domain.A
 	if err != nil {
 		return operation, me, clock, err
 	}
-	if !founder.Active || !founder.Founder || founder.Banned {
+	if founder.ID != operation.RequesterID || !founder.Active || !founder.Founder || founder.Banned {
 		return operation, me, clock, domain.Fail(domain.Denied, "agent operation no longer has an active Founder issuer")
 	}
 	return operation, me, clock, nil
@@ -265,7 +270,10 @@ func (e *Engine) handleAgentOperation(ctx context.Context, id string) (bool, err
 		}
 		return false, e.recordAgentOperationResult(ctx, operation, me, "refreshed", "observations-collected", observation)
 	}
-	if operation.Kind == "runtime-reset" {
+	if operation.Kind == "work-recovery" {
+		return e.recoverIsolatedWork(ctx, c, operation, me)
+	}
+	if operation.Kind == "runtime-reset" || operation.Kind == "idle-reset" {
 		return e.resetAgentRuntime(ctx, c, operation, me)
 	}
 	if operation.Kind == "local-model-init" {

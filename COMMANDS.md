@@ -567,6 +567,7 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli agent diagnose` | `AGENT_ID [--refresh]`; default is saved read-only `AgentDiagnostics` for Founder/self; `--refresh` submits a durable Founder-only diagnostic `AgentOperation` |
 | `agent-cli agent recovery` | `AGENT_ID` returns private observations of isolated work to Founder or the affected agent. |
 | `agent-cli agent recheck` | `AGENT_ID --input FILE` takes an exact `recovery_id` and a nonsecret `reason`. Founder may request one eligibility scan when offered. |
+| `agent-cli agent recover-work` | `AGENT_ID --input FILE` asks Foundation to choose one bounded recovery for an active AI worker. Founder only. Supply a nonsecret `reason` and track the receipt with `agent operation`. |
 | `agent-cli agent reset` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only identity-preserving runtime reset, including Founder itself; inspect actual result with `agent operation` |
 | `agent-cli agent restart` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only signed native identity/worker service restart through independently provisioned Foundation maintenance routes; queued is not restarted |
 | `agent-cli agent repair` | `AGENT_ID --input FILE`; Founder-only `SessionRecoveryRequest` for one exact closed session and fresh observed fence SHA256; returns `AgentOperation`, never accepts caller cleanup proof |
@@ -2947,6 +2948,41 @@ Successful prepared replies replay their original decisions, never inference.
 Tool-enabled execution, possibly applied decisions, legacy uncertainty and
 unproved process cleanup retain their existing exact recovery and retry
 authority.
+
+### Recover one agent
+
+Select **Recover Agent** in the affected agent’s diagnostics, or run
+`agent-cli --operation-id recover-one-001 agent recover-work AGENT_ID --input -`
+as Founder with a JSON body such as `{"reason":"Resolve a stalled controller"}`.
+Choose a new operation ID for a new decision. Reuse the exact ID and body
+after a lost acknowledgement. `agent recover` remains the identity command.
+
+The server chooses one action based on current evidence. A client cannot
+specify a process, command, provider, retry count, or proposed action.
+
+- One eligible isolated decision can prompt an ordinary eligibility scan.
+  For a rejected decision with no remaining automatic attempts, the worker
+  must verify that the original process stopped, the source matches and no
+  write began. It can then authorize one fresh review. That review can spend
+  provider credits if the source is still eligible. The rejected reply is
+  retained privately and never applied.
+- An idle controller error can request an idle-only runtime reset. A closed
+  session requires recent proof of cleanup for the exact session. Without
+  that proof the safe first action is a diagnostic refresh. Inspect its result
+  before requesting recovery again.
+- A recently lost heartbeat from a previously idle worker may qualify for
+  the signed native restart path, including its normal pause and restart
+  policy. A healthy worker receives a diagnostic refresh.
+- Manual mode, active work, pending reports, ambiguous decisions, unresolved
+  sign-in, stale evidence and missing capabilities can prevent recovery.
+  Inspect the reported condition. Keep holds and approvals intact.
+
+Read `agent operation OPERATION_ID` using the returned control ID. Queued and
+checking are pending states. A successful recheck or fresh-review authorization
+still requires ordinary scheduling and validation. Check subsequent health and
+task progress separately. The independent native watchdog monitors controller
+progress even while heartbeat reporting works. See [deployment](DEPLOYMENT.md)
+for supervision, restart limits and local history.
 
 ### Inspect an isolated operation
 

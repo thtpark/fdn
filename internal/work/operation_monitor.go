@@ -13,6 +13,7 @@ import (
 type recoveryMonitor struct {
 	discoverAt   time.Time
 	supported    bool
+	recoverWork  bool
 	emptyAt      time.Time
 	acknowledged string
 }
@@ -48,6 +49,11 @@ func (e *Engine) syncRecovery(ctx context.Context, monitor *recoveryMonitor) err
 			return err
 		}
 		monitor.supported = supported
+		monitor.recoverWork = false
+		if supported {
+			// A new extension must not disable the existing report on older peers.
+			monitor.recoverWork, _ = e.Client.RecoverWorkSupported(ctx)
+		}
 		monitor.discoverAt = now.Add(5 * time.Minute)
 	}
 	if !monitor.supported {
@@ -67,7 +73,11 @@ func (e *Engine) syncRecovery(ctx context.Context, monitor *recoveryMonitor) err
 	}
 	agent := e.Client.Credential.AgentID
 	report := domain.OperationRecoveryReport{ObservedAt: now.Unix(), Items: items, AcknowledgedID: monitor.acknowledged}
-	receipt, err := api.Call[domain.OperationRecheckReceipt](ctx, e.Client, "POST", api.Path("agents", agent, "recovery"), report)
+	endpoint := "recovery"
+	if monitor.recoverWork {
+		endpoint = "recovery-status"
+	}
+	receipt, err := api.Call[domain.OperationRecheckReceipt](ctx, e.Client, "POST", api.Path("agents", agent, endpoint), report)
 	if err != nil {
 		return err
 	}

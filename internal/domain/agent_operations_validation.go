@@ -1,6 +1,15 @@
 package domain
 
-import "slices"
+import (
+	"slices"
+	"strconv"
+)
+
+// The presence of this server-generated fence distinguishes an idle-only
+// recovery from an explicit reset, which may cancel running work.
+func IdleResetFence(target Agent) string {
+	return Hash("idle-reset/v1/" + target.ID + "/" + strconv.FormatInt(target.Revision, 10))
+}
 
 func ValidateDiagnosticRefreshRequest(req DiagnosticRefreshRequest) error {
 	return validateAgentOperationRequest(req.Command, req.Reason)
@@ -37,7 +46,7 @@ func TerminalSessionState(state string) bool {
 
 func ValidAgentOperationCode(code string) bool {
 	return slices.Contains([]string{
-		"observations-collected", "configuration-unavailable", "slot-occupied", "session-live",
+		"work-rechecked", "review-authorized", "observations-collected", "configuration-unavailable", "slot-occupied", "session-live",
 		"session-unavailable", "fence-mismatch", "cleanup-unproven", "session-recovered",
 		"operation-expired", "authority-changed", "unsupported-operation", "inspection-unavailable", "recovery-unavailable",
 		"runtime-reset", "reset-interrupted", "invocation-uncertain", "work-pending", "report-pending", "maintenance-active", "runtime-unavailable",
@@ -141,6 +150,12 @@ func ValidateAgentOperationReport(req AgentOperationReport) error {
 			return Fail(Invalid, "refreshed requires captured health or provider observations, not a readiness claim")
 		}
 	case "recovered":
+		if r.Code == "work-rechecked" || r.Code == "review-authorized" {
+			if r.Observation == nil || r.Observation.WorkSlot != "free" || r.Observation.SessionFence != nil || r.ModeAtCheck != "ai" || r.CapturedAt == 0 {
+				return Fail(Invalid, "work recovery requires an idle, unfenced AI worker and an exact capture")
+			}
+			break
+		}
 		if r.Code != "session-recovered" || r.Observation == nil || r.Observation.WorkSlot != "free" || r.Observation.SessionFence == nil || !r.Observation.SessionFence.CleanupProven || r.Observation.SessionFence.RecoveryState != "recoverable" || !TerminalSessionState(r.Observation.SessionFence.SessionState) {
 			return Fail(Invalid, "recovered requires exact terminal-session cleanup evidence and a free slot")
 		}
@@ -165,7 +180,7 @@ func ValidateAgentOperationReport(req AgentOperationReport) error {
 			return Fail(Invalid, "operator-required requires a safe unresolved-evidence code")
 		}
 	case "rejected":
-		if slices.Contains([]string{"observations-collected", "session-recovered", "runtime-reset", "local-model-initialized", "operation-expired"}, r.Code) {
+		if slices.Contains([]string{"observations-collected", "session-recovered", "runtime-reset", "local-model-initialized", "operation-expired", "native-services-restarted", "work-rechecked", "review-authorized"}, r.Code) {
 			return Fail(Invalid, "rejected cannot assert completion or expiry")
 		}
 	}
@@ -177,13 +192,26 @@ func ValidateAgentOperationOutcome(operation AgentOperation, req AgentOperationR
 	if err := ValidateAgentOperationReport(req); err != nil {
 		return err
 	}
-	if operation.Version != AgentOperationVersion || !slices.Contains([]string{"diagnostics", "session-recovery", "runtime-reset", "native-restart", "local-model-init"}, operation.Kind) {
+	if operation.Version != AgentOperationVersion || !slices.Contains([]string{"diagnostics", "session-recovery", "runtime-reset", "native-restart", "local-model-init", "work-recovery", "idle-reset"}, operation.Kind) {
 		return Fail(Invalid, "agent operation version or kind is unsupported")
 	}
 	if req.Result == nil {
 		return nil
 	}
 	r := req.Result
+	if operation.Kind == "work-recovery" {
+		if !ValidHash(operation.ExpectedFence) || r.LocalModel != nil || r.NativeRuntime != nil ||
+			(r.Observation != nil && r.Observation.SessionFence != nil) ||
+			!slices.Contains([]string{"recovered", "operator-required", "rejected", "expired"}, req.State) ||
+			!slices.Contains([]string{"work-rechecked", "review-authorized", "operation-expired", "authority-changed", "recovery-unavailable", "slot-occupied", "maintenance-active", "invocation-uncertain", "work-pending", "report-pending", "configuration-unavailable", "cleanup-unproven"}, r.Code) ||
+			((req.State == "recovered") != (r.Code == "work-rechecked" || r.Code == "review-authorized")) {
+			return Fail(Invalid, "work recovery outcome does not match the exact work control")
+		}
+		return nil
+	}
+	if r.Code == "work-rechecked" || r.Code == "review-authorized" {
+		return Fail(Invalid, "only a work recovery may report a review or recheck")
+	}
 	if operation.Kind == "local-model-init" {
 		if operation.LocalModel == nil {
 			return Fail(Invalid, "local model initialization requires its pinned specification")
@@ -216,7 +244,10 @@ func ValidateAgentOperationOutcome(operation AgentOperation, req AgentOperationR
 		slices.Contains([]string{"native-services-restarted", "native-restart-unavailable", "native-restart-interrupted"}, r.Code) {
 		return Fail(Invalid, "only a native restart may report native service observations")
 	}
-	if operation.Kind == "runtime-reset" {
+	if operation.Kind == "idle-reset" && (!ValidHash(operation.ExpectedFence) || req.State == "reset" && (r.ModeAtCheck != "ai" || r.CapturedAt == 0)) {
+		return Fail(Invalid, "idle recovery requires an exact scope and a current AI worker")
+	}
+	if operation.Kind == "runtime-reset" || operation.Kind == "idle-reset" {
 		if req.State == "refreshed" || req.State == "recovered" || slices.Contains([]string{"observations-collected", "session-recovered", "fence-mismatch", "session-live"}, r.Code) {
 			return Fail(Invalid, "runtime reset cannot report a diagnostic refresh or exact session repair")
 		}
@@ -261,7 +292,11 @@ func ValidateAgentOperation(operation AgentOperation) error {
 		return err
 	}
 	switch operation.Kind {
-	case "diagnostics", "runtime-reset", "native-restart":
+	case "work-recovery", "idle-reset":
+		if operation.SessionID != "" || operation.LocalModel != nil || !ValidHash(operation.ExpectedFence) {
+			return Fail(Invalid, "invalid work or idle reset scope")
+		}
+	case "diagnostics", "native-restart", "runtime-reset":
 		if operation.SessionID != "" || operation.ExpectedFence != "" || operation.LocalModel != nil {
 			return Fail(Invalid, "diagnostics and runtime reset cannot carry exact session-recovery or local-model authority")
 		}

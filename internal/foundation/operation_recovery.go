@@ -14,9 +14,10 @@ import (
 const recoveryPrefix = "health.recovery-snapshot:"
 
 type recoveryRecord struct {
-	Snapshot   domain.OperationRecoverySnapshot `json:"snapshot"`
-	Generation int64                            `json:"generation"`
-	Pending    *recoveryWake                    `json:"pending,omitempty"`
+	WorkRecovery bool                             `json:"work_recovery,omitempty"`
+	Snapshot     domain.OperationRecoverySnapshot `json:"snapshot"`
+	Generation   int64                            `json:"generation"`
+	Pending      *recoveryWake                    `json:"pending,omitempty"`
 }
 
 type recoveryWake struct {
@@ -168,6 +169,15 @@ func validateRecoveryReport(in domain.OperationRecoveryReport) error {
 // Reports have heartbeat semantics. Duplicates can return an outstanding wake
 // but do not freshen the clock. Never dispatch instructions from a snapshot.
 func (s *Store) ReportOperationRecovery(ctx context.Context, actor, target string, in domain.OperationRecoveryReport) (domain.OperationRecheckReceipt, error) {
+	return s.reportOperationRecovery(ctx, actor, target, in, false)
+}
+
+// Only this explicitly negotiated operation attests that the current worker
+// understands work-recovery. Legacy and downgraded reporters revoke it.
+func (s *Store) ReportRecoverableWork(ctx context.Context, actor, target string, in domain.OperationRecoveryReport) (domain.OperationRecheckReceipt, error) {
+	return s.reportOperationRecovery(ctx, actor, target, in, true)
+}
+func (s *Store) reportOperationRecovery(ctx context.Context, actor, target string, in domain.OperationRecoveryReport, capable bool) (domain.OperationRecheckReceipt, error) {
 	var out domain.OperationRecheckReceipt
 	if actor != target {
 		return out, domain.Fail(domain.Denied, "only the target may report recovery observations")
@@ -193,7 +203,11 @@ func (s *Store) ReportOperationRecovery(ctx context.Context, actor, target strin
 		return out, domain.Fail(domain.Conflict, "recovery observation is out of order")
 	}
 	fresh := in.ObservedAt > r.Snapshot.ObservedAt
+	if !capable {
+		r.WorkRecovery = false
+	}
 	if fresh {
+		r.WorkRecovery = capable
 		r.Snapshot = domain.OperationRecoverySnapshot{AgentID: actor, ObservedAt: in.ObservedAt, ReceivedAt: now, Items: append([]domain.OperationRecovery{}, in.Items...)}
 	}
 	out.AgentID, out.State = actor, "observed"

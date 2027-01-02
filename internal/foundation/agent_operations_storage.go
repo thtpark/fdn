@@ -64,6 +64,16 @@ func agentOperationParties(ctx context.Context, q queryer, operation domain.Agen
 		return target, false, err
 	}
 	targetGeneration, targetActive, err := agentOperationIdentity(ctx, q, target)
+	if err == nil && !domain.AgentOperationTerminal(operation.State) && (operation.Kind == "work-recovery" || operation.Kind == "idle-reset") {
+		if !targetActive || target.Founder || target.Mode != "ai" || target.ModeChangedAt > operation.CreatedAt ||
+			(operation.Kind == "idle-reset" && operation.ExpectedFence != domain.IdleResetFence(target)) {
+			return target, false, nil
+		}
+		record, err := readRecovery(ctx, q, target)
+		if err != nil || !record.WorkRecovery {
+			return target, false, err
+		}
+	}
 	return target, err == nil && requesterActive && requester.Founder && targetActive && requesterGeneration == operation.RequesterGeneration && targetGeneration == operation.TargetGeneration, err
 }
 
