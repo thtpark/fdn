@@ -37,6 +37,12 @@ var responsibilityV2Limits = message.FieldLimits{
 	"Go_ResponsibilityHandoffRequest": 3, "Go_ResponsibilityHandoffTask": 3,
 }
 
+var messageV1Limits = message.FieldLimits{"Go_Message": 25}
+
+var alertGroupingV2Limits = message.FieldLimits{
+	"Go_Message": 26, "Go_AlertGroup": 17, "Go_AlertOccurrence": 6,
+}
+
 // The last pre-discovery operation IDs remain readable when a generated
 // extension changes. They use the same projections as the first profile.
 const (
@@ -70,6 +76,16 @@ var currentProfile = sync.OnceValue(func() domain.ProtocolManifest {
 
 func registerCompatibilityOperations(s *Server, spec *messageOperation) {
 	base := capabilityBase(spec.name)
+	if evolution.SupportsAlertGroupingV2(base) {
+		spec.fieldLimits = messageV1Limits
+		s.addLegacyMessageOperation(spec, base+".v2", alertGroupingV2Limits, nil)
+		return
+	}
+	switch base {
+	case "command.messages", "query.message-requests", "query.maintenance.requests", "command.maintenance.request-result":
+		spec.fieldLimits = messageV1Limits
+		return
+	}
 	if !evolution.Supports(base) {
 		return
 	}

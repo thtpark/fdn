@@ -95,6 +95,22 @@ func (c *Client) discoverProfile(ctx context.Context, profile string, cache *dis
 
 func (c *Client) selectOperation(ctx context.Context, request *message.Request) error {
 	base := capabilityBase(request.Operation)
+	if evolution.SupportsAlertGroupingV2(base) {
+		m, err := c.discover(ctx)
+		if err != nil {
+			return err
+		}
+		if m.Bootstrap != 0 {
+			ext, err := c.discoverProfile(ctx, evolution.AlertGroupingOffer, &c.messages.alertGroupingDiscovery)
+			if err != nil {
+				return err
+			}
+			if name := ext.Selected[base]; name != "" {
+				request.Operation = name
+			}
+		}
+		return nil
+	}
 	if !evolution.Supports(base) {
 		return nil
 	}

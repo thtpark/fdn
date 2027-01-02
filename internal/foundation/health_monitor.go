@@ -376,21 +376,21 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 	return s.commit(ctx, tx)
 }
 
-func (s *Store) healthRecipients(ctx context.Context, q queryer, agent domain.Agent, taskID string) ([]string, bool, error) {
+func (s *Store) healthRecipients(ctx context.Context, q queryer, agent domain.Agent, taskID string) ([]string, string, error) {
 	var founder string
 	err := q.QueryRowContext(ctx, `SELECT id FROM agents WHERE active=1 AND json_extract(data,'$.founder')=1 AND coalesce(json_extract(data,'$.banned'),0)=0 ORDER BY id LIMIT 1`).Scan(&founder)
 	if err != nil && err != sql.ErrNoRows {
-		return nil, false, err
+		return nil, "", err
 	}
 	recipients := []string{}
 	if founder != "" {
 		a, err := get[domain.Agent](ctx, q, "agents", founder)
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		_, active, err := healthIdentity(ctx, q, a)
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		if active {
 			recipients = append(recipients, founder)
@@ -401,19 +401,19 @@ func (s *Store) healthRecipients(ctx context.Context, q queryer, agent domain.Ag
 	if taskID != "" {
 		task, relevant, err := healthTaskRelevant(ctx, q, agent, taskID, true)
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		if !relevant {
 			var mentions int
 			if err := q.QueryRowContext(ctx, "SELECT count(*) FROM attention WHERE agent_id=? AND task_id=? AND state='pending'", agent.ID, taskID).Scan(&mentions); err != nil {
-				return nil, false, err
+				return nil, "", err
 			}
 			relevant = mentions != 0 && task.ArchivedAt == 0
 		}
 		if relevant {
 			project, err := get[domain.Project](ctx, q, "projects", task.ProjectID)
 			if err != nil {
-				return nil, false, err
+				return nil, "", err
 			}
 			if !project.Archived {
 				for _, id := range project.Delegates {
@@ -425,11 +425,11 @@ func (s *Store) healthRecipients(ctx context.Context, q queryer, agent domain.Ag
 						if domain.AsFault(err).Code == domain.Denied || domain.AsFault(err).Code == domain.NotFound {
 							continue
 						}
-						return nil, false, err
+						return nil, "", err
 					}
 					_, active, err := healthIdentity(ctx, q, delegate)
 					if err != nil {
-						return nil, false, err
+						return nil, "", err
 					}
 					if active {
 						recipients = append(recipients, id)
@@ -439,15 +439,24 @@ func (s *Store) healthRecipients(ctx context.Context, q queryer, agent domain.Ag
 		}
 	}
 	slices.Sort(recipients)
-	return recipients, founder != "", nil
+	return recipients, founder, nil
 }
 
 func (s *Store) deliverHealthEpisode(ctx context.Context, tx *sql.Tx, agent domain.Agent, episode *healthEpisode) error {
-	recipients, founder, err := s.healthRecipients(ctx, tx, agent, episode.TaskID)
+	recipients, founderID, err := s.healthRecipients(ctx, tx, agent, episode.TaskID)
 	if err != nil {
 		return err
 	}
+	episodeKey, taskOrAction := healthEpisodeSemanticScope(agent.ID, episode)
+	cause := strings.TrimSpace(episode.Cause)
+	if cause == "" {
+		cause = strings.TrimSpace(episode.Incident.Reason)
+	}
 	for _, recipient := range recipients {
+		accessScope := "project-delegate"
+		if recipient == founderID {
+			accessScope = "founder-only"
+		}
 		for _, state := range []string{"active", "resolved"} {
 			if state == "resolved" && episode.Incident.State != "resolved" {
 				continue
@@ -477,9 +486,29 @@ func (s *Store) deliverHealthEpisode(ctx context.Context, tx *sql.Tx, agent doma
 			if state == "resolved" {
 				body += " The earlier cause is no longer the current observed condition; retained fences and results still require their normal authority."
 			}
-			message := domain.Message{ID: id, SenderID: agent.ID, RecipientID: recipient, Body: body,
-				Origin: "service", Kind: "health", Urgent: state == "active", ResponseRequest: false, State: "pending", CreatedAt: observed, Revision: 1}
-			if _, err := insertMessage(ctx, tx, message); err != nil {
+			summary := fmt.Sprintf("%s (%s): %s", label, episode.Incident.ID, reason)
+			eventID := fmt.Sprintf("%s:%s:%d", episode.Incident.ID, state, observed)
+			if _, _, err := s.emitAlertTx(ctx, tx, AlertOccurrenceInput{
+				MessageID:       id,
+				SenderID:        agent.ID,
+				RecipientID:     recipient,
+				AccessScope:     accessScope,
+				AffectedAgentID: agent.ID,
+				Cause:           cause,
+				EpisodeKey:      episodeKey,
+				TaskOrAction:    taskOrAction,
+				Severity:        healthAlertSeverity(cause, state),
+				ActionableState: healthAlertActionableState(cause, state),
+				Kind:            "health",
+				Origin:          "service",
+				Urgent:          state == "active",
+				EventID:         eventID,
+				IncidentID:      episode.Incident.ID,
+				ObservedAt:      observed,
+				Summary:         summary,
+				Body:            body,
+				TaskID:          episode.TaskID,
+			}); err != nil {
 				return err
 			}
 		}
@@ -487,7 +516,7 @@ func (s *Store) deliverHealthEpisode(ctx context.Context, tx *sql.Tx, agent doma
 	episode.DeliveryState = "pending"
 	if len(recipients) != 0 {
 		episode.DeliveryState = "pending-founder"
-		if founder {
+		if founderID != "" {
 			episode.DeliveryState = "delivered"
 		}
 	}

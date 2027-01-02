@@ -478,6 +478,9 @@ AND COALESCE(json_extract(t.data,'$.readiness.inherited'),0)=1`,
 		if err != nil {
 			return err
 		}
+		if len(values) == 2 && isCoalescedAlertCounterUpdate(values[0], values[1]) {
+			return nil
+		}
 		u.Topic = "message"
 		for _, message := range values {
 			parties.add(message.SenderID, message.RecipientID)

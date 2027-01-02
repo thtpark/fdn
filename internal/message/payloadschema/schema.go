@@ -427,6 +427,10 @@ func Contracts() (base, rollout string, err error) {
 			reflect.TypeFor[domain.VersionHistory](), reflect.TypeFor[domain.Page[domain.VersionHistory]](),
 			reflect.TypeFor[domain.VersionEntry](), reflect.TypeFor[domain.Page[domain.VersionEntry]]():
 			continue
+		case reflect.TypeFor[domain.AlertGroup](), reflect.TypeFor[domain.Page[domain.AlertGroup]](),
+			reflect.TypeFor[domain.AlertOccurrence](), reflect.TypeFor[domain.Page[domain.AlertOccurrence]]():
+			// Alert grouping metadata belongs only to the alert grouping extension.
+			continue
 		case reflect.TypeFor[domain.ResponsibilityHandoff](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoff]](),
 			reflect.TypeFor[domain.ResponsibilityHandoffItem](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffItem]](),
 			reflect.TypeFor[domain.ResponsibilityHandoffRequest](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffRequest]](),
@@ -462,7 +466,7 @@ func Contracts() (base, rollout string, err error) {
 	// These fields are versioned with their respective operations. Keep the
 	// base descriptor byte-identical so installed maintenance receivers can join.
 	core.MessageType = slices.DeleteFunc(core.MessageType, func(m *descriptorpb.DescriptorProto) bool {
-		return m.GetName() == "Go_TaskCoordination" || handoffMessages[m.GetName()]
+		return m.GetName() == "Go_TaskCoordination" || handoffMessages[m.GetName()] || alertGroupingMessages[m.GetName()]
 	})
 	for _, m := range core.MessageType {
 		switch m.GetName() {
@@ -490,6 +494,10 @@ func Contracts() (base, rollout string, err error) {
 		case "Go_ProviderModelCatalog":
 			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
 				return f.GetName() == "suggested_models"
+			})
+		case "Go_Message":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "alert"
 			})
 		}
 	}
@@ -653,6 +661,32 @@ func RecoveryContract() (string, error) {
 		"Go_OperationRecoverySnapshot": true, "Go_OperationRecoveryReport": true,
 		"Go_OperationRecheck": true, "Go_OperationRecheckReceipt": true,
 	}, "Recovery_"), nil
+}
+
+var alertGroupingMessages = map[string]bool{
+	"Go_AlertGroup": true, "Go_AlertOccurrence": true, "List_Go_AlertOccurrence": true,
+}
+
+// AlertGroupingContract binds the additive structured alert grouping metadata
+// on Message while keeping the frozen S2 payload.proto descriptor unchanged.
+func AlertGroupingContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.Page[domain.Message]](),
+		reflect.TypeFor[domain.AssistanceHelp](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_Message":        true,
+		"List_Go_Message":   true,
+		"Page_Go_Message":   true,
+		"Go_AssistanceHelp": true,
+	}
+	for name := range alertGroupingMessages {
+		names[name] = true
+	}
+	return operationContract(file, names, "Alert_"), nil
 }
 
 // HistoryContract keeps the paged read separate from the frozen bootstrap.

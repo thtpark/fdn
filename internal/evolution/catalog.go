@@ -46,8 +46,19 @@ func SupportsResponsibilityV2(base string) bool {
 	return slices.Contains(responsibilityV2, base+".v2")
 }
 
+// Alert grouping metadata on Message is negotiated separately so the frozen S2
+// payload.proto descriptor and older message callers remain unchanged.
+const AlertGroupingOffer = "query.messages.v2,query.message-history.v2,query.messages.by_id.v2,query.messages.by_id.thread.v2,query.messages.by_id.thread-page.v2,command.messages.by_id.read.v2,command.messages.by_id.receipt.v2,command.messages.by_id.request.v2,command.agents.by_id.authentication.v2,command.assistance.requests.v2"
+
+var alertGroupingV2 = strings.Split(AlertGroupingOffer, ",")
+
+func SupportsAlertGroupingV2(base string) bool {
+	return slices.Contains(alertGroupingV2, base+".v2")
+}
+
 func supportedOperation(base, name string) bool {
-	return name == base+".v1" && Supports(base) || name == base+".v2" && SupportsResponsibilityV2(base)
+	return name == base+".v1" && Supports(base) ||
+		name == base+".v2" && (SupportsResponsibilityV2(base) || SupportsAlertGroupingV2(base))
 }
 
 // Life cycles remain in the catalog after retirement so clients that slept

@@ -86,6 +86,16 @@ ordinary responsibility operations. It rejects a handoff before sending
 an unsupported write. A failed write never triggers another attempt
 through a different profile.
 
+Alert grouping metadata uses a separate offer (`AlertGroupingOffer`) for the ten
+message read, receipt, assistance, and authentication operations at revision 2,
+described by `alert_grouping.proto`. The frozen `payload.proto` base descriptor
+stays byte-identical (capping `Go_Message` at field 25 for all v1 message
+operations, including zero-discovery `command.messages`). Revision 2 appends
+optional `Go_Message.alert` at field 26 (`Go_AlertGroup` fields 1..17 and
+`Go_AlertOccurrence` fields 1..6). Clients connected to pre-discovery or v1-only
+servers fall back cleanly to the bare v1 message operations without retrying
+mutations.
+
 ## API and lifetime
 
 * `Call(ctx, Request)` multiplexes both directions. Calls run concurrently and
@@ -235,7 +245,7 @@ reserved and IDs are never recycled. Review the generated contract as a clean
 version change. Normal generation/check builds the pinned Go plugin locally in
 `tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`,
 `rollout.proto`, `task_policy.proto`, `provider_catalog.proto`, `responsibility_tools.proto`,
-`evolution.proto` and `history.proto` together. It installs nothing globally and removes its work
+`alert_grouping.proto`, `evolution.proto` and `history.proto` together. It installs nothing globally and removes its work
 directory. When the environment requires project-local scratch space, set
 `TMPDIR`/`GOTMPDIR` to an existing, separate project-owned directory before
 invoking Go.

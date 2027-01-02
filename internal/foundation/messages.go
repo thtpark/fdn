@@ -97,6 +97,17 @@ func (s *Store) sendMessage(ctx context.Context, tx *sql.Tx, a domain.Agent, req
 	} else if req.Insistence {
 		return domain.Message{}, domain.Fail(domain.Invalid, "insistence requires a linked earlier request")
 	}
+	if req.Kind == "authentication" || req.Kind == "permission" {
+		cause := "protected-" + req.Kind
+		taskOrAction := "notice:" + m.ID
+		summary := req.Kind + " handoff notice"
+		if m.Help != nil && m.Help.Provider != "" {
+			cause = req.Kind + ":" + m.Help.Provider
+			taskOrAction = "provider:" + m.Help.Provider + ":notice:" + m.ID
+			summary = req.Kind + " handoff for " + m.Help.Provider
+		}
+		attachProtectedAlertMeta(&m, "private", a.ID, cause, taskOrAction, summary)
+	}
 	if _, err := insertMessage(ctx, tx, m); err != nil {
 		return m, err
 	}
