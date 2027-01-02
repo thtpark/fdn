@@ -98,6 +98,19 @@ func (s *Store) createAgentOperationWithModel(ctx context.Context, tx *sql.Tx, r
 	if _, err := insertMessage(ctx, tx, message); err != nil {
 		return domain.AgentOperation{}, err
 	}
+	if kind == "work-recovery" || kind == "idle-reset" {
+		auth, err := readAgentModeAuthority(ctx, tx, target.ID)
+		if err != nil {
+			return domain.AgentOperation{}, err
+		}
+		if err := saveAgentOperationMode(ctx, tx, operation.ID, agentOperationModeFence{
+			TargetID:      target.ID,
+			ModeRevision:  auth.ModeRevision,
+			PauseRevision: auth.PauseRevision,
+		}); err != nil {
+			return domain.AgentOperation{}, err
+		}
+	}
 	if err := s.audit(ctx, tx, requester.ID, "agent-operation.queued:"+operation.ID, "accepted"); err != nil {
 		return domain.AgentOperation{}, err
 	}

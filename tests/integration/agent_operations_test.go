@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -189,5 +190,194 @@ func TestFounderDiagnosticRefreshDoesNotWaitForBlockedProviderInvocation(t *test
 	observation := refresh.Result.Observation
 	if observation.WorkSlot != "occupied" || observation.Health == nil || observation.Health.Phase != "invoking" || x.count("message") != 1 {
 		t.Fatal("refresh cancelled, reran or hid the current invocation", observation, x.count("message"))
+	}
+}
+
+func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var clock atomic.Int64
+	clock.Store(time.Now().UTC().Truncate(time.Second).Unix())
+	nowFn := func() time.Time { return time.Unix(clock.Load(), 0).UTC() }
+	h.store.SetClock(nowFn)
+
+	project := requestedHelpProject(t, h)
+	task := requestedHelpTask(t, h, project.ID, "Same-second work-recovery fixture")
+	x := &textPhaseExecutor{badScope: true}
+	engine := newEngine(t, h, &executor{})
+	engine.Executor = x
+	engine.Now = nowFn
+	skipHealthOnboarding(t, engine)
+	if err := engine.State.Put(ctx, "session-fence", remote.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+
+	var status work.Status
+	for attempt := 1; attempt <= domain.MaxPlanningAttempts; attempt++ {
+		var err error
+		status, err = engine.Step(ctx, false)
+		if err == nil || domain.AsFault(err).Code != domain.Provider || len(status.TextResponseBlocks) != 1 {
+			t.Fatalf("attempt %d did not quarantine invalid scope outcome: status=%+v err=%v", attempt, status, err)
+		}
+		if attempt < domain.MaxPlanningAttempts {
+			block := status.TextResponseBlocks[0]
+			if block.State != "retry-wait" || block.RetryAt <= 0 {
+				t.Fatalf("attempt %d expected retry-wait block, got %+v", attempt, block)
+			}
+			clock.Store(block.RetryAt + 1)
+		}
+	}
+	block := status.TextResponseBlocks[0]
+	if block.State != "blocked" || block.Attempts != domain.MaxPlanningAttempts || x.count("scope") != domain.MaxPlanningAttempts {
+		t.Fatalf("expected exhausted scope block, got block=%+v scopeCount=%d", block, x.count("scope"))
+	}
+	badJournal, err := engine.State.Journal(ctx, block.JournalID)
+	if err != nil || badJournal.State != "reply-rejected" {
+		t.Fatalf("expected retained reply-rejected journal, got %+v err=%v", badJournal, err)
+	}
+	// Mark the in-process fixture journal with an absent PID so reviewableText
+	// would admit a valid recovery (proving revocation, not PID checks, blocks op1).
+	badJournal.PID = 1 << 30
+	if err := engine.State.SaveJournal(ctx, badJournal); err != nil {
+		t.Fatal(err)
+	}
+
+	fixed := clock.Load()
+	recoveryID := domain.Hash(fmt.Sprintf("recheck/v1/%s/%s/%s/%s/%d/%d",
+		block.JournalID, block.ActionHash, block.State, block.Basis, block.Attempts, block.RetryAt))
+	item := domain.OperationRecovery{
+		ID: recoveryID, Phase: block.Phase, TaskID: block.TaskID, State: "blocked",
+		BlockedSinceAt: block.CreatedAt, NextRetryAt: block.RetryAt, Attempts: block.Attempts, WaitingCount: 1,
+		Reason: "The returned decision did not meet the phase contract.", NextAction: "Inspect the retained evidence on the worker. Fresh review requires exact local recovery.",
+	}
+	report := domain.OperationRecoveryReport{ObservedAt: fixed, Items: []domain.OperationRecovery{item}}
+	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), report); err != nil {
+		t.Fatal(err)
+	}
+	health := domain.WorkerHealth{
+		Version: domain.WorkerHealthVersion, Sequence: 100, ObservedAt: fixed, Mode: "ai",
+		PreferredProvider: "codex", Provider: "codex", ProviderVersion: "1.2.3", Model: "fixture-model",
+		Authentication: "authenticated", AuthenticationObservedAt: fixed, Phase: "blocked",
+		PhaseStartedAt: fixed, Blocker: "provider-reply-invalid", BlockedSinceAt: fixed,
+		JournalID: badJournal.ID, TaskID: task.ID, Problems: []domain.HealthProblem{},
+	}
+	if _, err := h.store.HeartbeatWithHealth(ctx, h.workerAgent.ID, &health); err != nil {
+		t.Fatal(err)
+	}
+
+	req1 := domain.AgentResetRequest{Command: command(), Reason: "Authorize single fresh review before pause"}
+	op1, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), req1)
+	if err != nil || op1.Kind != "work-recovery" || op1.State != "queued" || op1.CreatedAt != fixed || op1.ExpectedFence != recoveryID {
+		t.Fatalf("unexpected initial work-recovery: %+v err=%v", op1, err)
+	}
+
+	// Pause and resume in the exact same Unix second as op1.CreatedAt.
+	setMode := func(mode, reason string) domain.Agent {
+		t.Helper()
+		me, err := api.Call[domain.Agent](ctx, h.worker, "GET", "/v1/me", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := command()
+		cmd.ExpectedRevision = me.Revision
+		updated, err := api.Call[domain.Agent](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "mode"), domain.ModeRequest{Command: cmd, Mode: mode, Reason: reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return updated
+	}
+	paused := setMode("manual", "Founder same-second pause")
+	resumed := setMode("ai", "Founder same-second resume")
+	if paused.ModeChangedAt != fixed || resumed.ModeChangedAt != fixed || resumed.Mode != "ai" {
+		t.Fatalf("expected same-second pause/resume at %d, got paused=%d resumed=%d mode=%s", fixed, paused.ModeChangedAt, resumed.ModeChangedAt, resumed.Mode)
+	}
+
+	// Original control must remain rejected on read, omitted from delivery, denied on checking, and rejected on replay.
+	view, err := api.Call[domain.AgentOperation](ctx, h.founder, "GET", api.Path("agent-operations", op1.ID), nil)
+	if err != nil || view.State != "rejected" || view.Result == nil || view.Result.Code != "authority-changed" {
+		t.Fatalf("revoked work-recovery not projected rejected: %+v err=%v", view, err)
+	}
+	pending, err := api.Call[domain.Page[domain.AgentOperation]](ctx, h.worker, "GET", "/v1/agent-operations", nil)
+	if err != nil || len(pending.Items) != 0 {
+		t.Fatalf("revoked work-recovery remained deliverable: %+v err=%v", pending, err)
+	}
+	checkCmd := command()
+	checkCmd.ExpectedRevision = op1.Revision
+	if _, err := api.Call[domain.AgentOperation](ctx, h.worker, "POST", api.Path("agent-operations", op1.ID, "result"), domain.AgentOperationReport{Command: checkCmd, State: "checking"}); err == nil || domain.AsFault(err).Code != domain.Denied {
+		t.Fatalf("revoked work-recovery allowed checking: %v", err)
+	}
+	replay1, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), req1)
+	if err != nil || replay1.ID != op1.ID || replay1.State != "rejected" || replay1.Result == nil || replay1.Result.Code != "authority-changed" {
+		t.Fatalf("exact replay revived revoked work-recovery: %+v err=%v", replay1, err)
+	}
+
+	// Both the stored pre-pause snapshot and a re-presented duplicate at the same ObservedAt must be rejected.
+	if _, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), domain.AgentResetRequest{Command: command(), Reason: "Pre-pause stored snapshot"}); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+		t.Fatalf("stored pre-pause snapshot authorized new control: %v", err)
+	}
+	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), domain.AgentResetRequest{Command: command(), Reason: "Pre-pause duplicate snapshot"}); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+		t.Fatalf("re-presented pre-pause snapshot authorized new control: %v", err)
+	}
+
+	// Allow future scope replies to succeed, then start the real worker loop while still at the fixed second.
+	// Use a diagnostics refresh as a deterministic barrier proving the control loop ran without granting fresh inference.
+	x.mu.Lock()
+	x.badScope = false
+	x.mu.Unlock()
+	startOperationWorker(t, engine)
+	barrier, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "diagnostics"), domain.DiagnosticRefreshRequest{Command: command(), Reason: "Deterministic worker control-loop barrier"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waitAgentOperation(t, h.founder, barrier.ID, engine); got.State != "refreshed" {
+		t.Fatalf("barrier diagnostics did not finish: %+v", got)
+	}
+	if x.count("scope") != domain.MaxPlanningAttempts {
+		t.Fatalf("revoked work-recovery granted fresh inference: scopeCount=%d want=%d", x.count("scope"), domain.MaxPlanningAttempts)
+	}
+	retained, err := engine.State.Journal(ctx, badJournal.ID)
+	if err != nil || retained.State != "reply-rejected" {
+		t.Fatalf("revoked work-recovery mutated retained journal: %+v err=%v", retained, err)
+	}
+	currentStatus, err := engine.Status(ctx)
+	if err != nil || len(currentStatus.TextResponseBlocks) != 1 || currentStatus.TextResponseBlocks[0].State != "blocked" {
+		t.Fatalf("revoked work-recovery mutated text response fence: %+v err=%v", currentStatus.TextResponseBlocks, err)
+	}
+
+	// Advance clock by 1 second, submit a fresh post-resume snapshot, and verify a new work-recovery grants exactly one review while op1 stays rejected.
+	clock.Store(fixed + 1)
+	report.ObservedAt = fixed + 1
+	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Call[domain.AgentOperation](ctx, h.worker, "POST", api.Path("agent-operations", op1.ID, "result"), domain.AgentOperationReport{Command: checkCmd, State: "checking"}); err == nil || domain.AsFault(err).Code != domain.Denied {
+		t.Fatalf("fresh post-resume snapshot revived original revoked control: %v", err)
+	}
+	req2 := domain.AgentResetRequest{Command: command(), Reason: "Authorize single fresh review after post-resume snapshot"}
+	op2, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), req2)
+	if err != nil || op2.ID == op1.ID || op2.Kind != "work-recovery" || op2.State != "queued" {
+		t.Fatalf("post-resume work-recovery failed: %+v err=%v", op2, err)
+	}
+	done2 := waitAgentOperation(t, h.founder, op2.ID, engine)
+	if done2.State != "recovered" || done2.Result == nil || done2.Result.Code != "review-authorized" {
+		t.Fatalf("post-resume work-recovery did not authorize review: %+v", done2)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for x.count("scope") != domain.MaxPlanningAttempts+1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("post-resume authorized review never ran: scopeCount=%d", x.count("scope"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	retained, err = engine.State.Journal(ctx, badJournal.ID)
+	if err != nil || retained.State != "abandoned" || string(retained.Reply) != string(badJournal.Reply) {
+		t.Fatalf("post-resume review did not retain original rejected reply as abandoned: %+v err=%v", retained, err)
+	}
+	replay2, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), req2)
+	if err != nil || replay2.ID != op2.ID || replay2.State != "recovered" {
+		t.Fatalf("exact replay of recovered work-recovery changed: %+v err=%v", replay2, err)
 	}
 }

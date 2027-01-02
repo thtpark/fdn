@@ -14,10 +14,13 @@ import (
 const recoveryPrefix = "health.recovery-snapshot:"
 
 type recoveryRecord struct {
-	WorkRecovery bool                             `json:"work_recovery,omitempty"`
-	Snapshot     domain.OperationRecoverySnapshot `json:"snapshot"`
-	Generation   int64                            `json:"generation"`
-	Pending      *recoveryWake                    `json:"pending,omitempty"`
+	WorkRecovery  bool                             `json:"work_recovery,omitempty"`
+	Mode          string                           `json:"mode,omitempty"`
+	ModeRevision  int64                            `json:"mode_revision,omitempty"`
+	PauseRevision int64                            `json:"pause_revision,omitempty"`
+	Snapshot      domain.OperationRecoverySnapshot `json:"snapshot"`
+	Generation    int64                            `json:"generation"`
+	Pending       *recoveryWake                    `json:"pending,omitempty"`
 }
 
 type recoveryWake struct {
@@ -198,6 +201,10 @@ func (s *Store) reportOperationRecovery(ctx context.Context, actor, target strin
 	if err != nil {
 		return out, err
 	}
+	auth, err := readAgentModeAuthority(ctx, tx, a.ID)
+	if err != nil {
+		return out, err
+	}
 	now := s.timestamp()
 	if in.ObservedAt < r.Snapshot.ObservedAt || in.ObservedAt == r.Snapshot.ObservedAt && !slices.Equal(in.Items, r.Snapshot.Items) {
 		return out, domain.Fail(domain.Conflict, "recovery observation is out of order")
@@ -208,6 +215,9 @@ func (s *Store) reportOperationRecovery(ctx context.Context, actor, target strin
 	}
 	if fresh {
 		r.WorkRecovery = capable
+		r.Mode = a.Mode
+		r.ModeRevision = auth.ModeRevision
+		r.PauseRevision = auth.PauseRevision
 		r.Snapshot = domain.OperationRecoverySnapshot{AgentID: actor, ObservedAt: in.ObservedAt, ReceivedAt: now, Items: append([]domain.OperationRecovery{}, in.Items...)}
 	}
 	out.AgentID, out.State = actor, "observed"

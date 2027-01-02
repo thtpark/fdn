@@ -32,18 +32,46 @@ func (s *Store) RequestWorkRecovery(ctx context.Context, actor, id string, req d
 		if err != nil {
 			return zero, err
 		}
-		if !rec.WorkRecovery || rec.Snapshot.ReceivedAt == 0 || rec.Snapshot.ReceivedAt < target.ModeChangedAt {
+		auth, err := readAgentModeAuthority(ctx, tx, target.ID)
+		if err != nil {
+			return zero, err
+		}
+		if !rec.WorkRecovery || rec.Snapshot.ReceivedAt == 0 || rec.Snapshot.ReceivedAt <= target.ModeChangedAt ||
+			rec.Mode != "ai" || rec.ModeRevision != auth.ModeRevision || rec.PauseRevision != auth.PauseRevision {
 			return zero, domain.Fail(domain.Prerequisite, "wait for a recovery observation from a compatible worker in its current mode")
 		}
 		if err := rec.currentTasks(ctx, tx); err != nil {
 			return zero, err
 		}
-		var pending bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE recipient_id=? AND state='pending'
-          AND json_extract(data,'$.kind')='agent-operation' AND json_extract(data,'$.agent_operation.expires_at')>?)`, id, now).Scan(&pending); err != nil {
+		rows, err := tx.QueryContext(ctx, `SELECT data FROM messages WHERE recipient_id=? AND state='pending'
+          AND json_extract(data,'$.kind')='agent-operation' AND json_extract(data,'$.agent_operation.expires_at')>?`, id, now)
+		if err != nil {
 			return zero, err
 		}
-		if pending || (rec.Pending != nil && rec.Pending.ExpiresAt > now) {
+		messages, err := scanJSON[domain.Message](rows)
+		if err != nil {
+			return zero, err
+		}
+		pending := false
+		for _, message := range messages {
+			existing, err := agentOperationFromMessage(message)
+			if err != nil {
+				return zero, err
+			}
+			if existing.State == "checking" {
+				pending = true
+				break
+			}
+			projected, err := projectAgentOperation(ctx, tx, existing, now)
+			if err != nil {
+				return zero, err
+			}
+			if !domain.AgentOperationTerminal(projected.State) {
+				pending = true
+				break
+			}
+		}
+		if pending || (rec.Pending != nil && rec.Pending.ExpiresAt > now && rec.Pending.TargetRevision == target.Revision) {
 			return zero, domain.Fail(domain.Conflict, "inspect the existing agent control before requesting recovery")
 		}
 		busy, err := s.healthSessionActive(ctx, tx, id, now)
