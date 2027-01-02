@@ -21,8 +21,8 @@ func checkCandidate(read releasepolicy.Reader, version string, release bool) (re
 	if err != nil {
 		return empty, err
 	}
-	if product.VersionFile != "VERSION" || product.HistoryFile != "internal/history/archive/releases.jsonl" || !product.RequireCompatibility {
-		return empty, errors.New("Foundation policy must cover VERSION, the full journal and compatibility")
+	if product.VersionFile != "VERSION" || product.HistoryFile != "internal/history/archive/releases.jsonl" || !product.RequireCompatibility || product.ClientCompatibility == nil || product.Reliability == nil {
+		return empty, errors.New("Foundation policy must cover VERSION, the full journal, protocol compatibility, client assessments and reliability contracts")
 	}
 	roles := map[string]bool{}
 	for _, req := range product.Requirements {
@@ -32,6 +32,23 @@ func checkCandidate(read releasepolicy.Reader, version string, release bool) (re
 		return empty, errors.New("specify Foundation author and reviewer duties")
 	}
 	return product.Validate(read, version, !release)
+}
+
+// Include checked client outcomes in the public notes. Only validated IDs and
+// states are rendered as markup. The referenced source file retains the full
+// evidence, including explicit follow-up for every gap.
+func clientNotes(a *releasepolicy.ClientAssessment) string {
+	var b strings.Builder
+	b.WriteString("\n## Client compatibility\n\n")
+	for _, change := range a.Changes {
+		var clients []string
+		for _, row := range change.Clients {
+			clients = append(clients, fmt.Sprintf("`%s` %s", row.Client, row.Status))
+		}
+		fmt.Fprintf(&b, "- `%s` — %s\n", change.ID, strings.Join(clients, ", "))
+	}
+	fmt.Fprintf(&b, "\nSee `%s` in the source for evidence, scope exclusions and next steps for open gaps.\n", a.Source)
+	return b.String()
 }
 
 func checkNotices(r releasepolicy.Record, successors map[string]string) error {

@@ -18,15 +18,14 @@ func TestManageProjectPinsObservedPullRequestsWithoutDuplicatingWork(t *testing.
 		t.Fatal(err)
 	}
 	text := repo + "#15 base=\"main\" head=" + strings.Repeat("a", 40) + " review=UNREPORTED latestReview=NONE checks=FAILURE mergeable=CONFLICTING status=DIRTY\n" + repo + "#30 base=\"main\" head=" + strings.Repeat("b", 40) + " review=UNREPORTED latestReview=NONE checks=SUCCESS mergeable=MERGEABLE status=CLEAN"
-	heads := observedHeads{Subjects: managementHeads(repo, text), Context: domain.Hash("current")}
-	if len(heads.Subjects) != 2 || !strings.HasPrefix(heads.Subjects[0], "30.") {
-		t.Fatal(heads)
-	}
-	heads.Signal = domain.ManagementSignal(append([]string{heads.Context}, heads.Subjects...))
+	// Simulate a pre-upgrade cache with its own service-specific order.
+	first, second, _ := strings.Cut(text, "\n")
+	heads := observedItems{Subjects: []string{"30." + strings.Repeat("b", 40) + "." + domain.Hash(second), "15." + strings.Repeat("a", 40) + "." + domain.Hash(first)}, Context: domain.Hash("current")}
+	heads.Signal = domain.ManagementSignal(heads.proof())
 	if err := f.engine.State.Put(ctx, "observed-heads:"+r.ID, heads); err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.store.ReportResponsibility(ctx, f.lead.ID, r.ID, domain.ResponsibilityReport{Command: domain.Command{OperationID: "observed", ExpectedRevision: r.Revision}, Outcome: "attention", Summary: "Review current heads", Fingerprint: heads.Signal})
+	r, err = f.store.ReportResponsibility(ctx, f.lead.ID, r.ID, domain.ResponsibilityReport{Command: domain.Command{OperationID: "observed", ExpectedRevision: r.Revision}, Outcome: "attention", Summary: "Review current heads", Fingerprint: heads.Signal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +37,7 @@ func TestManageProjectPinsObservedPullRequestsWithoutDuplicatingWork(t *testing.
 		}
 		return id
 	}
-	for i, subject := range heads.Subjects {
+	for i, subject := range []string{heads.Subjects[1], heads.Subjects[0]} {
 		id := take()
 		item, err := f.store.Task(ctx, f.lead.ID, id)
 		if err != nil || item.ManagementSubject != subject || item.AssigneeID != f.lead.ID || !currentReadiness(item, f.project) {
@@ -49,8 +48,19 @@ func TestManageProjectPinsObservedPullRequestsWithoutDuplicatingWork(t *testing.
 			t.Fatal("burst follow-up", extra, err)
 		}
 		if i == 1 {
-			heads.Subjects = heads.Subjects[:1]
+			heads.Subjects = heads.Subjects[1:]
 			if err := f.engine.State.Put(ctx, "observed-heads:"+r.ID, heads); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := f.engine.staleInspection(ctx, item, f.project); changed || domain.AsFault(err).Code != domain.Prerequisite {
+				t.Fatal("incomplete proof retired a review", changed, err)
+			}
+			heads.Signal = domain.ManagementSignal(heads.proof())
+			if err := f.engine.State.Put(ctx, observationKey(r.ID), heads); err != nil {
+				t.Fatal(err)
+			}
+			f.store.SetClock(func() time.Time { return time.Unix(r.NextCheckAt, 0) })
+			if _, err := f.store.ReportResponsibility(ctx, f.lead.ID, r.ID, domain.ResponsibilityReport{Command: domain.Command{OperationID: "refreshed", ExpectedRevision: r.Revision}, Outcome: "attention", Summary: "One finding remains", Fingerprint: heads.Signal}); err != nil {
 				t.Fatal(err)
 			}
 			if changed, err := f.engine.staleInspection(ctx, item, f.project); err != nil || !changed {

@@ -1104,6 +1104,13 @@ func (n *Native) Handle(ctx context.Context, request domain.UpgradeNativeRequest
 		if release.Platform != runtime.GOOS+"-"+runtime.GOARCH {
 			return reply, domain.Fail(domain.Invalid, "release platform differs from the native computer")
 		}
+		// Keep the download cache bounded during routine upgrades too. If
+		// staging is already short, the measured recovery path below takes over.
+		if p.Role == "foundation" && !p.KeepServerInstallerZIPs && n.checkStagingSpace(directory, release.BundleBytes) == nil {
+			if err := n.pruneServerInstallers(ctx, permit, nil); err != nil {
+				log.Print("Skipped routine server installer cleanup. Checking available space.")
+			}
+		}
 		if err := n.ensureUpgradeSpace(ctx, permit, func() error {
 			return n.checkStagingSpace(directory, release.BundleBytes)
 		}); err != nil {

@@ -37,7 +37,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 					task.Result.SpecGeneration != task.SpecGeneration || !domain.EligibleApprover(me, project, task, true) {
 					continue
 				}
-				// A stopped verifier may already have merged the PR. Surface the
+				// A stopped verifier may already have acted externally. Surface the
 				// hold to the reviewer without admitting another tool invocation.
 				if task.Waiting != nil {
 					if task.Waiting.Kind == domain.VerificationRun {
@@ -54,12 +54,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 			}
 		}
 	}
-	slices.SortStableFunc(items, func(a, b domain.Task) int {
-		if a.Priority != b.Priority {
-			return b.Priority - a.Priority
-		}
-		return b.Importance - a.Importance
-	})
+	slices.SortStableFunc(items, compareTaskPriority)
 	return items, holds, nil
 }
 

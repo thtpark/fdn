@@ -27,12 +27,14 @@ type Policy struct {
 	Products []Product `json:"products"`
 }
 type Product struct {
-	ID                   string        `json:"id"`
-	VersionFile          string        `json:"version_file"`
-	HistoryFile          string        `json:"history_file"`
-	RequireCompatibility bool          `json:"require_compatibility,omitempty"`
-	Recipes              []string      `json:"recipes,omitempty"`
-	Requirements         []Requirement `json:"requirements"`
+	ID                   string            `json:"id"`
+	VersionFile          string            `json:"version_file"`
+	HistoryFile          string            `json:"history_file"`
+	RequireCompatibility bool              `json:"require_compatibility,omitempty"`
+	ClientCompatibility  *ClientScope      `json:"client_compatibility,omitempty"`
+	Reliability          *ReliabilityScope `json:"reliability,omitempty"`
+	Recipes              []string          `json:"recipes,omitempty"`
+	Requirements         []Requirement     `json:"requirements"`
 }
 type Requirement struct {
 	Role string `json:"role"`
@@ -164,11 +166,29 @@ func Read(read Reader) (*Policy, error) {
 	}
 	ids := map[string]bool{}
 	recipes := map[string]bool{}
+	directories := map[string]bool{}
 	for _, pr := range p.Products {
 		if !slug.MatchString(pr.ID) || ids[pr.ID] || !validPath(pr.VersionFile) || !validPath(pr.HistoryFile) || pr.VersionFile == pr.HistoryFile || len(pr.Requirements) == 0 || len(pr.Requirements) > 16 || len(pr.Recipes) > 16 {
 			return nil, errors.New("invalid product, release paths or requirements")
 		}
 		ids[pr.ID] = true
+		if scope := pr.ClientCompatibility; scope != nil {
+			if err := scope.validate(); err != nil {
+				return nil, fmt.Errorf("product %s: %w", pr.ID, err)
+			}
+			key := strings.ToLower(scope.Directory)
+			if directories[key] {
+				return nil, errors.New("each product requires its own client assessment directory")
+			}
+			directories[key] = true
+		}
+		if scope := pr.Reliability; scope != nil {
+			key := strings.ToLower(scope.Directory)
+			if scope.Schema != 1 || pr.ClientCompatibility == nil || !validPath(scope.Directory) || directories[key] {
+				return nil, fmt.Errorf("product %s: reliability requires schema 1, client compatibility and a separate relative directory", pr.ID)
+			}
+			directories[key] = true
+		}
 		for _, path := range pr.Recipes {
 			if !validPath(path) || recipes[path] {
 				return nil, errors.New("invalid or ambiguous release recipe")

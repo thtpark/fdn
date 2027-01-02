@@ -73,6 +73,43 @@ func TestNegotiationProfileStaysFrozen(t *testing.T) {
 	}
 }
 
+func TestResponsibilityOfferOnlySelectsOfferedRevisions(t *testing.T) {
+	const base = "command.responsibilities"
+	for _, tc := range []struct {
+		profile, want string
+		unsupported   int
+	}{
+		{Profile, base + ".v1", 0},
+		{ResponsibilityOffer, base + ".v2", 0},
+		{base + ".v1," + base + ".v2,query.tasks.v2", base + ".v2", 2},
+		{base + ".v2," + base + ".v1", base + ".v2", 1},
+	} {
+		m, err := Negotiate(tc.profile, "1.0.0", nil)
+		if err != nil || Validate(m, tc.profile) != nil || m.Selected[base] != tc.want || len(m.Unsupported) != tc.unsupported {
+			t.Fatal("unexpected capability selection", tc, m, err)
+		}
+		if tc.profile == ResponsibilityOffer && len(m.Selected) != 4 {
+			t.Fatal("handoff offer changed", m)
+		}
+	}
+	for _, profile := range []string{ResponsibilityOffer, "query.tasks.v2"} {
+		m, err := Negotiate(profile, "1.0.0", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if profile == ResponsibilityOffer {
+			m.Selected[base] = base + ".v1"
+		} else {
+			m.Unsupported = nil
+			m.Selected["query.tasks"] = "query.tasks.v2"
+		}
+		m.Digest = Digest(m)
+		if Validate(m, profile) == nil {
+			t.Fatal("accepted unoffered or unregistered capability", m)
+		}
+	}
+}
+
 func syntheticIndex(size int) map[string]string {
 	index := make(map[string]string, size)
 	index["0.3.99"] = "0.4.0"

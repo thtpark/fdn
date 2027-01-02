@@ -179,9 +179,9 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 		}
 		switch launch.Phase {
 		case "task-triage":
-			prio := 3
+			prio := domain.PriorityRank(domain.RankP2)
 			if launch.Task.ID == healTask.ID {
-				prio = 4
+				prio = domain.RankP1
 			}
 			return provider.Reply{
 				Outcome:  "reviewed",
@@ -242,7 +242,7 @@ func TestUnifiedPriorityOrderingAndDelegateTriageReadinessWithoutLimits(t *testi
 		}
 	}
 
-	// Worker prepares (preflight) and executes both tasks continuously with no slice/window limit, higher priority (healTask=4) first!
+	// Worker prepares and executes both tasks continuously, P1 before P2.
 	for range 6 {
 		if _, err := workerEngine.Step(ctx, false); err != nil {
 			t.Fatal(err)

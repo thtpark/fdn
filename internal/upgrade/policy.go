@@ -35,6 +35,7 @@ type Policy struct {
 	IdentityConfig             string   `json:"identity_config,omitempty"`
 	ServiceOptions             string   `json:"service_options,omitempty"`
 	BackupPaths                []string `json:"backup_paths"`
+	KeepServerInstallerZIPs    bool     `json:"keep_server_installer_zips,omitempty"`
 	PruneOfficialWorkerBackups *bool    `json:"prune_official_worker_backups,omitempty"`
 	PruneObsoleteBackups       bool     `json:"prune_obsolete_backups,omitempty"`
 	AllowNativeRestart         bool     `json:"allow_native_restart,omitempty"`
@@ -91,6 +92,9 @@ func (n *Native) verifiedPolicyMatches(job nativeJob) bool {
 }
 
 func (p Policy) Validate() error {
+	if p.KeepServerInstallerZIPs && p.Role != "foundation" {
+		return domain.Fail(domain.Invalid, "server installer retention requires a Foundation updater")
+	}
 	if p.PruneOfficialWorkerBackups != nil && *p.PruneOfficialWorkerBackups && p.Role != "agent" {
 		return domain.Fail(domain.Invalid, "official worker backup retention requires an agent updater")
 	}
@@ -168,9 +172,17 @@ func ReadPolicy(path string) (Policy, error) {
 	input := struct {
 		*Policy
 		Retention json.RawMessage `json:"prune_official_worker_backups"`
+		KeepZIPs  json.RawMessage `json:"keep_server_installer_zips"`
 	}{Policy: &policy}
 	if err := config.Read(path, &input); err != nil {
 		return policy, err
+	}
+	if input.KeepZIPs != nil {
+		var keep *bool
+		if err := json.Unmarshal(input.KeepZIPs, &keep); err != nil || keep == nil {
+			return policy, domain.Fail(domain.Invalid, "server installer retention must be true or false")
+		}
+		policy.KeepServerInstallerZIPs = *keep
 	}
 	if input.Retention != nil {
 		if err := json.Unmarshal(input.Retention, &policy.PruneOfficialWorkerBackups); err != nil || policy.PruneOfficialWorkerBackups == nil {

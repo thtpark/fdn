@@ -18,6 +18,23 @@ and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from
 source-bound software tests and has not been performed.
 
+## Optional operation recovery
+
+The `recovery.proto` extension is negotiated separately from the frozen base.
+The server retains one private snapshot and at most one pending recheck per
+agent in settings, scoped to the active identity generation. Each of at most
+32 items names one disposition by an opaque hash. A change to the retained
+attempt, basis or retry deadline invalidates the prior control. Worker
+timestamps order observations. Only fresh observations advance server receipt
+time. Duplicate delivery cannot extend the 90-second freshness interval.
+
+Only the authenticated subject reports its own observations. The subject and
+Founder may read them. A recheck requires current Founder authority, an
+eligible exact item and an active AI target. Authority, target revision,
+expiry and eligibility are checked again on delivery. The receipt records a
+request to scan. The worker retains all execution authority checks and the
+private journal. No SQL or base protocol migration is required.
+
 ## Internal contribution and delivery
 
 Read [IMPROVEMENT.md](IMPROVEMENT.md). Shipped SQL12 retains its immutable
@@ -593,6 +610,24 @@ same sequence and changed component problems; it is not a progress claim.
 Sequence 0 before the first controller step is valid unknown-phase diagnostic
 data. Repeated idle steps never advance `last_progress_at`.
 
+The server may return `state=blocked` with `reason=controller-stalled`.
+It stores one bounded observation per identity alongside the health report.
+It compares distinct finished steps for the same journal or action, activity,
+blocker, controller code, pending count and last completed action. Repeated
+heartbeats, scan transitions and progress timestamps cannot add attempts.
+A sustained deterministic hold can also reach the investigation window
+while the observed attempt count stays unchanged. A gap in fresh evidence,
+identity or authority change, or useful progress starts a new observation.
+The observation hash stays private. Clients display the server's safe
+`next_action` without inferring retry permission or parsing it as a command.
+
+Local `work status` may include `controller_recovery` with `phase`, `class`,
+`code`, `attempts`, `limit`, `since`, optional `next_check` (Unix seconds) and
+`intervention`. The worker stores only one current recovery record in local
+key-value state. It binds the retry budget to the version and exact pending
+report or the journal and counts of durable proposals and receipts.
+This projection does not change the version-1 heartbeat or worker authority.
+
 An idle AI worker can report activity `task-readiness` after a completed
 scan found only task-specific waits. The local worker counts distinct held
 tasks for its activity text. The heartbeat carries the existing activity
@@ -1112,6 +1147,15 @@ archives use the same private `backup-retirement.json` evidence format as
 paired retention, with the triggering official challenge ID and signature
 digest. Capacity estimates are local and transient. A pre-stop shortage uses
 the existing failed request result without writing a stopping journal.
+
+The optional protected server policy boolean `keep_server_installer_zips`
+disables automatic removal of verified obsolete downloads when set to
+`true`. Omission and `false` preserve the previous policy encoding. A
+change in the effective policy requires a fresh challenge. During official
+server preparation the receiver can unlink only an obsolete `release.zip`
+after checking the signed history, published digest and extracted files.
+The running and previous releases, backup archives and receipts stay in
+place. This local policy adds no remote cleanup command or wire fields.
 
 An agent `inspect` observation can use the existing native reply code
 `official-rollbacks.V.P.C`. V and P count archives with verified metadata
@@ -1686,16 +1730,33 @@ An edit, owner change or pause invalidates an outstanding evaluation.
 Project archival pauses the assignment. Restore and reassess before resuming.
 
 A due check records a concise result, owner, server time and optional task
-link. A monitor cannot approve, claim, execute, verify or merge anything.
+link. A monitor cannot change the source, approve, claim, execute or
+verify work.
 Only actionable results can reference a task in the same project or propose
 a draft. The store records the association in the same transaction as the
 check. Replaying the same operation must never create a second task.
-A standing assignment grants no additional delegation or repository access.
+A standing assignment grants no additional delegation or source access.
+
+The optional handoff receipt lives in the responsibility document.
+Task dispositions, history, the new owner's private notice and the
+operation receipt commit together. A receipt holds at most 32 task IDs,
+revisions and dispositions. Links from observations only prompt review.
+The Founder can select exact same-project tasks, including work created
+before the responsibility. A stale revision, closed task or wrong owner
+rejects the entire explicit batch. An active run, recurring scope or
+fixed management inspection remains untouched.
+
+A change in outcome ownership preserves the worker, wait, dependency
+graph, escalation clock, evidence and retry counts. Changing execution
+requires an explicit request, a clean unstarted assignment and current
+file access. Prior readiness and clarity are invalidated on that change.
+The new worker needs its own authorization before claiming work.
 
 A `tools` assignment stores only a bounded list of reader names alongside
-the ordinary definition. Executables and arguments remain in the worker's
-local configuration. A new owner, trigger, set of names or instructions
-starts a fresh observation history and follow-up scope for this trigger.
+the ordinary definition. Executables, arguments and the optional reader
+`format` remain in the worker's local configuration. A new owner, trigger,
+set of names or instructions starts a fresh observation history and
+follow-up scope for this trigger.
 Existing tasks and the audit trail remain intact. SQL16 tables are unchanged.
 
 The private worker stores a selected list of names and a digest bound to
@@ -1708,10 +1769,47 @@ without reopening the closed proposal. A matching open draft title keeps
 related findings together. Different subjects can have independent drafts.
 Use stable, specific titles and link existing work when known.
 
+Plain readers retain their existing aggregate fingerprint, including when
+their output is JSON. An optional local
+[`items-v1` binding](COMMANDS.md#optional-itemized-results) returns only
+outstanding items. The worker validates up to 50 distinct public IDs
+across the selection and sorts each list by ID before hashing.
+Each subject binds a public ID and revision to a digest of the item and
+reader binding, excluding the binding description. A mixed selection with
+any plain reader remains aggregate. An entirely itemized empty result
+records `clear`.
+
+For a nonempty itemized result owned by a project delegate, the worker
+caches the context digest and subjects. The reported fingerprint is
+`items-v1:` followed by a digest of this evidence. The server checks the
+full evidence against that fingerprint before creating an inspection.
+The existing settings table holds one receipt per itemized responsibility
+under `management.observation:<id>`. It stores the fingerprint and hashes
+of member subjects. At claim time the server requires a matching current
+fingerprint and membership of the exact subject. A changed observation
+invalidates the previous receipt. This needs no new protocol fields or SQL
+migration.
+
+Existing integration fingerprints and inspection keys retain their original
+encoding. Upgrade the server and worker before enabling the format. Remove
+the local `format` field before downgrading the worker.
+
 ## Tasks and execution
 
-Ordinary fields are title, description, acceptance criteria, priority 1-4 and
-importance 1-3. Defaults are 2/2. Project/creator/parent identity is not freely
+Ordinary fields are title, description, acceptance criteria, priority P1–P4 and
+importance 1–3. P1 runs first among eligible tasks in a queue. Within a
+priority, higher importance still wins. Defaults are P3 and importance 2.
+
+The existing `priority` field is a scheduling rank. P1, P2, P3 and P4
+correspond to 4, 3, 2 and 1 respectively. Apply this conversion only at
+presentation and input boundaries. The server, old clients and new clients
+can coexist without rewriting any task or incrementing a revision.
+SQLite columns, task JSON, protobuf fields, history, offline journals,
+approvals and operation receipts keep their prior representation. This also
+preserves task order on rollback. New recurring occurrences inherit the
+parent's current rank. Existing occurrences retain their own rank.
+
+Project/creator/parent identity is not freely
 editable. `repetitive` parents are non-executable: marker-only parents without
 `recurrence` stay inert, while configured recurring parents let the assigned
 worker generate one deterministic ordinary child per eligible `parent_id +
@@ -1828,16 +1926,19 @@ choice. Source, build, reserved project and named-reviewer constraints override
 it. A successful eligible report with no open questions transitions directly
 to Done, retaining its run, result and history without a verification approval.
 
-Management tasks have immutable scope, a stable `management_key` derived from
-a specific hold or finding, and an optional `management_subject` for a PR
-revision. Creating one requires current delegated authority and a current
-project revision. A GitHub request supplies the bounded observation matching
-the owner's recorded check. The server serializes a single task per condition
-and checks authority and source again before execution. A new comment or a
-repeated check alone cannot duplicate a hold inspection. These records never
-serve as source approvals. Management tasks cannot recursively generate
-recovery tasks. Project health stores the scan position and notification
-state in existing settings and pages through outstanding work.
+Management tasks have immutable scope, a stable `management_key` derived
+from a specific hold or finding, and an optional `management_subject` for
+a particular observed item and revision. Creation requires current delegated
+authority and a current project revision. An item inspection also requires
+`management_evidence` proving that the subject belongs to the owner's
+recorded observation. Missing item evidence cannot authorize a broader
+inspection. The server serializes one task per condition and rechecks
+authority and source scope before execution. Repeated checks or comments
+alone cannot duplicate a hold inspection. Service-specific status never
+sets priority. Inspection grants no authority over the observed item.
+Management tasks cannot recursively generate recovery tasks. Project health
+stores the scan position and notification state in existing settings and
+pages through outstanding work.
 
 ### Autonomous delegated verification
 

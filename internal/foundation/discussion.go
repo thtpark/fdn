@@ -13,8 +13,6 @@ import (
 )
 
 var (
-	mentionPattern           = regexp.MustCompile(`@\{([^{}\r\n]{1,128})\}`)
-	mentionIDPattern         = regexp.MustCompile(`^agent_[0-9a-f]{32}$`)
 	readinessFeedbackPattern = regexp.MustCompile(`^invocation_[0-9a-f]{32}\.readiness-feedback$`)
 )
 
@@ -23,9 +21,8 @@ const readinessUpdate = "readiness-update"
 func resolveMentions(ctx context.Context, tx *sql.Tx, body, author string) ([]string, error) {
 	out := []string{}
 	var names map[string][]string
-	for _, match := range mentionPattern.FindAllStringSubmatch(body, -1) {
-		id := match[1]
-		if !mentionIDPattern.MatchString(id) {
+	for _, id := range domain.MentionTokens(body) {
+		if !domain.MentionID(id) {
 			if names == nil {
 				rows, err := tx.QueryContext(ctx, "SELECT data FROM agents WHERE active = 1")
 				if err != nil {
@@ -213,7 +210,7 @@ func (s *Store) publishDirection(ctx context.Context, tx *sql.Tx, a domain.Agent
 	if err := domain.CheckText(body, "Founder question", 8192, true); err != nil {
 		return t, err
 	}
-	if mentionPattern.MatchString(body) {
+	if domain.HasMention(body) {
 		return t, domain.Fail(domain.Invalid, "the server addresses the Founder question")
 	}
 	if err := checkInlineAttachments(body, nil); err != nil {

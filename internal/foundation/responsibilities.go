@@ -3,8 +3,8 @@ package foundation
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -83,14 +83,21 @@ func (s *Store) Responsibility(ctx context.Context, actor, id string) (domain.Re
 	if err != nil {
 		return domain.Responsibility{}, err
 	}
-	// Include the last linked task even when an older or archived record.
+	// Keep the last linked task and handoff work in the bounded live view,
+	// even when newer unrelated activity would otherwise displace them.
 	// Never copy task bodies, workspace bindings or private run context.
+	handoff, err := json.Marshal(item.Handoff)
+	if err != nil {
+		return item, err
+	}
 	rows, err := view.QueryContext(ctx, `SELECT id, json_extract(data,'$.title'), status,
       json_extract(data,'$.revision'), json_extract(data,'$.updated_at'), assignee_id,
       substr(coalesce(json_extract(data,'$.result.summary'),''),1,256)
       FROM tasks WHERE project_id=? AND (archived=0 OR id=?) AND json_extract(data,'$.management_key') IS NULL
-      ORDER BY id=? DESC, json_extract(data,'$.updated_at') DESC, id DESC LIMIT 40`,
-		item.ProjectID, item.LastTaskID, item.LastTaskID)
+      ORDER BY id=? DESC,
+        id IN (SELECT json_extract(value, '$.task_id') FROM json_each(?, '$.tasks')) DESC,
+        json_extract(data,'$.updated_at') DESC, id DESC LIMIT 40`,
+		item.ProjectID, item.LastTaskID, item.LastTaskID, string(handoff))
 	if err != nil {
 		return domain.Responsibility{}, err
 	}
@@ -111,8 +118,6 @@ func (s *Store) Responsibility(ctx context.Context, actor, id string) (domain.Re
 	return item, rows.Err()
 }
 
-var githubRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$`)
-
 func validateResponsibility(req domain.ResponsibilityRequest) error {
 	if req.ProjectID == domain.AdhocProjectID {
 		return domain.Fail(domain.Invalid, "Adhoc is reserved for individual actions")
@@ -120,24 +125,8 @@ func validateResponsibility(req domain.ResponsibilityRequest) error {
 	if req.IntervalMinutes < 5 || req.IntervalMinutes > 10080 {
 		return domain.Fail(domain.Invalid, "interval_minutes must be between 5 and 10080")
 	}
-	if req.Trigger != "tools" && len(req.Tools) != 0 {
-		return domain.Fail(domain.Invalid, "only a tools responsibility accepts tool names")
-	}
-	if req.Trigger != "github" && req.Repository != "" {
-		return domain.Fail(domain.Invalid, "only GitHub accepts a repository")
-	}
-	switch req.Trigger {
-	case "github":
-		if !githubRepository.MatchString(req.Repository) || strings.HasSuffix(req.Repository, "/.") || strings.HasSuffix(req.Repository, "/..") {
-			return domain.Fail(domain.Invalid, "GitHub requires a bounded owner/repository name")
-		}
-	case "tools":
-		if err := domain.ValidateResponsibilityTools(req.Tools); err != nil {
-			return err
-		}
-	case "project", "schedule":
-	default:
-		return domain.Fail(domain.Invalid, "trigger must be project, github, schedule or tools")
+	if err := domain.ValidateResponsibilitySource(req.Trigger, req.Repository, req.Tools); err != nil {
+		return err
 	}
 	if strings.ContainsAny(req.Title, "\r\n") {
 		return domain.Fail(domain.Invalid, "title must fit on a single line")
@@ -211,6 +200,13 @@ func (s *Store) SetResponsibility(ctx context.Context, actor string, req domain.
 					return item, err
 				}
 				item.LastCheckedAt, item.LastOutcome, item.LastSummary, item.LastTaskID, item.History = 0, "", "", "", nil
+				item.Handoff = nil
+			}
+		}
+		if req.Handoff != nil || (item.OwnerID != "" && item.OwnerID != owner.ID) {
+			item.Handoff, err = s.reconcileResponsibility(ctx, tx, a, p, item, req)
+			if err != nil {
+				return item, err
 			}
 		}
 		item.OwnerID, item.Title, item.Instructions = owner.ID, req.Title, req.Instructions
@@ -254,7 +250,7 @@ func (s *Store) ReportResponsibility(ctx context.Context, actor, id string, req 
 		if req.Outcome != "clear" && req.Outcome != "attention" && req.Outcome != "blocked" {
 			return item, domain.Fail(domain.Invalid, "outcome must be clear, attention or blocked")
 		}
-		if item.Trigger == "tools" && !(req.Outcome == "blocked" && req.Fingerprint == "") && !domain.ValidHash(req.Fingerprint) {
+		if item.Trigger == "tools" && !(req.Outcome == "blocked" && req.Fingerprint == "") && !domain.ValidReaderSignal(req.Fingerprint) {
 			return item, domain.Fail(domain.Invalid, "a tool observation requires a valid fingerprint")
 		}
 		if (req.TaskID != "" && req.Draft != nil) || (req.Outcome != "attention" && (req.TaskID != "" || req.Draft != nil)) {
@@ -295,7 +291,7 @@ func (s *Store) responsibilityDraft(ctx context.Context, tx *sql.Tx, item domain
 	task := domain.Task{
 		ID: domain.NewID("task"), ProjectID: item.ProjectID,
 		Title: draft.Title, Description: draft.Description, AcceptanceCriteria: draft.AcceptanceCriteria,
-		Status: domain.Draft, Priority: 2, Importance: 2,
+		Status: domain.Draft, Priority: domain.DefaultTaskRank, Importance: 2,
 		SpecGeneration: 1, CreatedBy: item.OwnerID, CreatedAt: s.timestamp(),
 		Policy:      domain.ApprovalPolicy{RequiredActors: []string{}, IndependentReadiness: true, IndependentVerification: true},
 		RetryPolicy: domain.RetryPolicy{MaxRetries: 3, BackoffSeconds: 30},

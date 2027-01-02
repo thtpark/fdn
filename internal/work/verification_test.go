@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -78,19 +79,62 @@ func TestHeldVerificationVisibleWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestVerificationPromptRequiresPRFollowThrough(t *testing.T) {
-	prompt, err := invocationPrompt([]byte(`{"phase":"verification"}`))
+func TestVerificationPromptRequiresObservedOutcome(t *testing.T) {
+	prompt, err := invocationPrompt([]byte(`{"phase":"verification","task":{"title":"Confirm delivery of replacement equipment"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, rule := range []string{
-		"Resolve routine review decisions yourself", "PR URL, head SHA, check results",
-		"each approved acceptance criterion", "Only for tasks requiring a pull request or merge",
-		"same branch and existing PR", "Merge only when expressly required and authorized",
+		"Resolve routine review decisions yourself", "each approved acceptance criterion",
+		"exact item, destination, current version or state", "Act only within explicit authority",
+		"Request rework if the reported version is stale", "Never bypass required checks or policy",
+		"Confirm each required effect at its destination", "Submission alone does not prove delivery",
 		"who can resolve it and your recommendation", "Never automatically retry verification",
 	} {
 		if !strings.Contains(prompt, rule) {
 			t.Errorf("missing reviewer guidance %q", rule)
+		}
+	}
+}
+
+func TestOrdinaryPromptsDoNotRequireSourceControl(t *testing.T) {
+	sourceTerms := regexp.MustCompile(`(?i)\b(git|github|githubusercontent|pull request|pr|repository|branch|merge|force-push)\b`)
+	for _, phase := range []string{
+		"onboarding", "scope", "acceptance", "preflight", "task-triage", "task-readiness",
+		"message", "request", "attention", "responsibility", "research",
+		domain.ExecutionRun, domain.VerificationRun, domain.RecoveryRun,
+	} {
+		prompt, err := invocationPrompt([]byte(`{"phase":"` + phase + `","task":{"title":"Check inventory"}}`))
+		if err != nil {
+			t.Fatal(phase, err)
+		}
+		if match := sourceTerms.FindString(prompt); match != "" {
+			t.Errorf("%s includes unrelated instruction %q", phase, match)
+		}
+	}
+}
+
+func TestHostedVerificationGuidanceRequiresResultRef(t *testing.T) {
+	const contribution = `{"repository_id":"repository_fixture","ref":"refs/heads/work/fixture","commit":"1234567890123456789012345678901234567890"}`
+	for _, tc := range []struct {
+		phase, task string
+		want        bool
+	}{
+		{domain.VerificationRun, `{"title":"Review result_source.ref submission"}`, false},
+		{domain.VerificationRun, `{"source":` + contribution + `}`, false},
+		{domain.VerificationRun, `{"result_source":{"repository_id":"repository_fixture","commit":"1234567890123456789012345678901234567890"}}`, false},
+		{domain.ExecutionRun, `{"result_source":` + contribution + `}`, false},
+		{domain.RecoveryRun, `{"result_source":` + contribution + `}`, false},
+		{domain.VerificationRun, `{"result_source":` + contribution + `}`, true},
+	} {
+		prompt, err := invocationPrompt([]byte(`{"phase":"` + tc.phase + `","task":` + tc.task + `}`))
+		if err != nil {
+			t.Fatal(tc.phase, err)
+		}
+		for _, rule := range []string{"default branch contains result_source.commit", "agent-cli repository merge only after independent review and only when authorized", "The controller never merges automatically"} {
+			if strings.Contains(prompt, rule) != tc.want {
+				t.Errorf("%s, task %s: unexpected scope for %q", tc.phase, tc.task, rule)
+			}
 		}
 	}
 }

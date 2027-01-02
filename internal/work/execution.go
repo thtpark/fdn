@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/thtpark/fdn/internal/api"
@@ -245,31 +246,9 @@ func (e *Engine) coding(ctx context.Context, c config.Worker, task domain.Task, 
 		}
 		return errors.Join(provider.WithFailureStage(stage, domain.Fail(failureCode, "provider failed or stopped; a fenced failure report was recorded, not completion")), helpErr)
 	}
-	allowMessages := launch.ConversationID != "" && (launch.RoomMessage != nil || launch.Message != nil)
-	validReply := reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil && reply.Recovery == nil &&
-		(launch.ConversationID != "" || reply.ResponseRequested == nil) && (allowMessages || len(reply.Messages) == 0) && validExecutionOutcome(reply.Outcome)
-	if launch.ConversationID != "" {
-		validReply = validReply && reply.PublicReport != nil
-	} else {
-		validReply = validReply && reply.PublicReport == nil
-	}
-	if verification {
-		decision := reply.Outcome == "reviewed" && (reply.Decision == "accept" || reply.Decision == "rework") && len(reply.Evidence) > 0
-		stopped := (reply.Outcome == "paused" || reply.Outcome == "failed") && reply.Decision == ""
-		validReply = (decision || stopped) && validateDelegateQuestion(launch, reply) == nil && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 && !reply.SafeToRetry &&
-			!reply.MessageRead && reply.RequestDecision == "" && reply.Action == nil && reply.Recovery == nil && reply.ResponseRequested == nil && reply.PublicReport == nil
-	} else if recovery {
-		validReply = reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil &&
-			reply.ResponseRequested == nil && len(reply.Questions) == 0 && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 &&
-			((reply.Outcome == "reconciled" && reply.SafeToRetry && len(reply.Evidence) != 0) ||
-				((reply.Outcome == "paused" || reply.Outcome == "failed") && !reply.SafeToRetry))
-	}
 	j.Reply, err = json.Marshal(reply)
 	if err != nil {
 		return err
-	}
-	if reply.Description != nil || reply.AcceptanceCriteria != nil || !validReply {
-		return e.rejectCodingReply(saveCtx, &j, nil)
 	}
 	j.State = "reply-prepared"
 	if err := e.State.SaveJournal(saveCtx, j); err != nil {
@@ -322,7 +301,12 @@ func (e *Engine) rejectCodingReply(saveCtx context.Context, j *local.Journal, in
 	if err := e.queueReport(saveCtx, j); err != nil {
 		return err
 	}
-	return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, domain.Fail(domain.Provider, "invalid coding result was recorded as failure, not acceptance")), inspectionErr, e.flushReports(saveCtx))
+	// Classify a missing receipt by the delivery error, never by the
+	// invalid reply that produced this exact failure report.
+	if err := e.flushReports(saveCtx); err != nil {
+		return err
+	}
+	return errors.Join(provider.WithFailureStage(provider.StageReplyInvalid, domain.Fail(domain.Provider, "invalid coding result was recorded as failure, not acceptance")), inspectionErr)
 }
 
 func validExecutionOutcome(outcome string) bool {
@@ -368,12 +352,60 @@ func (e *Engine) guardTask(ctx context.Context, cancel context.CancelCauseFunc, 
 	})
 }
 
+// Use the same contract at first application and after a restart or upgrade.
+// The original reply remains private, even when the controller fills a default.
+func validCodingReply(kind string, launch Launch, reply provider.Reply) bool {
+	if reply.Description != nil || reply.AcceptanceCriteria != nil || reply.Triage != nil ||
+		reply.FollowUp != nil || reply.ReadTools != nil || reply.Validate() != nil {
+		return false
+	}
+	allowMessages := launch.ConversationID != "" && (launch.RoomMessage != nil || launch.Message != nil)
+	validReply := reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil && reply.Recovery == nil &&
+		(launch.ConversationID != "" || reply.ResponseRequested == nil) && (allowMessages || len(reply.Messages) == 0) && validExecutionOutcome(reply.Outcome)
+	if launch.ConversationID != "" {
+		validReply = validReply && reply.PublicReport != nil
+	} else {
+		validReply = validReply && reply.PublicReport == nil
+	}
+	if kind == domain.VerificationRun {
+		decision := reply.Outcome == "reviewed" && (reply.Decision == "accept" || reply.Decision == "rework") && len(reply.Evidence) > 0
+		stopped := (reply.Outcome == "paused" || reply.Outcome == "failed") && reply.Decision == ""
+		validReply = (decision || stopped) && validateDelegateQuestion(launch, reply) == nil && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 && !reply.SafeToRetry &&
+			!reply.MessageRead && reply.RequestDecision == "" && reply.Action == nil && reply.Recovery == nil && reply.ResponseRequested == nil && reply.PublicReport == nil
+	} else if kind == domain.RecoveryRun {
+		validReply = reply.Decision == "" && reply.RequestDecision == "" && !reply.MessageRead && reply.Action == nil &&
+			reply.ResponseRequested == nil && len(reply.Questions) == 0 && len(reply.AnswerIDs) == 0 && len(reply.Messages) == 0 &&
+			((reply.Outcome == "reconciled" && reply.SafeToRetry && len(reply.Evidence) != 0) ||
+				((reply.Outcome == "paused" || reply.Outcome == "failed") && !reply.SafeToRetry))
+	}
+	return validReply
+}
+
+// A partially applied reply cannot be replaced with a different decision.
+// Preserve its exact proposals for reconciliation, including on older workers.
+func (e *Engine) rejectUnappliedCoding(ctx context.Context, j *local.Journal, cause error) error {
+	if j.State != "reply-prepared" || j.Report != nil || j.RunID == "" {
+		return cause
+	}
+	if wrote, err := e.State.HasJournalWrites(ctx, j.ID, ""); err != nil || wrote {
+		return errors.Join(cause, err)
+	}
+	return e.rejectCodingReply(ctx, j, nil)
+}
+
 func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch Launch, reply provider.Reply) error {
 	if err := e.phaseHealth(ctx, "applying", &launch, j.ID, 30, true); err != nil {
 		return err
 	}
 	if launch.Task == nil {
 		return domain.Fail(domain.Internal, "coding invocation omitted its task context")
+	}
+	if launch.Task.ID != j.TaskID || !domain.CodingRun(j.Kind) || (launch.Phase != "" && launch.Phase != j.Kind) {
+		return domain.Fail(domain.Conflict, "retained execution context does not match its claim")
+	}
+	reply.OmitInvalidPreference()
+	if !validCodingReply(j.Kind, launch, reply) {
+		return e.rejectUnappliedCoding(ctx, j, domain.Fail(domain.Provider, "invalid retained execution result"))
 	}
 	// Recovery requires a current online ownership check and a matching
 	// local inspection. Leave the durable reply pending through an outage.
@@ -385,17 +417,11 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 			return e.rejectCodingReply(ctx, j, err)
 		}
 	}
-	if err := e.applyPreferredModel(ctx, j, reply.Preferences); err != nil {
-		return err
-	}
 	if j.Kind == domain.RecoveryRun {
 		j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
 			SpecGeneration: j.SpecGeneration, Outcome: reply.Outcome, Summary: reply.Summary, Evidence: reply.Evidence,
 			Checkpoint: j.ID, SafeToRetry: reply.SafeToRetry}
-		if err := e.queueReport(ctx, j); err != nil {
-			return err
-		}
-		return e.flushReports(ctx)
+		return e.settleExecution(ctx, j, reply.Preferences)
 	}
 	if j.Kind == domain.VerificationRun {
 		outcome := reply.Outcome
@@ -427,38 +453,48 @@ func (e *Engine) finishExecution(ctx context.Context, j *local.Journal, launch L
 				j.Report.Summary = "Verification paused. The reviewer must confirm the reported commit is integrated into the hosted default branch before acceptance."
 			}
 		}
-		if err := e.queueReport(ctx, j); err != nil {
-			return err
-		}
-		return e.flushReports(ctx)
+		return e.settleExecution(ctx, j, reply.Preferences)
 	}
 	waiting := (*domain.Waiting)(nil)
 	outcome := reply.Outcome
 	if len(reply.Questions) != 0 && launch.ConversationID != "" && launch.Message != nil {
 		outcome = "paused"
-		if reply.Checkpoint == "" {
-			reply.Checkpoint = j.ID
-		}
 	} else if len(reply.Questions) != 0 {
 		var err error
 		waiting, err = e.publishQuestions(ctx, j, *launch.Task, reply.Questions)
 		if err != nil {
+			if domain.AsFault(err).Code == domain.Provider {
+				return e.rejectUnappliedCoding(ctx, j, err)
+			}
 			return err
 		}
 		outcome = "paused"
 	}
-	if outcome == "paused" && waiting == nil && reply.Checkpoint == "" {
-		return domain.Fail(domain.Provider, "intentional pause needs a checkpoint or published blocking questions")
+	if outcome == "paused" && strings.TrimSpace(reply.Checkpoint) == "" {
+		// The durable journal is already the report checkpoint. Missing
+		// private resume notes cannot establish that a retry is safe.
+		reply.Checkpoint = j.ID
+		if waiting == nil {
+			reply.SafeToRetry = false
+		}
 	}
 	if err := e.State.Put(ctx, "checkpoint:"+j.TaskID, reply); err != nil {
 		return err
 	}
 	j.Report = &domain.ReportRequest{Command: domain.Command{OperationID: j.ID + ".report"}, RunID: j.RunID, Token: j.Token,
 		SpecGeneration: j.SpecGeneration, Outcome: outcome, Summary: reply.Summary, Evidence: reply.Evidence, Checkpoint: j.ID, Waiting: waiting, SafeToRetry: reply.SafeToRetry}
+	return e.settleExecution(ctx, j, reply.Preferences)
+}
+
+func (e *Engine) settleExecution(ctx context.Context, j *local.Journal, choice *provider.PreferenceChoice) error {
 	if err := e.queueReport(ctx, j); err != nil {
 		return err
 	}
-	return e.flushReports(ctx)
+	if err := e.flushReports(ctx); err != nil {
+		return err
+	}
+	e.tryPreferredModel(ctx, j, choice)
+	return nil
 }
 
 func verificationResult(j local.Journal) int64 {

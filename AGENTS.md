@@ -1,8 +1,6 @@
 # Foundation agent guide
 
-This checkout and its version-matched embedded guide are sufficient to develop
-and operate Foundation. Do not depend on a previous implementation or invent
-commands from historical examples.
+Use this checkout and its matching guide. Never infer commands from older examples.
 
 ## Choose the workflow
 
@@ -87,7 +85,7 @@ guide includes this file, all skills, and the development references.
   go directly to `done`. Until accepted
   (`done`), new non-assignee feedback or `verify` `rework` reopen `todo`
   with valid or renewed approver readiness. The assignee resumes automatically.
-  Confirm required PR merges before acceptance. Uncertain reviews never retry
+  Confirm each required outcome before acceptance. Uncertain reviews never retry
   tools automatically. Named approvers narrow authority. Independence requires
   a different registered actor.
 - Coordinate operational requests via private durable decision/result threads
@@ -175,6 +173,8 @@ guide includes this file, all skills, and the development references.
   actions. Coding calls still cannot bypass project/OS/financial boundaries.
 
 ## Development contract
+
+Keep features reusable. Configure tools, clients and workflows per project.
 
 The source baseline is 0.3.5: current signed identities, server SQL5, local SQL1
 and backup manifest2. Older formats/layouts are unsupported, not automatically

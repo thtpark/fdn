@@ -20,6 +20,7 @@ type healthEpisode struct {
 	TaskID             string                `json:"task_id,omitempty"`
 	Sequence           int64                 `json:"sequence"`
 	ReportObservedAt   int64                 `json:"report_observed_at"`
+	LastActionAt       int64                 `json:"last_action_at,omitempty"`
 	ObservationAt      int64                 `json:"observation_at"`
 	RecoveryObservedAt int64                 `json:"recovery_observed_at,omitempty"`
 	RecoveryReason     string                `json:"recovery_reason,omitempty"`
@@ -34,6 +35,7 @@ type healthEpisode struct {
 type healthEpisodes struct {
 	healthEpisode
 	Reply *healthEpisode `json:"reply_overdue,omitempty"`
+	Work  *workWatch     `json:"work_watch,omitempty"`
 }
 
 func (episodes healthEpisodes) current(a healthAssessment) healthEpisode {
@@ -115,6 +117,14 @@ func (s *Store) SweepHealth(ctx context.Context) error {
 	}
 }
 
+func (e healthEpisode) controllerHold() bool {
+	switch e.Cause {
+	case "controller-error:prerequisite", "controller-error:conflict", "controller-error:permission-denied":
+		return true
+	}
+	return false
+}
+
 func healthConditionPresent(episode healthEpisode, assessment healthAssessment) bool {
 	if episode.Generation != assessment.generation {
 		return false
@@ -127,11 +137,34 @@ func healthConditionPresent(episode healthEpisode, assessment healthAssessment) 
 	if h == nil {
 		return false
 	}
+	if episode.Incident.Kind == "controller-stalled" {
+		if assessment.cause == episode.Cause {
+			return true
+		}
+		return h.StepFinishedAt == 0 && h.LastActionAt <= episode.LastActionAt &&
+			(h.Phase == "checking" || h.Phase == "reconciling" || (episode.ActionKey == assessment.actionKey && (h.Phase == "applying" || h.Phase == "reporting")))
+	}
+	if d.Reason == "controller-stalled" {
+		return false
+	}
 	// A worker starts a scan by clearing its action references, while retaining
 	// its last blocker. That intermediate report is not a distinct action.
 	scanning := h.Phase == "checking" && h.ActionKind == "" && h.JournalID == ""
 	if episode.ActionKey != assessment.actionKey && !scanning {
 		return false
+	}
+	// Retrying an unapplied operation can alternate the controller problem
+	// with its blocker and a rejected out-of-order heartbeat. A current
+	// report proves the connection is live. Keep that one episode without
+	// suppressing a separate action, safety fence or transport failure.
+	if episode.controllerHold() {
+		if h.LastActionAt <= episode.LastActionAt && (d.Reason == "work-prerequisite" || assessment.cause == "controller-error" ||
+			(assessment.cause == "heartbeat-error:conflict" && (h.Blocker == "work-prerequisite" || h.Phase == "applying"))) {
+			return true
+		}
+		if assessment.alert && assessment.cause != episode.Cause {
+			return false
+		}
 	}
 	if h.Blocker == episode.Incident.Kind && !(h.Blocker == "session-fence" && d.Reason == "session-active") {
 		return true
@@ -153,21 +186,24 @@ func healthTransitionObserved(episode healthEpisode, assessment healthAssessment
 
 const providerClearWindow = 5 * time.Minute
 
-// Repeated scans can alternate between a provider failure and an unrelated
+// Repeated scans can alternate between a failed operation and an unrelated
 // prerequisite. Wait for fresh observations spanning the quiet window before
 // posting the transition. Never delay an initial failure or a new action.
-func (e *healthEpisode) waitForProviderClearance(a healthAssessment, now int64) bool {
+func (e *healthEpisode) waitForClearance(a healthAssessment, now int64) bool {
 	if e.Generation != a.generation {
 		return false
 	}
 	switch e.Cause {
 	case "provider-reply-invalid", "provider-timeout-streaming", "provider-stalled", "provider-process-failed", "controller-error:provider-failed":
-		if e.ClearSince == 0 {
-			e.ClearSince = now
+	default:
+		if !e.controllerHold() || a.diagnostics.Health != nil && a.diagnostics.Health.LastActionAt > e.LastActionAt {
+			return false
 		}
-		return a.diagnostics.ReceivedAt < e.ClearSince+int64(providerClearWindow/time.Second)
 	}
-	return false
+	if e.ClearSince == 0 {
+		e.ClearSince = now
+	}
+	return a.diagnostics.ReceivedAt < e.ClearSince+int64(providerClearWindow/time.Second)
 }
 
 func resolveHealthEpisode(episode *healthEpisode, assessment healthAssessment, now int64) {
@@ -176,12 +212,13 @@ func resolveHealthEpisode(episode *healthEpisode, assessment healthAssessment, n
 }
 
 func newHealthEpisode(assessment healthAssessment, now int64) healthEpisode {
-	observed := int64(0)
+	var observed, lastAction int64
 	if assessment.diagnostics.Health != nil {
 		observed = assessment.diagnostics.Health.ObservedAt
+		lastAction = assessment.diagnostics.Health.LastActionAt
 	}
 	return healthEpisode{Generation: assessment.generation, Fingerprint: assessment.fingerprint(), Cause: assessment.cause, ActionKey: assessment.actionKey, TaskID: assessment.taskID,
-		Sequence: assessment.sequence, ReportObservedAt: observed, ObservationAt: now, DeliveryState: "pending",
+		Sequence: assessment.sequence, ReportObservedAt: observed, LastActionAt: lastAction, ObservationAt: now, DeliveryState: "pending",
 		Incident: domain.HealthIncident{ID: domain.NewID("incident"), Kind: assessment.diagnostics.Reason, State: "active", Since: assessment.since,
 			Reason: assessment.diagnostics.Reason, NextAction: assessment.diagnostics.NextAction}}
 }
@@ -202,13 +239,23 @@ func (s *Store) reconcileOverdueReply(ctx context.Context, tx *sql.Tx, agent dom
 	if episodes.Reply != nil && episodes.Reply.Generation != assessment.generation {
 		episodes.Reply = nil
 	}
+	// A controller retry may prevent the worker from reaching idle even
+	// once. Keep the reply decision independent of the controller episode.
+	d := assessment.diagnostics
+	if (d.Reason == "work-prerequisite" || d.Reason == "controller-error" || d.Reason == "controller-stalled") &&
+		d.PendingReplies > 0 && now-d.OldestReplyAt > domain.HealthReplyWaitSeconds && watchingWork(agent, assessment) {
+		var err error
+		assessment, err = assessment.overdueReply(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
 	overdue := assessment.diagnostics.Reason == "reply-overdue"
 	if r := episodes.Reply; r != nil && r.Incident.State == "active" && (!overdue || r.ActionKey != assessment.actionKey) {
 		id := strings.TrimPrefix(r.ActionKey, "message:")
 		var settled bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-SELECT 1 FROM messages WHERE id=? AND recipient_id=? AND state<>'pending'
-AND json_extract(data,'$.kind')='direct' AND json_extract(data,'$.response_requested')=1
+SELECT 1 FROM messages WHERE id=? AND recipient_id=? AND NOT (`+pendingReplySQL+`)
 UNION ALL
 SELECT 1 FROM room_deliveries WHERE message_id=? AND agent_id=? AND state<>'pending' AND response_requested=1
 )`, id, agent.ID, id, agent.ID).Scan(&settled)
@@ -273,6 +320,10 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	hadWatch := episodes.Work != nil
+	if err := s.superviseWork(ctx, tx, agent, assessment, &episodes, now); err != nil {
+		return err
+	}
 	if err := s.reconcileOverdueReply(ctx, tx, agent, &episodes, assessment, now); err != nil {
 		return err
 	}
@@ -301,7 +352,7 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 	} else if episode.Incident.State == "active" {
 		if assessment.alert || !healthTransitionObserved(episode, assessment) {
 			episode.ClearSince = 0
-		} else if !episode.waitForProviderClearance(assessment, now) {
+		} else if !episode.waitForClearance(assessment, now) {
 			resolveHealthEpisode(&episode, assessment, now)
 		}
 	}
@@ -317,7 +368,7 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 		}
 	}
 	episodes.healthEpisode = episode
-	if episode.Incident.ID != "" || episodes.Reply != nil {
+	if episode.Incident.ID != "" || episodes.Reply != nil || episodes.Work != nil || hadWatch {
 		if err := saveHealthSetting(ctx, tx, healthIncidentKey+id, episodes); err != nil {
 			return err
 		}

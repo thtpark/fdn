@@ -66,7 +66,7 @@ func TestInternalSoftwareBridgeRetainsPairedNativePolicyAndExactReceipts(t *test
 				return err
 			}
 			for _, entry := range entries {
-				if err := os.WriteFile(filepath.Join(path, entry.Path), fixtureExecutable(recorder.release.Version, recorder.release.Commit, filepath.Base(entry.Path)), 0755); err != nil {
+				if err := writeFixtureExecutable(filepath.Join(path, entry.Path), fixtureExecutable(recorder.release.Version, recorder.release.Commit, filepath.Base(entry.Path)), os.FileMode(entry.Mode)); err != nil {
 					return err
 				}
 			}

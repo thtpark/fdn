@@ -667,7 +667,7 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 				"decision":    map[string]any{"type": "string", "enum": []string{"accept", "defer", "decline"}},
 				"assignee_id": map[string]any{"type": "string"},
 				"depends_on":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": domain.MaxTaskDependencies},
-				"priority":    map[string]any{"type": "integer", "minimum": 1, "maximum": 4},
+				"priority":    map[string]any{"type": "string", "enum": []string{"P1", "P2", "P3", "P4"}},
 				"importance":  map[string]any{"type": "integer", "minimum": 1, "maximum": 3},
 			},
 		}

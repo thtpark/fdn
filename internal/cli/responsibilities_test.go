@@ -112,11 +112,16 @@ func TestResponsibilityToolProfilesLocalConfigOnly(t *testing.T) {
 			t.Fatal(input, code, out.Error)
 		}
 		c, err := config.LoadWorker(file)
-		if err != nil || len(c.ResponsibilityTools) != count || (count > 0 && c.ResponsibilityTools[0].Name != profile.Name) {
+		if err != nil || len(c.ResponsibilityTools) != count || (count > 0 && (c.ResponsibilityTools[0].Name != profile.Name || c.ResponsibilityTools[0].Format != profile.Format)) {
 			t.Fatal("incorrect local tool profiles", c.ResponsibilityTools, err)
 		}
 	}
 	check(patch, 1, true)
+	profile.Format = config.ObservationItemsV1
+	check(map[string]any{"responsibility_tools": []config.ResponsibilityTool{profile}}, 1, true)
+	bad := profile
+	bad.Format = "unsupported"
+	check(map[string]any{"responsibility_tools": []config.ResponsibilityTool{bad}}, 1, false)
 	check(map[string]any{"poll_seconds": 60}, 1, true)
 	check(map[string]any{"responsibility_tools": []config.ResponsibilityTool{profile, profile}}, 1, false)
 	check(map[string]any{"responsibility_tools": []config.ResponsibilityTool{}}, 0, true)

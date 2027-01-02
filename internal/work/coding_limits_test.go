@@ -34,7 +34,7 @@ func TestCodingLimitsFollowTheActualWorkspaceAndSurviveRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"coding_limits":{"first_window_seconds":180,"stall_seconds":180,"ceiling_seconds":3600}`, `"source_limits":{"first_window_seconds":180,"stall_seconds":180,"ceiling_seconds":900}`, "next unperformed step", "work recovery-inspect", "actual remote branch"} {
+	for _, want := range []string{`"coding_limits":{"first_window_seconds":180,"stall_seconds":180,"ceiling_seconds":3600}`, `"source_limits":{"first_window_seconds":180,"stall_seconds":180,"ceiling_seconds":900}`, "next unperformed step", "work recovery-inspect", "inspect the authorized destination read-only", "exact item, version or state and prior effects", "keep the action paused"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("missing %q in recovery context", want)
 		}

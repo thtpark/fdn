@@ -97,6 +97,12 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    provider version and local evidence. Service startup/registration accepted
    does not prove final health. A singleton conflict is an owner to inspect,
    never a lock file to remove.
+   For `controller-stalled`, compare the last useful completion with the
+   current step, pending report and local `work status` recovery budget.
+   Restore a missing prerequisite or transport first. Confirm the exact
+   report receipt and inspect partial effects before considering new work.
+   A paused task requiring reconciliation can coexist with a healthy worker.
+   Never issue repeated manual work requests to bypass a hold.
 4. Only an authenticated Founder request may pause/resume a non-Founder agent:
    In either native app, open **Agent diagnostics** from agent details or
    Diagnostics/More. Saved observations remain readable offline for the original
@@ -159,18 +165,18 @@ Read `guide show DEPLOYMENT.md`, `guide show SCHEMA.md` and
    that names a missing or ineligible referenced task is `reply-rejected` before
    the action starts. A task ID mentioned in an older chat message can fall
    outside the four references loaded for the request. Check the current request,
-   its quoted parent and the newest context first. Inspect the rejection
-   in `work status` `text_response_blocks` and a protected `provider-response`
-   notice. Scope/acceptance/preflight require clear/blocked/paused, not reviewed.
-   The exact semantic action stays fenced without blocking unrelated inbox work;
-   polling, restart and a new work-run operation never authorize another model
-   call. Exact native journal recovery can authorize a fresh text review after
-   stopped-process confirmation. Never coerce the retained reply or clear an
-   uncertain/possibly applied decision under this rule. From 0.3.30, settled
-   unapplied tool-disabled interruptions use source-scoped `text-failed` and
-   at most three total transient attempts (5/10-second backoff). Inspect attempts
-   and retry_at in text_response_blocks; do not renew exhausted budgets or
-   convert old uncertain journals. From 0.3.73, settled tool-disabled execution/
+   its quoted parent and the newest context first. Inspect `work status`
+   `text_response_blocks` for attempts and retry deadlines. In AI mode, safe
+   corrections and transient planning failures share three total attempts
+   per source with 5/10-second backoff. Unrelated work can proceed. Permanent
+   or exhausted failures send a protected `provider-response` notice.
+   Scope, acceptance and preflight require clear, blocked or paused.
+   Founder or self can inspect `agent recovery AGENT_ID` where supported.
+   Founder can request an offered [recheck](../../../COMMANDS.md#inspect-an-isolated-operation)
+   of current conditions. Preserve approvals, pauses and retry budgets.
+   Exact native journal recovery can authorize a fresh text review after
+   stopped-process confirmation. Never coerce a retained reply or clear
+   a decision that may have taken effect. From 0.3.73, settled tool-disabled execution/
    protocol errors attempt bounded local fallback (verified managed binary over a
    broken `provider_paths` wrapper, provider-default model when an unpinned
    `--model` fails, or another installed authenticated local provider) and notify

@@ -27,25 +27,26 @@ func ValidateResponsibilityTools(tools []string) error {
 // Responsibility is a standing assignment. Checks can propose ordinary tasks,
 // never authorize a run, approve a change or override project policy.
 type Responsibility struct {
-	ID              string                `json:"id"`
-	ProjectID       string                `json:"project_id"`
-	OwnerID         string                `json:"owner_id"`
-	Title           string                `json:"title"`
-	Instructions    string                `json:"instructions"`
-	Trigger         string                `json:"trigger"`
-	Repository      string                `json:"repository,omitempty"`
-	Tools           []string              `json:"tools,omitempty"`
-	IntervalMinutes int                   `json:"interval_minutes"`
-	Paused          bool                  `json:"paused"`
-	Revision        int64                 `json:"revision"`
-	LastCheckedAt   int64                 `json:"last_checked_at,omitempty"`
-	NextCheckAt     int64                 `json:"next_check_at"`
-	LastOutcome     string                `json:"last_outcome,omitempty"`
-	LastSummary     string                `json:"last_summary,omitempty"`
-	LastTaskID      string                `json:"last_task_id,omitempty"`
-	Fingerprint     string                `json:"fingerprint,omitempty"`
-	History         []ResponsibilityCheck `json:"history,omitempty"`
-	RecentTasks     []ResponsibilityTask  `json:"recent_tasks,omitempty"`
+	Handoff         *ResponsibilityHandoff `json:"handoff,omitempty"`
+	ID              string                 `json:"id"`
+	ProjectID       string                 `json:"project_id"`
+	OwnerID         string                 `json:"owner_id"`
+	Title           string                 `json:"title"`
+	Instructions    string                 `json:"instructions"`
+	Trigger         string                 `json:"trigger"`
+	Repository      string                 `json:"repository,omitempty"`
+	Tools           []string               `json:"tools,omitempty"`
+	IntervalMinutes int                    `json:"interval_minutes"`
+	Paused          bool                   `json:"paused"`
+	Revision        int64                  `json:"revision"`
+	LastCheckedAt   int64                  `json:"last_checked_at,omitempty"`
+	NextCheckAt     int64                  `json:"next_check_at"`
+	LastOutcome     string                 `json:"last_outcome,omitempty"`
+	LastSummary     string                 `json:"last_summary,omitempty"`
+	LastTaskID      string                 `json:"last_task_id,omitempty"`
+	Fingerprint     string                 `json:"fingerprint,omitempty"`
+	History         []ResponsibilityCheck  `json:"history,omitempty"`
+	RecentTasks     []ResponsibilityTask   `json:"recent_tasks,omitempty"`
 }
 
 type ResponsibilityCheck struct {
@@ -58,17 +59,49 @@ type ResponsibilityCheck struct {
 
 type ResponsibilityRequest struct {
 	Command
-	ID              string   `json:"id,omitempty"`
-	ProjectID       string   `json:"project_id"`
-	OwnerID         string   `json:"owner_id"`
-	Title           string   `json:"title"`
-	Instructions    string   `json:"instructions"`
-	Trigger         string   `json:"trigger"`
-	Repository      string   `json:"repository,omitempty"`
-	Tools           []string `json:"tools,omitempty"`
-	IntervalMinutes int      `json:"interval_minutes"`
-	Paused          bool     `json:"paused"`
-	Reason          string   `json:"reason,omitempty"`
+	Handoff         *ResponsibilityHandoffRequest `json:"handoff,omitempty"`
+	ID              string                        `json:"id,omitempty"`
+	ProjectID       string                        `json:"project_id"`
+	OwnerID         string                        `json:"owner_id"`
+	Title           string                        `json:"title"`
+	Instructions    string                        `json:"instructions"`
+	Trigger         string                        `json:"trigger"`
+	Repository      string                        `json:"repository,omitempty"`
+	Tools           []string                      `json:"tools,omitempty"`
+	IntervalMinutes int                           `json:"interval_minutes"`
+	Paused          bool                          `json:"paused"`
+	Reason          string                        `json:"reason,omitempty"`
+}
+
+// A check can point at a task but cannot authorize changes to it. Only
+// the Founder can select exact versions in a responsibility write.
+const MaxHandoffTasks = 32
+
+type ResponsibilityHandoffRequest struct {
+	FromOwnerID  string                      `json:"from_owner_id"`
+	ProjectEpoch int64                       `json:"project_epoch"`
+	Tasks        []ResponsibilityHandoffTask `json:"tasks"`
+}
+
+type ResponsibilityHandoffTask struct {
+	TaskID           string `json:"task_id"`
+	ExpectedRevision int64  `json:"expected_revision"`
+	MoveAssignment   bool   `json:"move_assignment,omitempty"`
+}
+
+// This is a receipt, not a live approval or an instruction to replay work.
+type ResponsibilityHandoff struct {
+	FromOwnerID  string                      `json:"from_owner_id"`
+	ProjectEpoch int64                       `json:"project_epoch"`
+	Revision     int64                       `json:"revision"`
+	Tasks        []ResponsibilityHandoffItem `json:"tasks"`
+	More         bool                        `json:"more,omitempty"`
+}
+
+type ResponsibilityHandoffItem struct {
+	TaskID      string `json:"task_id"`
+	Revision    int64  `json:"revision"`
+	Disposition string `json:"disposition"`
 }
 
 type ResponsibilityReport struct {

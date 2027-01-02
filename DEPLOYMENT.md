@@ -143,6 +143,91 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.101
+
+Upgrade directly from the published 0.3.99 release. The intermediate
+0.3.100 milestone was prepared on main and never published. Its changes
+ship with 0.3.101. Take a verified backup and upgrade the server first,
+then workers and clients. Server SQL18 and local SQL1 are unchanged.
+Servers on 0.3.96 or earlier still apply the SQL18 migration described below.
+
+### Preserve in-flight work
+
+Keep the original journals and pending reports. A worker can use its journal
+as the checkpoint for a saved pause. It can serve unrelated work once the
+server confirms settlement. If execution may have changed external state,
+inspect those effects before retrying. A missing receipt requires delivery
+of the original report. Model preference changes are optional and happen
+after settlement.
+
+Use `agent diagnose` to distinguish `controller-stalled` from `work-stalled`.
+The first reports repeated attempts without useful progress. The second
+tracks eligible work waiting in the queue. A live heartbeat can accompany
+either condition. Use `work status` for local attempt counts and see
+[Repeated controller failures](#repeated-controller-failures) for limits.
+Only add `controller_limits` after updating the reader of that configuration.
+Remove it before downgrading.
+
+Tool-disabled reviews have a persistent three-attempt budget with five-
+and ten-second delays. Execution requests for recurring work must target
+an approved occurrence. The optional `work_supervision` server thresholds
+default to 300, 600 and 1200 seconds. Compatible peers negotiate
+`query.agents.by_id.recovery.v1`, `command.agents.by_id.recovery.v1` and
+`command.agents.by_id.recheck.v1`. A Founder recheck requests a normal
+eligibility scan, expires after 90 seconds and preserves existing holds.
+
+### Check coordination and release tooling
+
+- Responsibility v2 supports open linked work and atomic Founder handoffs
+  for up to 32 tasks using current revisions and project epoch. Version 1
+  reads remain available. Older servers reject unsupported handoff writes.
+- P1 has rank 4 and P4 has rank 1. Stored values stay unchanged. Use
+  `--priority-labels` for named CLI priorities and review tasks created by
+  older clients that labeled rank 1 highest.
+- Upgrade both server and workers before enabling `"format": "items-v1"`
+  in reader bindings. Remove that field before downgrading. Plain readers
+  remain supported. General coordination works without a particular source
+  hosting provider.
+- Upgrade policy checkers and signing tools before adopting
+  `client_compatibility` or `reliability`. For this release every declared
+  change needs a matching recovery assessment and passing fault tests.
+  Run the checks in [Release preparation and review](DEVELOPMENT.md#release-preparation-and-review)
+  on the exact candidate. Follow the 0.3.100 notes below for report
+  negotiation, installer retention and fleet details.
+
+## Upgrade to 0.3.100
+
+Prepare a verified backup before upgrading and follow the existing server-first
+rollout. Foundation stays on SQL18 and workers stay on local SQL1; no new
+database migration runs. From 0.3.96 or earlier, the server still applies the
+SQL18 upgrade described below.
+
+- **Retired negotiated operation**: `command.tasks.by_id.report.v1` (warned in
+  0.3.99) retires from `foundation-1` negotiation in 0.3.100. Negotiating
+  workers settle pending task reports through `command.tasks.by_id.settle.v1`
+  and query task details separately. Pre-negotiation legacy report delivery and
+  the pinned 0.3.84–0.3.98 client replay paths remain available.
+- **Release policy checker requirement**: `release-policy.json` now declares
+  `client_compatibility` (`releases/clients/<version>.json`). Older 0.3.99
+  policy checkers and hosted signing services reject the new field. Upgrade
+  checking and signing tools before promoting products that adopt
+  `client_compatibility`, or run `go run ./cmd/agent-cli release check` from
+  the candidate checkout during preparation. Do not remove policy requirements
+  to pass an older checker. Hosted checker and signing deployment stays
+  separate.
+- **Server installer ZIP cleanup**: during a fresh approved official server
+  upgrade, compatible 0.3.100 receivers reclaim verified obsolete
+  `release.zip` downloads while preserving the running release, its actual
+  predecessor, extracted installers, receipts and backups. Set
+  `keep_server_installer_zips` to `true` in the protected server policy before
+  planning if you need to retain all downloaded ZIPs. Status reads remain
+  read-only.
+- **Founder fleet drill-down**: `agent-cli upgrade fleet --details` returns
+  per-worker rollout states and validated capacity refusal text for the current
+  blocked claim while keeping default `upgrade fleet` counts unchanged and
+  filtering private maintenance fault text. Against older servers, `--details`
+  returns per-worker states with empty text.
+
 ## Upgrade to 0.3.99
 
 Prepare a verified recovery copy of the current installation and its
@@ -233,7 +318,8 @@ bindings on that worker). Each executable must be a canonical absolute regular
 file outside worker state and writable workspaces, owned by the worker user or
 root without set-ID or group/world write bits, and return 1–8,192 bytes of
 stable UTF-8 output within 20 seconds under fixed arguments and a scrubbed
-environment. See [local reader configuration](COMMANDS.md#using-local-readers).
+environment. See [local reader configuration](COMMANDS.md#using-local-readers)
+and the [optional itemized reader rollout](#optional-itemized-reader-rollout).
 
 ### Remaining client updates and separate rollout
 
@@ -526,6 +612,25 @@ restoring eligible temporary pauses. Update embedded clients to the same
 contract. An older service cannot open SQL16. Preserve uncertain outcomes
 for operator inspection.
 
+### Optional itemized reader rollout
+
+Existing assignments and watches keep their triggers. Plain readers keep
+their aggregate results. The
+[`items-v1` format](COMMANDS.md#optional-itemized-results) uses the existing
+protocol fields and settings table. It requires no SQL migration.
+
+1. Upgrade the server and then each participating worker to versions that
+   support itemized results. Older servers reject itemized fingerprints.
+2. Verify that the reader returns only outstanding items and uses stable,
+   project-safe IDs and revisions. Add `"format": "items-v1"` to its local
+   binding. Preserve all other bindings when replacing the array.
+3. Inspect the next result with `agent-cli responsibility show ID`. For
+   separate inspections, the owner must be a project delegate and every
+   reader selected in that check must use the itemized format.
+
+Remove the local `format` field before downgrading a worker. Readers
+without this field return to aggregate reporting, even if they emit JSON.
+
 ## Founder-controlled native upgrades
 
 For internal releases and new/existing tools, read
@@ -688,6 +793,26 @@ archive installations check the signed expanded size on the release volume
 before extraction and activate that staged copy by switching a link.
 The backup writer rechecks remaining space at intervals of at most 8 MiB.
 The existing rollback stays in place throughout preparation.
+
+During a fresh, signed official Foundation server upgrade, a compatible
+receiver normally removes at most one obsolete `release.zip` before staging.
+If staging or backup space is short, it can remove more on that filesystem.
+It rechecks free space after each deletion and stops when the budget fits.
+Each pass starts with the oldest eligible downloads and reserves the final
+lookup for a more recent eligible release if the inventory exceeds the limit.
+Routine cleanup allows three lookups and 12 seconds. A shortage allows
+16 lookups and one minute per check. If space is still short, the receiver
+refuses the upgrade before stopping services.
+
+The receiver keeps the running version and its actual predecessor from
+signed installation history, including when releases were skipped. It
+requires a verified job, a matching published GitHub asset, the correct
+ZIP digest and an intact extracted bundle. Missing or ambiguous proof
+preserves the file. Cleanup leaves backups, extracted files, logs, receipts
+and incomplete attempts in place. Reading status never triggers cleanup.
+To keep all downloads, set `keep_server_installer_zips` to `true` in the
+compatible server's protected policy before requesting a new plan. Earlier
+receivers need enough space to install the first release with this feature.
 
 Workers omit only recognized compiler caches under the service HOME and
 selected generated subdirectories in the configured workspace, including
@@ -1636,6 +1761,48 @@ observations use `state:"blocked"`, `stage:"recipient"`. Neither field proves an
 authoritative receipt or AI completion. A handled receipt alone does not establish
 an AI reply; inspect the private conversation and actual receipt when authorized.
 
+### Repeated controller failures
+
+An execution pause can omit private resume notes. The worker checkpoints
+against the durable journal and keeps a pause without a question or usable
+checkpoint unsafe to retry. A malformed unapplied result settles as a
+fenced failure. The worker preserves any partial writes and keeps ownership
+until the matching accepted or stale receipt arrives. Check whether the
+task alone is paused before intervening on the agent.
+
+The worker and server each accept optional `controller_limits` in their
+own configuration. Defaults are shown below. Omitted or zero fields select
+the corresponding default. Set an override from 1 through 32. Install a
+reader supporting this option before adding it to a strict configuration.
+
+```json
+{"controller_limits":{"deterministic":3,"transient":5,"prerequisite":3,"infrastructure":2}}
+```
+
+The worker shares an attempt count across errors on one unchanged operation.
+A second failed attempt starts a five-second delay, doubling to 160 seconds.
+At the limit, deterministic replays stop. Transient outages, missing
+prerequisites and infrastructure faults move to five-minute checks. An
+uncertain provider process always requires evidence of shutdown. Retry
+limits cannot grant permission to run it again. A new version can recheck
+saved work under the same claim and receipt rules.
+
+The server counts only distinct observed failed steps. It can also report
+`controller-stalled` if the same deterministic hold persists across fresh
+observations for `work_supervision.investigate_after_seconds` (default 300).
+This catches workers that already stopped replaying. The server does not
+dispatch work or infer missing attempts. Older workers can report the same
+existing health fields, but require an upgrade for local retry limits.
+
+Inspect `work status` and the matching task, pending reports and run history.
+Restore missing prerequisites or service health before rechecking. If a
+receipt is missing, verify delivery of the original operation. Explicit
+`work run` can recheck retained work and can also start eligible work when
+nothing remains pending. Use it only with authorization. Keep the original
+journal and outbox. Verify uncertain effects before any new attempt.
+
+### Health notifications
+
 Protected health alerts/recovery notices are ordinary server-created private
 messages with `response_requested:false`. They route to active Founder/current
 task delegates only where scoped, dedupe by incident/cause/action, survive
@@ -1651,6 +1818,46 @@ If Foundation itself is down, its watchdog cannot guarantee detection/delivery.
 Keep native service/process and outside control-plane monitoring; no successful
 local diagnostic or fixture result is live Agent1/deployment qualification.
 
+### Supervise queues independently of worker heartbeats
+
+Foundation checks for outstanding work decisions, due standing assignments
+and ready tasks on each server health sweep. A `work-stalled` incident uses
+server time from the first observation of waiting work. The clock resets on
+a completed action or a changed queue target. Repeated attempts, phase updates
+and output from a provider do not count as completion. Manual pauses, live
+invocations, active sessions and safety holds keep their own monitoring rules.
+
+The default thresholds need no configuration change. To customize them after
+the server upgrade, add this optional object to the server configuration.
+Set all three values in increasing order, in positive seconds from the same
+observation. The service reads them at startup.
+
+```json
+{
+  "work_supervision": {
+    "investigate_after_seconds": 300,
+    "notify_after_seconds": 600,
+    "escalate_after_seconds": 1200
+  }
+}
+```
+
+At five minutes the server records a diagnostic. At ten minutes it checks
+independent delegate coverage and privately notifies an available delegate
+when authorized. If the queue still has no progress at twenty minutes, it
+escalates to another eligible delegate or the active Founder. Delegate
+coverage notices route to the recipient controller for one deduplicated,
+server-scoped inspection task while keeping ordinary informational health
+notices suppressed; Founder escalations remain informational. A blocked,
+paused, busy or unobserved delegate cannot receive this notice. Each
+notice is recorded with the observation so restarting the service cannot
+repeat it. These observations grant no approval, retry or reassignment.
+
+Send task execution requests only for eligible individual tasks. For a
+recurring schedule, select the current occurrence. The server checks readiness,
+assignment and blockers both before delivery and when the recipient accepts.
+The recipient can still defer or decline an older ineligible request.
+
 ### Phase-invalid task reviews and independent inbox progress
 
 A provider can finish a tool-disabled scope review yet return the wrong outcome
@@ -1658,8 +1865,10 @@ A provider can finish a tool-disabled scope review yet return the wrong outcome
 `clear`/`blocked`/`paused`). This is a response-contract failure, not sign-out or
 proof that execution occurred. The controller preserves the original response
 and exposes its `reply-rejected` journal in `work status` `text_response_blocks`.
-It sends a protected `provider-response` notice and fences that semantic action
-without indefinitely replaying it or blocking unrelated requested replies.
+In AI mode an unapplied tool-disabled review can receive two bounded
+corrections within the existing three-attempt planning budget. A permanent
+or exhausted failure sends a protected `provider-response` notice. Other
+eligible work can continue while this operation waits.
 
 Inspect the exact private journal reference and current work. Only after native
 confirmation that its owned processes stopped, an authorized operator can use

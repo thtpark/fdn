@@ -1,16 +1,6 @@
 {
   "entries": [
     {
-      "version": "0.3.50",
-      "status": "source",
-      "summary": "Paired upgrades preserved private backup diagnostics for recovery before installation."
-    },
-    {
-      "version": "0.3.51",
-      "status": "source",
-      "summary": "Maintenance commands could authenticate without reopening a stopped worker's database."
-    },
-    {
       "version": "0.3.52",
       "status": "source",
       "summary": "macOS setup could verify large login domains before registering user services."
@@ -292,36 +282,48 @@
         "Replace command.tasks.by_id.report.v1 with command.tasks.by_id.settle.v1 and read task details separately. The old operation retires from negotiation in the next release. Legacy report delivery remains available.",
         "A repository with release-policy.json requires prepared release evidence before promotion. Check the target with agent-cli release policy and agent-cli release check."
       ]
+    },
+    {
+      "version": "0.3.100",
+      "status": "prepared",
+      "summary": "Release policies can require version-matched per-client compatibility assessments with evidence, exclusions and gap follow-up. Founder-only upgrade fleet --details exposes per-worker rollout states and validated capacity refusals. Official server updaters reclaim verified obsolete installer ZIPs before staging. Negotiated command.tasks.by_id.report.v1 retires in favor of command.tasks.by_id.settle.v1. Per-client assessments keep companion apps aligned with each release and surface real gaps for review. Validated fleet details and verified server installer cleanup keep autonomous rollouts observable and resilient under disk pressure without leaking private faults, while retiring command.tasks.by_id.report.v1 completes the move to compact settlement receipts.",
+      "migrations": [
+        "command.tasks.by_id.report.v1 retires from foundation-1 negotiation in 0.3.100. Use command.tasks.by_id.settle.v1 for pending task settlement and read task details separately. Pre-negotiation legacy report delivery and pinned 0.3.84-0.3.98 client replay probes remain available.",
+        "release-policy.json now configures client_compatibility (releases/clients/\u003cversion\u003e.json). Older 0.3.99 checkers and hosted signing services reject the new field; upgrade checking and signing tools before promoting products that adopt it, or run go run ./cmd/agent-cli release check from the candidate checkout during preparation. Do not remove policy requirements to pass an older checker. Hosted checker/signing deployment is separate.",
+        "Upgrade Foundation first; server storage stays on SQL18 and worker storage stays on SQL1. Compatible official server receivers automatically reclaim verified obsolete release.zip downloads while keeping the running release, predecessor, extracted installers and backups. Set keep_server_installer_zips to true in the protected server policy before planning to retain all downloads.",
+        "Founder-only agent-cli upgrade fleet --details reports per-worker rollout states and validated capacity refusals on 0.3.100 servers while filtering private maintenance faults and preserving default upgrade fleet counts. Against older servers, --details returns per-worker states with empty text."
+      ]
+    },
+    {
+      "version": "0.3.101",
+      "status": "prepared",
+      "summary": "Workers can settle a saved pause without repeating completed actions. Foundation limits repeated failures, flags stalled controllers even when heartbeats continue, and routes unresolved work to delegates. This release adds responsibility handoffs, P1-first priorities, optional itemized readers and release checks for client compatibility and recovery. It includes the unpublished 0.3.100 changes. An agent could finish an external action and then block its entire queue by repeatedly applying a reply without a checkpoint. The journal now supplies that checkpoint. The worker can continue unrelated work after verified settlement while uncertain effects remain protected. Release checks exercise interruption and replay before publication.",
+      "migrations": [
+        "Back up the instance and upgrade the server first, then workers and local clients. Upgrade directly from 0.3.99 without installing the unpublished 0.3.100 milestone. Server SQL18 and local SQL1 are unchanged. Servers on 0.3.96 or earlier still apply the SQL18 migration.",
+        "Keep the original worker journals and pending reports. A pause with no usable resume notes or questions requires reconciliation before retry. Check agent diagnose for controller-stalled and work status for local retry limits. Only add controller_limits to server or worker configuration after upgrading the corresponding reader. Remove it before downgrading.",
+        "Use command.tasks.by_id.settle.v1 instead of command.tasks.by_id.report.v1 in foundation-1 negotiation. The warning appeared in 0.3.99 and the retirement is recorded in 0.3.100. Existing pre-negotiation clients can still deliver saved reports.",
+        "Use an approved occurrence for execution requests involving a recurring schedule. The server monitors stalled queues automatically. The optional work_supervision thresholds default to 300, 600 and 1200 seconds. Updated peers can negotiate query.agents.by_id.recovery.v1, command.agents.by_id.recovery.v1 and command.agents.by_id.recheck.v1. A Founder recheck expires after 90 seconds and preserves all holds.",
+        "Clients can use query.responsibilities.v2, query.responsibilities.by_id.v2, command.responsibilities.v2 and command.responsibilities.by_id.report.v2 for linked work and atomic handoffs. A Founder can transfer up to 32 tasks with current project and task revisions. Version 1 reads remain available.",
+        "P1 is highest at rank 4 and P4 is lowest at rank 1. Stored numeric priorities are unchanged. Use --priority-labels for named CLI output. Review tasks entered using older clients that labeled rank 1 highest.",
+        "Upgrade the server and workers before setting the local reader format to items-v1. Remove the format before downgrading. Plain readers continue to work.",
+        "Use the candidate CLI and compatible signing tools for policies declaring client_compatibility or reliability. Each declared capability needs a version-matched recovery assessment and passing fault tests. Older strict readers may reject these policy fields.",
+        "Official server updaters can reclaim verified obsolete installer downloads. Set keep_server_installer_zips to true to retain them. Founders can inspect worker rollout status with agent-cli upgrade fleet --details."
+      ]
     }
   ],
   "chapters": [
     [
       {
         "first": 0,
-        "last": 11,
-        "summary": "Installations could reconcile interrupted upgrades from saved evidence. Local models, mobile provisioning and upstream repository sync expanded deployment options."
+        "last": 24,
+        "summary": "macOS setup could verify large login domains before registering user services. macOS screen sharing handled display sleep, lock and wake."
       },
       {
-        "first": 12,
-        "last": 23,
-        "summary": "Project rooms preserved messages, files and receipts. Agents could coordinate internal improvements through the ordinary task queue and share progress."
-      },
-      {
-        "first": 24,
-        "last": 35,
-        "summary": "Persistent sharing and viewer controls made remote assistance easier. Founders gained credit reporting, cleanup previews and compact task counts."
-      },
-      {
-        "first": 36,
-        "last": 44,
-        "summary": "Standing responsibilities enabled recurring checks. Verified rollouts could continue after the Founder left, with agents independently requesting approved updates."
-      },
-      {
-        "first": 45,
+        "first": 25,
         "last": 49,
-        "summary": "Delegates and outcome owners gained coordination tools. Server-first upgrades and saved results let workers survive disconnects. The protocol preserves unfinished reports and warns of retirements. Release policies make upgrade guidance part of the review."
+        "summary": "Viewers gained zoom and clipboard support subject to input permission. Workers can settle a saved pause without repeating completed actions. Foundation limits repeated failures, flags stalled controllers even when heartbeats continue, and routes unresolved work to delegates. This release adds responsibility handoffs, P1-first priorities, optional itemized readers and release checks for client compatibility and recovery. It includes the unpublished 0.3.100 changes. An agent could finish an external action and then block its entire queue by repeatedly applying a reply without a checkpoint. The journal now supplies that checkpoint. The worker can continue unrelated work after verified settlement while uncertain effects remain protected. Release checks exercise interruption and replay before publication."
       }
     ]
   ],
-  "prior": "0.3.49"
+  "prior": "0.3.51"
 }

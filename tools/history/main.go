@@ -39,19 +39,24 @@ func main() {
 	check := flag.Bool("check", false, "verify generated release artifacts")
 	release := flag.Bool("release", false, "require a prepared release and validate compatibility evidence")
 	notes := flag.Bool("notes", false, "print the checked release notes")
+	events := flag.Bool("test-events", false, "verify required cases against the unit suite JSON stream on stdin")
 	prior := flag.String("previous", "", "verify append-only records against this earlier journal")
 	flag.Parse()
 	if *notes && (!*check || !*release) || flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "use --check --release --notes for release notes")
 		os.Exit(2)
 	}
-	if err := run(*check, *prior, *release, *notes); err != nil {
+	if *events && !*check {
+		fmt.Fprintln(os.Stderr, "use --check with --test-events")
+		os.Exit(2)
+	}
+	if err := run(*check, *prior, *release, *notes, *events); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(check bool, previous string, release, notes bool) error {
+func run(check bool, previous string, release, notes, events bool) error {
 	records, err := archive.Records()
 	if err != nil {
 		return err
@@ -68,6 +73,15 @@ func run(check bool, previous string, release, notes bool) error {
 	record, err := checkCandidate(releasepolicy.Directory("."), latest, release)
 	if err != nil {
 		return err
+	}
+	if events {
+		required, err := requiredTests(releasepolicy.Directory("."), record.Reliability)
+		if err != nil {
+			return err
+		}
+		if err := checkTestEvents(os.Stdin, os.Stdout, required); err != nil {
+			return err
+		}
 	}
 	if previous != "" {
 		old, err := os.ReadFile(previous)
@@ -155,6 +169,8 @@ func run(check bool, previous string, release, notes bool) error {
 				fmt.Println("-", note)
 			}
 		}
+		fmt.Print(clientNotes(record.ClientCompatibility))
+		fmt.Printf("\n## Reliability\n\nSee `%s` in the source for interruption, replay, recovery, scope release, upgrade behavior and fault tests for each change.\n", record.Reliability.Source)
 	}
 	return nil
 }

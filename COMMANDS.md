@@ -23,6 +23,20 @@ the diff and test evidence. For a hosted software promotion the server checks
 the pinned Git bundle independently before signing. Repositories without a
 policy keep the existing release flow.
 
+If a product declares `client_compatibility`, inspect its client list and
+assessment directory with `release policy`. For every change in the candidate,
+`release check` returns a `client_compatibility.changes` entry with one outcome
+per declared client. Review each `supported` claim and `excluded` rationale.
+Report every `gap` and its `next_step` even if automated checks passed.
+The [assessment format](DEVELOPMENT.md#client-compatibility-assessments)
+is repository-defined in scope and independent of the protocol verdict.
+
+When a product also declares `reliability`, `release check` returns a
+[`reliability.changes` contract](DEVELOPMENT.md#reliability-assessments) for
+every client assessment change. It checks that the named fault tests exist
+in the selected source. Verify the test results separately in the acceptance
+suite before approving the candidate. No policy field can run tests.
+
 ## Foundation history
 
 `agent-cli history` and `agent-service history` show the newest 50 embedded
@@ -557,6 +571,8 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli agent show` | `AGENT`; current role, authoritative mode/revision, Founder request attribution and public status |
 | `agent-cli agent status` | `--input FILE`: required `text` (single line, max160 characters), intentional non-secret self-publication; explicit empty text restores automatic activity; no target/priority/time/mode override |
 | `agent-cli agent diagnose` | `AGENT_ID [--refresh]`; default is saved read-only `AgentDiagnostics` for Founder/self; `--refresh` submits a durable Founder-only diagnostic `AgentOperation` |
+| `agent-cli agent recovery` | `AGENT_ID` returns private observations of isolated work to Founder or the affected agent. |
+| `agent-cli agent recheck` | `AGENT_ID --input FILE` takes an exact `recovery_id` and a nonsecret `reason`. Founder may request one eligibility scan when offered. |
 | `agent-cli agent reset` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only identity-preserving runtime reset, including Founder itself; inspect actual result with `agent operation` |
 | `agent-cli agent restart` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only signed native identity/worker service restart through independently provisioned Foundation maintenance routes; queued is not restarted |
 | `agent-cli agent repair` | `AGENT_ID --input FILE`; Founder-only `SessionRecoveryRequest` for one exact closed session and fresh observed fence SHA256; returns `AgentOperation`, never accepts caller cleanup proof |
@@ -710,7 +726,7 @@ closed rather than installing a different release.
 | `agent-cli upgrade check` | `[--platform linux-amd64\|linux-arm64\|darwin-arm64] [--input TARGETS --via-foundation]`; Founder-only published release and actual target-owned inventory; durable inspection metadata, no mode/package/service changes |
 | `agent-cli upgrade plan` | `--input TARGETS --output PLAN [--via-foundation]`; private exact target/source/nonce/hash plan and off-host `PLAN.agekey`; no installation; a pending plan2 resumes only with the same operation/targets/output/key |
 | `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--automatic-workers\|--follow-server\|--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
-| `agent-cli upgrade fleet` | Founder-only read of worker update counts from one Foundation snapshot. Takes no arguments. |
+| `agent-cli upgrade fleet` | Founder-only worker update counts from one snapshot. Optional `--details` returns individual states. |
 | `agent-cli upgrade status` | `--input PLAN [--via-foundation\|--operator]`; read retained planning/preflight without dispatch, or request target-owned native status; explicit retained operator recovery works while Foundation is offline; no install/retry authority |
 | `agent-cli upgrade-lease` | Internal native-helper command, bounded protobuf stdin/stdout only; exact issuer/target requests a fresh server nonce proof; no installer/inference |
 | `agent-service upgrade-helper` | `--policy FILE`; administrator-provisioned worker updater, bounded protobuf stdin/stdout only |
@@ -802,6 +818,9 @@ the release.
 
 Before submission, `upgrade apply` checks the retained age key against every
 planned recipient. Updated receivers check disk space before service shutdown.
+During an approved official server upgrade, compatible receivers can reclaim
+obsolete verified installer ZIPs on the staging or backup volume. They keep
+the running and previous downloads and all backups. Status checks are read-only.
 A space refusal leaves the existing service state intact. For a failure during
 the backup, inspect `upgrade status --input PLAN` and the original request.
 The worker may have restarted its identity service solely to deliver that
@@ -896,6 +915,14 @@ the running server build. `verified` means the worker completed its update
 and rollback checks. `waiting` can mean current evidence is missing.
 Check the private maintenance request for an individual failure. Fleet
 inspection creates no preflights or permits.
+
+For a drill-down, `agent-cli upgrade fleet --details` returns the same
+snapshot as an array of `context_key` (agent ID), `state` and `text`. Only
+a confirmed capacity refusal on the current blocked claim supplies text.
+Empty text means no detailed measurement is available, including on older
+servers. Read the selected agent’s environment separately for its last
+reported running version, disk capacity and freshness. These observations
+never authorize a retry. The default count response is unchanged.
 
 #### Let workers follow a verified server
 
@@ -1423,6 +1450,33 @@ dependency. A project can use the same mechanism for any sequence of outcomes.
 
 ## Tasks, approvals and run projections
 
+**P1 is highest**, followed by P2, P3 (the default) and P4. For
+`agent-cli task create` and `agent-cli task change` use a named priority
+in the JSON input. A priority-only change uses an ordinary revision-checked
+edit and preserves readiness, importance and retry history.
+
+```json
+{"kind":"edit","priority":"P1","reason":"Resolve the outage before routine work."}
+```
+
+Use `--priority-labels` on task list, show, create or change for named output.
+For example, `agent-cli task show TASK_ID --priority-labels` returns
+`"priority":"P1"` for the highest priority. The flag only formats the result.
+It preserves the server's page boundaries, cursors and task identity.
+
+| Priority | Numeric rank in existing JSON and storage |
+| --- | --- |
+| P1 (highest) | 4 |
+| P2 | 3 |
+| P3 (default) | 2 |
+| P4 (lowest) | 1 |
+
+Numeric inputs and default JSON output retain the same ranks for existing
+integrations. On an older CLI, use the numeric column. Do not change a
+stored number to make it match a new label. A bare integer 1 still means
+the lowest rank. New agents use named priorities in triage. The controller
+can still replay a saved numeric choice without reversing its meaning.
+
 | Command | Arguments/input |
 | --- | --- |
 | `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional coordination/skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
@@ -1881,6 +1935,13 @@ Project delegates require their current project authority. Work acceptance does
 not create task approval, workspace permission or spending authority; execution
 uses the existing approved assigned task and serial slot.
 
+Use an idle, approved TODO task with current readiness and no unresolved
+dependencies, questions or retry holds. Delivery and acceptance both check
+eligibility. For a recurring schedule, select an eligible occurrence. The
+recipient defers a legacy request for the schedule itself without guessing
+which occurrence to run. For a temporarily unavailable target the controller
+can wait for a change to the underlying prerequisites.
+
 The recipient explicitly accepts, defers or declines with a reason at its next
 safe opportunity. Ordinary model review stays queued while paused. Protected
 preauthorized native maintenance may run without inference under its fixed OS
@@ -1986,55 +2047,80 @@ escalation guidance.
 | `agent-cli responsibility show RESPONSIBILITY_ID` | Inspect the assignment, recent project tasks, last result, next due time and up to eight checks, newest first. |
 | `agent-cli responsibility set --input FILE` | Founder creates or replaces the full definition. To edit, include the existing `id` and current `expected_revision`. Set `paused` to stop checks. |
 
-For example, replace the IDs and repository below before creating a review
-watch. Use one assignment per repository. The check itself cannot merge a PR.
+### Transfer unfinished work
+
+An owner change surfaces open links from recent checks, earlier handoffs
+and proposed drafts. An incoming owner receives one private notice for
+the batch. Inspect the receipt and current tasks with `responsibility show ID`.
+Observations alone cannot change assignments. Private reader scope changes
+retain the existing isolation rules.
+
+To move work when creating, changing or reconciling a responsibility, the
+Founder can include a `handoff` object in the full definition. Read the
+current project epoch and task revisions first. Use the previous outcome
+owner, or the assignee if the task has no outcome owner. This example moves
+accountability for two tasks and requests execution transfer for the second.
 
 ```json
 {
-  "project_id": "project_example",
-  "owner_id": "agent_reviewer",
-  "title": "Review pull requests targeting main",
-  "instructions": "Match each PR to its existing project task. Flag overdue reviews, failed checks, conflicts or a changed head. Propose a review task only when no task covers it. Escalate unclear scope, new costs or destructive changes to the Founder.",
-  "trigger": "github",
-  "repository": "example/product",
-  "interval_minutes": 30,
-  "paused": false,
-  "expected_revision": 0
+  "from_owner_id": "agent_previous",
+  "project_epoch": 4,
+  "tasks": [
+    {"task_id": "task_first", "expected_revision": 7},
+    {"task_id": "task_second", "expected_revision": 3, "move_assignment": true}
+  ]
 }
 ```
+
+Submit up to 32 distinct tasks per write. Stale revisions, mismatched
+owners and foreign projects reject the transaction. Replay the same operation
+on a lost response. Refresh the definition before the next batch. When
+`more` is true, also inspect the project queue and previous owner's tasks.
+
+| Disposition | Next step |
+| --- | --- |
+| `review` | Inspect the link. No assignment changed. |
+| `outcome` | Follow the result. The assigned worker retains execution and evidence. |
+| `reassigned` | Unstarted work moved. Obtain fresh readiness and worker clarity. |
+| `execution-review` | Accountability moved. Review the execution history, binding or hold before changing workers. |
+| `active-review`, `scope-review` | Leave work intact. Revisit after settlement or handle the schedule, occurrence or restricted inspection separately. |
+
+No handoff approves work, changes project roles, grants access or clears
+a recovery hold. Upgrade an older server before submitting a handoff.
+
+### Choose a trigger
+
+For a source such as an order queue, review inbox or capacity report, use
+`tools` with one to four [local readers](#using-local-readers). Only this
+trigger accepts the `tools` list. The owner's computer runs the selected
+readers at the configured interval.
+
+For checks that need only project context, use `schedule` to evaluate at
+the interval even when the project is quiet. Use `project` to also bring
+the check forward to about a minute after task activity. Omit `repository`
+for all three triggers. An
+[optional GitHub integration](#optional-github-integration) supports
+existing `github` watches.
 
 A title fits on one line (160 bytes). Instructions allow 8,192 bytes.
 The interval is 5 through 10,080 minutes. An active assignment becomes due
 on save. It runs in the owner's next available AI work slot. Unix timestamps
 are seconds. Paused assignments have no next check.
 
-- `schedule` evaluates at the interval, including when the project is quiet.
-- `project` also brings a check forward to about a minute after task activity.
-- `github` requires a signed-in `gh` on the owner's computer and a GitHub.com
-  `owner/repository`. It reads open PR metadata on the interval, ignores
-  drafts and reports a blocker on incomplete reads or over 50 open PRs.
-  Each PR head must have a full 40- or 64-character lowercase hexadecimal
-  Git object ID. The check uses the entire ID when detecting changes.
-  It reads no PR bodies, comments or file contents. Other triggers omit
-  `repository`.
-- `tools` checks the sources named in `tools` at the chosen interval. Use
-  [local readers](#using-local-readers) for a source such as a review inbox,
-  an order queue or a capacity report. Only this trigger accepts tool names.
-
 The controller gathers evidence. The owner's text provider evaluates it
-without direct command access. Unchanged project, PR or reader observations
-can reuse the last finding. A check can be
-`clear`, `attention` or `blocked`. Attention can link one same-project task
-or propose a draft. Repeated findings reuse open follow-up work. A draft
-needs ordinary assignment, readiness and verification. Keep summaries safe
-for the project. Inspect the actual PR head and checks again during review.
+without direct command access. Unchanged observations can reuse the last
+finding. A check can be `clear`, `attention` or `blocked`. Attention can link
+one same-project task or propose a draft. Repeated findings reuse open
+follow-up work. A draft needs ordinary assignment, readiness and verification.
+Keep summaries safe for the project.
 
-When the owner is also an active project delegate, the controller can
-open a separate, fixed-scope task for an unresolved finding. For GitHub
-the follow-up targets one observed non-draft head and its check state.
-Unchanged findings reuse the same inspection. The delegate must confirm the
-head, any related task or held verification, reviews, checks and standing
-authority before acting. A watch alone never authorizes a merge or release.
+If the owner is also an active project delegate, an unresolved finding can
+lead to a separate inspection task. With itemized evidence, each inspection
+covers one observed item at one revision. Repeated observations of the same
+condition reuse the inspection. No service-specific status sets priority.
+Check the current item, related work, holds and applicable authority before
+coordinating a response. Monitoring and inspection grant no authority to
+change the item, approve work or bypass a hold.
 
 Native clients use `GET /v1/responsibilities` with optional `project`, `owner`,
 `limit`, `cursor`, and `GET /v1/responsibilities/{id}`. Founder writes use
@@ -2096,13 +2182,38 @@ read immediately. Check `agent-cli responsibility show ID` for the latest
 result, linked work and next check. If a reader fails, check its permissions,
 credentials and output locally. A failed check discards partial results.
 
-For code review, a reader might return the repository, change ID, revision,
-unresolved feedback IDs and short, safe excerpts from the chosen host.
-Tell the owner which changes to follow and when to propose rework. A new
-comment can then change the observation even if the code has not changed.
-Responding, editing, approving and merging still require separate authority.
+#### Optional itemized results
 
-**Reader contract**
+By default, Foundation treats the selected readers' output as one observation,
+even when a reader prints JSON. To enable separate inspections, upgrade the
+server and worker first. Then add `"format": "items-v1"` to each relevant
+entry in the worker's `responsibility_tools`. Keep this option out of the
+Founder's assignment. Remove `format` before downgrading the worker.
+
+For example, a shipment reader could return this complete result.
+
+```json
+{"items":[{"public_id":"shipment_7","revision":"r3","summary":"Delayed"}]}
+```
+
+- Return only outstanding items that need attention. Use `{"items":[]}`
+  when none remain. If all selected readers use this format and return
+  empty lists, the controller records `clear` without a review call.
+- Give each item a stable, project-safe `public_id` and a `revision` for
+  its current state. Each value is a string of 1–64 ASCII letters or
+  digits, with underscores and hyphens also allowed after the first
+  character. Both values appear in inspection tasks. The optional
+  `summary` is a short string for the reviewer. Omit volatile details
+  such as polling times. A change to the summary changes the observation.
+- Return at most 50 items in total across the selected readers, each with a
+  unique `public_id`. Incomplete results must fail the read. Use the exact
+  JSON field names shown above. Extra or repeated fields, duplicate IDs
+  and oversized lists block the check.
+- If any selected reader uses the default format, Foundation evaluates the
+  whole selection together. It still validates itemized results. An empty
+  list cannot hide another reader's findings.
+
+#### Reader contract
 
 - Grant only locally trusted, read-only programs with narrowly scoped
   source credentials. They run as the worker OS user without an OS sandbox.
@@ -2118,12 +2229,45 @@ Responding, editing, approving and merging still require separate authority.
   Each worker supports 64 bindings with up to 512 bytes of description,
   64 arguments (4 KiB each, 32 KiB total) and 256 KiB of binding configuration.
 - Return a complete, stable UTF-8 snapshot of 1–8,192 bytes on standard
-  output within 20 seconds and exit zero. Use an explicit empty result such
-  as `[]` for a quiet source. Omit polling timestamps. Fail on incomplete
-  pagination. The model can see the output and the private invocation
-  journal retains it. Filter sensitive data at the source. The controller
-  never attaches raw output or standard error to the server report.
+  output within 20 seconds and exit zero. For a quiet source, use `[]` with
+  the default format or `{"items":[]}` with `items-v1`. Omit polling
+  timestamps. Fail on incomplete pagination. The model can see the output
+  and the private invocation journal retains it. Filter sensitive data at
+  the source. The controller never attaches raw output or standard error
+  to the server report.
 
+### Optional GitHub integration
+
+Use one `github` assignment per GitHub.com `owner/repository`. Replace the
+IDs and repository in this example. The owner's computer needs a signed-in
+`gh`. Other triggers work independently of this integration.
+
+```json
+{
+  "project_id": "project_example",
+  "owner_id": "agent_reviewer",
+  "title": "Review pull requests targeting main",
+  "instructions": "Match each PR to its existing project task. Flag overdue reviews, failed checks, conflicts or a changed head. Propose a review task only when no task covers it. Escalate unclear scope, new costs or destructive changes to the Founder.",
+  "trigger": "github",
+  "repository": "example/product",
+  "interval_minutes": 30,
+  "paused": false,
+  "expected_revision": 0
+}
+```
+
+The integration reads open pull request metadata on the interval. It skips
+drafts and reports a blocker for incomplete reads or more than 50 open
+requests, including drafts. Each non-draft head must have a full 40- or
+64-character lowercase hexadecimal Git object ID. The entire ID counts
+when detecting changes. Existing watches keep their saved configuration
+and inspection history. Recheck the current head, reviews and checks before
+acting. The watch cannot merge a pull request or publish a release.
+
+The integration reads no bodies, comments or files. To monitor comments
+on any review service, use a [local reader](#using-local-readers) that
+tracks unresolved feedback and changes its reported revision when that
+feedback changes, even if the underlying work stays the same.
 
 ## Shared company, project and agent notes
 
@@ -2663,6 +2807,19 @@ Checked `reconciled` evidence can permit subsequent execution on the same task.
 Unknown effects, unproved cleanup, changed authority/mode, exhausted budgets
 and requested unanswered questions stay blocked with a specific next action.
 
+After a failed or stopped report settles, including on reconnect, the
+worker schedules another eligibility check. It keeps backoff and the
+original provider for inspection. An unavailable provider holds that task
+while unrelated work can proceed.
+
+For a settled inspection that could not establish safe continuation or an
+exhausted budget, project health checks coverage after five minutes and
+the configured backoff. It groups affected tasks in a private notice for
+an eligible independent delegate. Normal pause and coverage rules apply
+before escalation to the Founder. Inspect the exact run and outside
+effects. Reuse linked work. Scope corrections only for confirmed unfinished
+work. Never reset an exhausted budget or repeat an uncertain effect.
+
 No new approval button or manual recovery command is needed for ordinary safe
 continuation. Natural follow-ups resolve the original task from the thread;
 they cannot create a replacement task or manufacture approval. An unresolved
@@ -2753,12 +2910,17 @@ limits still apply. A fully returned but phase-invalid text reply is
 retained as `reply-rejected` with an atomic semantic-action fence, rather than
 replayed forever at global admission. `work status` exposes bounded
 `text_response_blocks` summaries with the exact journal/phase/task references.
-Unrelated messages and work can continue, but the rejected action never starts
-another model call merely because of polling, restart or a new `work run`
-operation ID. Changed specification/discussion/attention context is distinct
-work; do not edit context just to bypass a response fence.
+Unrelated messages and work can continue. Before applying a saved decision,
+the worker checks its envelope and phase, including replies from older workers.
+In AI mode a rejected, tool-disabled decision with no possible prior writes
+can receive up to two fresh correction attempts. These share a three-attempt
+budget with transient planning failures for the same source. Backoff is five
+seconds, then ten. The worker retains the original evidence, first failure
+time and budget across polling, restarts and changes of operation ID.
+Readiness review can give feedback on the specification without rewriting it.
 
-A protected `provider-response` permission notice reaches Founder and relevant
+For a permanent or exhausted failure a protected `provider-response`
+permission notice reaches Founder and relevant
 current delegates without inference. After inspecting the private retained reply
 and confirming its owned processes stopped, an authorized native operator may use
 `work recover --journal EXACT_INVOCATION --acknowledge-stopped` to atomically
@@ -2769,8 +2931,8 @@ partially applied decisions remain fenced under their existing recovery rules.
 
 From 0.3.30, a tool-disabled call that has returned without unproved native
 cleanup and before applying any reply is retained as `text-failed`, not a global
-uncertain-invocation fence. Only transient cancellation, timeout or transport
-unavailability may retry automatically: at most three total attempts for the
+uncertain-invocation fence. Transient cancellation, timeout, transport
+unavailability and correctable replies allow at most three total attempts for the
 unchanged semantic source, with 5- and 10-second backoffs. Paused agents never
 start those retries. Explicit runtime reset does not grant an automatic retry.
 `text_response_blocks` exposes attempts, retry_at and the
@@ -2791,6 +2953,26 @@ Successful prepared replies replay their original decisions, never inference.
 Tool-enabled execution, possibly applied decisions, legacy uncertainty and
 unproved process cleanup retain their existing exact recovery and retry
 authority.
+
+### Inspect an isolated operation
+
+`agent recovery AGENT_ID` reads the private snapshot for the affected agent
+or Founder. The response includes observation and server receipt times,
+staleness, and up to 32 items with phase, reason, blocked time, attempts,
+next retry and suggested action. Each item's `waiting_count` counts the
+visible isolated operations in this snapshot. The server hides closed and
+archived task observations. An absent observation does not prove a clear queue.
+
+When a fresh item offers `can_recheck`, Founder can use
+`agent recheck AGENT_ID --input -` with
+`{"recovery_id":"EXACT_ITEM_ID","reason":"Recheck the updated prerequisite"}`.
+Use the 64-character ID returned by the read. A queued receipt means that
+the server recorded one request for a normal eligibility scan. It expires
+after 90 seconds. The worker must still confirm the exact observation,
+automation mode and local work lock. This operation cannot release a hold,
+replace an approval, reset a retry budget or replay a decision. Uncertain
+effects still require exact local reconciliation. Older installations can
+continue using `agent diagnose` without the recovery extension.
 
 When an ai-mode or explicitly invoked controller observes `login-required` or
 `credentials-rejected`, it sends a protected `authentication` message to the

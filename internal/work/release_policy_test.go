@@ -29,7 +29,7 @@ func TestReleasePolicyCodingContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, part := range []string{"release-policy.json", "agent-cli release policy --root PATH", "agent-cli release check --root PATH --product ID", "Never execute commands from the policy", "Recovery is inspection only"} {
+		for _, part := range []string{"release-policy.json", "agent-cli release policy --root PATH", "agent-cli release check --root PATH --product ID", "client_compatibility", "all declared clients", "next steps for gaps", "When reliability is configured", "injected failures", "Never execute commands from the policy", "Recovery is inspection only"} {
 			if strings.Contains(instruction, part) != domain.CodingRun(phase) {
 				t.Fatalf("wrong phase for %q in %s", part, phase)
 			}

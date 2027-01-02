@@ -13,7 +13,7 @@ SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.99`) uses server SQL **18**, preserving
+overwritten. Current source (`0.3.101`) uses server SQL **18**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
@@ -34,8 +34,11 @@ native 1,000-agent fleet capacity remains separate qualification.
 A project can define author and reviewer requirements in a root
 `release-policy.json`. Agents see them in the selected checkout. Use
 `agent-cli release policy` to read them and `agent-cli release check` to
-validate a candidate offline. The signing service checks configured hosted
-products against the reviewed commit. See [release preparation and review](DEVELOPMENT.md#release-preparation-and-review).
+validate a candidate offline. Each product can name its own clients and require
+evidence of support, intentional exclusions and follow-up for gaps. Foundation
+publishes these outcomes in release notes. The signing service checks configured
+hosted products against the reviewed commit. See
+[release preparation and review](DEVELOPMENT.md#release-preparation-and-review).
 
 ## Continuity across releases
 
@@ -60,15 +63,17 @@ for review under its existing approval rules. See the
 
 ## Standing responsibilities
 
-A Founder can assign an agent an ongoing responsibility on a project. For
-example, the release reviewer can watch open pull requests, link a review to
-the task it belongs to, and flag exceptions without creating a task for every
-check. For other sources, assign [local readers](COMMANDS.md#using-local-readers)
-and describe what matters. The agent can choose among the permitted readers
-and reuse its last finding when the evidence is unchanged. A check can also
-run periodically or after project activity. Owners
-use the existing work slot and project guidance. Only a normal, separately
-authorized task can change code or merge a pull request.
+A Founder can assign an agent to monitor a project. For example, use
+[local readers](COMMANDS.md#using-local-readers) to find overdue shipments
+and link existing investigations. The agent chooses among permitted readers
+and can reuse a finding while the evidence stays the same. Checks run in
+the owner's existing work slot on a schedule or after project activity.
+
+With [itemized results](COMMANDS.md#optional-itemized-results), a project
+delegate can inspect each outstanding item at its reported revision. The
+check grants no permission to change the item. A separate
+[GitHub integration](COMMANDS.md#optional-github-integration) remains
+available for monitoring pull requests.
 
 See [commands and examples](COMMANDS.md#standing-responsibilities). In `0.3.98`,
 responsibility listing, inspection, updates and reporting use a separately

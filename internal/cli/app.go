@@ -41,7 +41,7 @@ var AgentCommands = []string{
 	"software preflight", "software control", "software plan", "software apply", "software status", "software deployment", "software maintenance",
 	"build create", "build show", "build run", "build result", "build download", "release policy", "release check", "release create", "release list", "release show", "release revoke",
 	"config init", "config show", "config set", "connect", "status", "doctor", "mode show", "mode set",
-	"agent list", "agent status", "agent diagnose", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
+	"agent list", "agent status", "agent diagnose", "agent recovery", "agent recheck", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
 	"device list", "device register", "device revoke",
 	"agent add", "agent add-status", "agent add-relay",
 	"agent preferences", "agent model-options", "agent model-options-report",
@@ -165,8 +165,10 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "project delegate PROJECT --input FILE with agent_id and revoke. Founder can use verification_only:true to manage backup reviewers without invalidating readiness."
 			case "task create":
 				usage = "task create --input FILE with project_id, title, description and acceptance_criteria. Optional coordination sets owner_id, depends_on, escalate_after_minutes and escalate_to. Eligible recurring tasks default to skip_verification:true. Ordinary tasks require verification by default."
+				usage += " Use priority P1 (highest), P2, P3 or P4 (lowest) as a JSON string. Use --priority-labels for named output. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
 			case "task change":
 				usage = "task change ID --input FILE; coordinate replaces coordination (owner_id, depends_on, escalate_after_minutes, escalate_to) or clears it with {}. Supply narrow kind, reason, current revision and required generations. verification-policy sets skip_verification before execution. requeue-verification requires explicit expected_revision, spec_generation, result_generation, project_epoch, latest stopped verification run_id and external_effects_inspected:true. It permits independent review again without accepting the result or reopening execution. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
+				usage += " Use priority P1 (highest), P2, P3 or P4 (lowest) as a JSON string. Use --priority-labels for named output. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
 			case "task recurrence":
 				usage = "task recurrence TASK_ID; read-only recurrence status, next eligible period, due period, last generated child, schedule/policy revisions and exact blocked reason"
 			case "task occurrences":
@@ -234,7 +236,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "responsibility show":
 				usage = "responsibility show RESPONSIBILITY_ID returns the assignment, latest outcome and recent checks"
 			case "responsibility set":
-				usage = "responsibility set --input FILE creates or updates a standing assignment as Founder. Provide project_id, owner_id, title, instructions, trigger (schedule, project or github), repository for github, interval_minutes (5..10080) and paused. Include id and expected_revision for edits."
+				usage = "responsibility set --input FILE creates or updates a standing assignment as Founder. Provide project_id, owner_id, title, instructions, trigger, interval_minutes (5..10080) and paused. For trigger=tools, list 1..4 local reader names in tools. Use schedule or project for checks without readers. The optional github trigger requires repository (owner/repository). Include id and expected_revision for edits. Optional handoff accepts from_owner_id, project_epoch and tasks with task_id, expected_revision and optional move_assignment. Inspect the returned dispositions."
 			case "note set":
 				usage = "note set --input FILE; scope company|project|agent, target_id (project/agent ID; agent defaults to self), required content (empty clears), expected_revision (0 creates), and nonsecret reason; company is Founder-only, project is Founder/current active-project delegate, agent is Founder/self or a current delegate of an active project with an unarchived nonterminal task assigned to that non-Founder agent"
 			case "note show", "note history":
@@ -248,7 +250,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "upgrade apply":
 				usage = "upgrade apply --input PLAN [--rollout-window 4h [--automatic-workers|--follow-server|--recover-from OLDPLAN]]. A 15m to 24h window delegates the planned installations. With --automatic-workers, plan only Foundation. After server verification, eligible AI workers including future enrollees can claim this release while approval remains current. Use --follow-server for selected workers within the window, or --recover-from for an eligible failure before a start lease."
 			case "upgrade fleet":
-				usage = "upgrade fleet. Founder-only read of worker update counts from one Foundation snapshot. Use upgrade status --input PLAN to inspect the original server approval."
+				usage = "upgrade fleet [--details]. Founder-only read of worker update counts from one Foundation snapshot. Use --details for individual states and confirmed capacity refusals. Use upgrade status --input PLAN to inspect the original server approval."
 			case "upgrade status":
 				usage = "upgrade status --input PLAN [--via-foundation|--operator]. Read the Foundation rollout after submission or lost acknowledgement. Other plans report retained preflight or native status. Operator recovery requires a retained operator route. No installation or retry."
 			case "upgrade-helper":
@@ -257,6 +259,10 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "upgrade-lease; internal native updater start proof using bounded protobuf stdin/stdout; exact current target or issuer only, rechecks current Founder/generations/pause and starts no installation or inference"
 			case "request-worker":
 				usage = "request-worker --policy FILE [--once]; separately provisioned independent native maintenance receiver; decides exact queued requests under current authority/OS policy, preserves uncertainty and posts result messages; never run inside the units it stops"
+			case "agent recovery":
+				usage = "agent recovery AGENT_ID reads the latest private operation recovery snapshot for Founder or self. A stale observation grants no action."
+			case "agent recheck":
+				usage = "agent recheck AGENT_ID --input FILE asks the worker to reevaluate an eligible operation. Founder only. Supply recovery_id and reason. Does not grant a retry, approval or process reset."
 			case "agent diagnose":
 				usage = "agent diagnose AGENT_ID [--refresh]; default is read-only latest saved observations for Founder or self; --refresh queues a Founder-only check with a fixed 15-minute lifespan, not fresh success; inspect agent operation REQUEST_ID; no login, inference or mode change"
 			case "agent repair":
@@ -279,8 +285,11 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "local-model init [AGENT_ID] [--agent AGENT_ID] [--model qwen3.8:27b] [--quantized] [--quantization auto|q4_K_M|q8_0|bf16] [--set-preference] [--reason REASON] [--input FILE]; initialize Qwen 3.8 27B locally on this computer or, when Founder specifies AGENT_ID, queue a 60-minute local-model-init AgentOperation so the target downloads verified runtime/weights, checks memory constraints, publishes model-options and optionally sets its preference"
 			case "local-model status":
 				usage = "local-model status [AGENT_ID|OPERATION_ID]; inspect local runtime/memory/initialized models on this computer, an agent's published local model-options and preferences, or a local-model-init AgentOperation"
+			case "task show":
+				usage = "task show ID [--priority-labels] shows P1 (highest) through P4 (lowest) with the flag. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
 			case "task list":
 				usage = "task list [--project ID --assignee ID --owner ID --depends-on TASK_ID --status STATUS --include-archived --cursor CURSOR --limit N]. Owner follows the outcome across assignments. Depends-on selects direct dependents."
+				usage += " Use --priority-labels for named output. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
 			case "task summary":
 				usage = "task summary [--project ID --assignee ID --include-archived]; read-only server counts across all matching tasks grouped by status and Kanban lane, independent of page limits"
 			case "comment add", "comment edit", "worklog add":

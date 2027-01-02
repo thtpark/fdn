@@ -432,6 +432,8 @@ func (a *app) serveNativeFoundation(ctx context.Context, args []string, supplied
 		return nil, err
 	}
 	defer store.Close()
+	store.SetWorkSupervision(c.WorkSupervision)
+	store.SetControllerLimits(c.ControllerLimits)
 	client, err := nativeAccountConnection(c, supplied)
 	if err != nil {
 		return nil, err

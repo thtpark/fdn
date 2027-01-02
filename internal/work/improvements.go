@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,21 +19,18 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 )
 
+// Compare user-facing priority levels across execution, delegated reviews
+// and verification. Importance retains its original higher-first ordering.
+func compareTaskPriority(a, b domain.Task) int {
+	return cmp.Or(
+		cmp.Compare(domain.PriorityRank(a.Priority).Level(), domain.PriorityRank(b.Priority).Level()),
+		cmp.Compare(b.Importance, a.Importance),
+	)
+}
+
 func sortTasksByPriority(tasks []domain.Task) {
 	slices.SortStableFunc(tasks, func(a, b domain.Task) int {
-		if a.Priority != b.Priority {
-			return b.Priority - a.Priority
-		}
-		if a.Importance != b.Importance {
-			return b.Importance - a.Importance
-		}
-		if a.CreatedAt < b.CreatedAt {
-			return -1
-		}
-		if a.CreatedAt > b.CreatedAt {
-			return 1
-		}
-		return 0
+		return cmp.Or(compareTaskPriority(a, b), cmp.Compare(a.CreatedAt, b.CreatedAt))
 	})
 }
 
@@ -432,8 +430,8 @@ func (e *Engine) applyDelegateText(ctx context.Context, journal *local.Journal, 
 			return e.done(ctx, journal)
 		}
 		var err error
-		if (choice.Priority != 0 && choice.Priority != task.Priority) || (choice.Importance != 0 && choice.Importance != task.Importance) {
-			priority := choice.Priority
+		priority := int(choice.Priority)
+		if (priority != 0 && priority != task.Priority) || (choice.Importance != 0 && choice.Importance != task.Importance) {
 			importance := choice.Importance
 			task, err = change(task, journal.ID+".triage-priority", "edit", reply.Summary, func(r *domain.TaskChange) {
 				if priority != 0 && priority != task.Priority {

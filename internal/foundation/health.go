@@ -13,13 +13,14 @@ const healthReportKey = "health.report:"
 const healthIncidentKey = "health.incident:"
 
 type healthReport struct {
-	Generation   int64                `json:"generation"`
-	HeartbeatAt  int64                `json:"heartbeat_at"`
-	ReceivedAt   int64                `json:"received_at"`
-	UnobservedAt int64                `json:"unobserved_at,omitempty"`
-	SnapshotHash string               `json:"snapshot_hash,omitempty"`
-	ActionKey    string               `json:"action_key,omitempty"`
-	Health       *domain.WorkerHealth `json:"health,omitempty"`
+	Controller   *controllerObservation `json:"controller,omitempty"`
+	Generation   int64                  `json:"generation"`
+	HeartbeatAt  int64                  `json:"heartbeat_at"`
+	ReceivedAt   int64                  `json:"received_at"`
+	UnobservedAt int64                  `json:"unobserved_at,omitempty"`
+	SnapshotHash string                 `json:"snapshot_hash,omitempty"`
+	ActionKey    string                 `json:"action_key,omitempty"`
+	Health       *domain.WorkerHealth   `json:"health,omitempty"`
 }
 
 func healthSetting[T any](ctx context.Context, q queryer, key string) (T, error) {
@@ -117,9 +118,14 @@ func (s *Store) HeartbeatWithHealth(ctx context.Context, actor string, health *d
 		if err := sanitizeHealthReferences(ctx, tx, a, &copy); err != nil {
 			return a, err
 		}
+		if now-report.ReceivedAt > domain.HealthReportSeconds {
+			report.Controller = nil
+		}
+		report.Controller = observeController(report.Controller, a, *health, now)
 		report.SnapshotHash, report.ActionKey = snapshotHash, domain.Hash(action)
 		report.Health, report.ReceivedAt, report.UnobservedAt = &copy, now, 0
 	} else if report.UnobservedAt == 0 {
+		report.Controller = nil
 		report.UnobservedAt = now
 	}
 	return s.commitHealthHeartbeat(ctx, tx, a, report, now)
@@ -179,7 +185,7 @@ func healthActionRelevant(ctx context.Context, q queryer, a domain.Agent, kind, 
 			}
 			return false, err
 		}
-		return m.RecipientID == a.ID && m.Kind == "direct" && m.ResponseRequest, nil
+		return m.RecipientID == a.ID && m.ResponseRequest && (m.Kind == "direct" || workRequest(m)), nil
 	case "task":
 		_, relevant, err := healthTaskRelevant(ctx, q, a, id, current)
 		return relevant, err

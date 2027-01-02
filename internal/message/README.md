@@ -33,6 +33,17 @@ An adapter must allowlist each `Operation`, bind its exact input/output types,
 validate its narrow `Target`/`Query`, and apply current application authority.
 Correlation IDs are connection-local and unrelated to durable operation IDs.
 
+## Recovery observations
+
+`recovery.proto` defines a separate offer for
+`query.agents.by_id.recovery.v1`, `command.agents.by_id.recovery.v1` and
+`command.agents.by_id.recheck.v1`. A client must negotiate all three before
+using this extension. Reports carry bounded summaries and optional wake
+acknowledgements. A recheck names an exact observation and returns a queued
+receipt. No provider replies, credentials, executable instructions or
+authorization to repeat effects cross this boundary. Existing heartbeat,
+diagnostic and named profile contracts are unchanged.
+
 ## Upgrade rollout compatibility
 
 The v0.3.90 base contract stays byte-identical so an existing receiver can
@@ -65,6 +76,15 @@ Codex choices or read the later model suggestions. Project responsibility
 reads and existing result reports have bounded legacy aliases. Definition
 writes require a contract that includes scoped tools. All extension digests
 from 0.3.98 remain registered. Unrecognized suffixes are denied.
+
+Responsibility handoffs use a separate offer of the four responsibility
+operations at revision 2. The original `foundation-1` profile and base
+descriptor stay unchanged. Version 1 caps definitions at field 19 and
+requests at field 13. Version 2 appends the receipt at field 20 and the
+transfer plan at field 14. A client with an older server can still use
+ordinary responsibility operations. It rejects a handoff before sending
+an unsupported write. A failed write never triggers another attempt
+through a different profile.
 
 ## API and lifetime
 

@@ -15,13 +15,14 @@ import (
 )
 
 type messageClient struct {
-	discovery discoveryCache
-	dial      func(context.Context) (net.Conn, error)
-	mu        sync.Mutex
-	session   *message.Session
-	cancel    context.CancelFunc
-	closed    bool
-	terminal  error
+	discovery               discoveryCache
+	responsibilityDiscovery discoveryCache
+	dial                    func(context.Context) (net.Conn, error)
+	mu                      sync.Mutex
+	session                 *message.Session
+	cancel                  context.CancelFunc
+	closed                  bool
+	terminal                error
 }
 
 // NewMessageClient attaches to a fixed transport. The dialer is established by
