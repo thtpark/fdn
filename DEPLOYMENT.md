@@ -143,6 +143,58 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.101
+
+Upgrade directly from the published 0.3.99 release. The intermediate
+0.3.100 milestone was prepared on main and never published. Its changes
+ship with 0.3.101. Take a verified backup and upgrade the server first,
+then workers and clients. Server SQL18 and local SQL1 are unchanged.
+Servers on 0.3.96 or earlier still apply the SQL18 migration described below.
+
+### Preserve in-flight work
+
+Keep the original journals and pending reports. A worker can use its journal
+as the checkpoint for a saved pause. It can serve unrelated work once the
+server confirms settlement. If execution may have changed external state,
+inspect those effects before retrying. A missing receipt requires delivery
+of the original report. Model preference changes are optional and happen
+after settlement.
+
+Use `agent diagnose` to distinguish `controller-stalled` from `work-stalled`.
+The first reports repeated attempts without useful progress. The second
+tracks eligible work waiting in the queue. A live heartbeat can accompany
+either condition. Use `work status` for local attempt counts and see
+[Repeated controller failures](#repeated-controller-failures) for limits.
+Only add `controller_limits` after updating the reader of that configuration.
+Remove it before downgrading.
+
+Tool-disabled reviews have a persistent three-attempt budget with five-
+and ten-second delays. Execution requests for recurring work must target
+an approved occurrence. The optional `work_supervision` server thresholds
+default to 300, 600 and 1200 seconds. Compatible peers negotiate
+`query.agents.by_id.recovery.v1`, `command.agents.by_id.recovery.v1` and
+`command.agents.by_id.recheck.v1`. A Founder recheck requests a normal
+eligibility scan, expires after 90 seconds and preserves existing holds.
+
+### Check coordination and release tooling
+
+- Responsibility v2 supports open linked work and atomic Founder handoffs
+  for up to 32 tasks using current revisions and project epoch. Version 1
+  reads remain available. Older servers reject unsupported handoff writes.
+- P1 has rank 4 and P4 has rank 1. Stored values stay unchanged. Use
+  `--priority-labels` for named CLI priorities and review tasks created by
+  older clients that labeled rank 1 highest.
+- Upgrade both server and workers before enabling `"format": "items-v1"`
+  in reader bindings. Remove that field before downgrading. Plain readers
+  remain supported. General coordination works without a particular source
+  hosting provider.
+- Upgrade policy checkers and signing tools before adopting
+  `client_compatibility` or `reliability`. For this release every declared
+  change needs a matching recovery assessment and passing fault tests.
+  Run the checks in [Release preparation and review](DEVELOPMENT.md#release-preparation-and-review)
+  on the exact candidate. Follow the 0.3.100 notes below for report
+  negotiation, installer retention and fleet details.
+
 ## Upgrade to 0.3.100
 
 Prepare a verified backup before upgrading and follow the existing server-first
