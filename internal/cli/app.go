@@ -41,7 +41,7 @@ var AgentCommands = []string{
 	"software preflight", "software control", "software plan", "software apply", "software status", "software deployment", "software maintenance",
 	"build create", "build show", "build run", "build result", "build download", "release policy", "release check", "release create", "release list", "release show", "release revoke",
 	"config init", "config show", "config set", "connect", "status", "doctor", "mode show", "mode set",
-	"agent list", "agent status", "agent diagnose", "agent recovery", "agent recheck", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
+	"agent list", "agent status", "agent diagnose", "agent recovery", "agent recheck", "agent recover-work", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
 	"device list", "device register", "device revoke",
 	"agent add", "agent add-status", "agent add-relay",
 	"agent preferences", "agent model-options", "agent model-options-report",
@@ -261,6 +261,8 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "request-worker --policy FILE [--once]; separately provisioned independent native maintenance receiver; decides exact queued requests under current authority/OS policy, preserves uncertainty and posts result messages; never run inside the units it stops"
 			case "agent recovery":
 				usage = "agent recovery AGENT_ID reads the latest private operation recovery snapshot for Founder or self. A stale observation grants no action."
+			case "agent recover-work":
+				usage = "agent recover-work AGENT_ID --input FILE; Founder only. Supply a reason. Select one guarded work review, recheck, session repair, runtime reset, signed restart or inspection. A new review may consume provider credits. Inspect agent operation REQUEST_ID."
 			case "agent recheck":
 				usage = "agent recheck AGENT_ID --input FILE asks the worker to reevaluate an eligible operation. Founder only. Supply recovery_id and reason. Does not grant a retry, approval or process reset."
 			case "agent diagnose":

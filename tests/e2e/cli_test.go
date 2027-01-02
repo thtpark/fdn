@@ -552,83 +552,406 @@ func TestNativeMentionReplyUsesRecipientProviderAndModel(t *testing.T) {
 	}
 }
 
-func TestNativeCancellationAndCrashRecovery(t *testing.T) {
-	l := newLab(t, "codex")
-	task := l.approved(t, "slow")
-	agent := l.startAgent(t)
-	started := filepath.Join(l.workspace, "started")
-	waitFor(t, 12*time.Second, func() bool { _, err := os.Stat(started); return err == nil }, "owned provider process")
-	l.cli(t, l.founder, []string{"agent", "mode", l.worker.agent.ID, "--input", "-"}, domain.ModeRequest{Mode: "manual", Reason: "Founder requests bounded test maintenance"})
-	waitFor(t, 6*time.Second, func() bool {
-		current := l.task(t, task.ID)
-		return current.ActiveRun == nil && current.Status == domain.Paused
-	}, "manual mode cancellation and report")
-	current := l.task(t, task.ID)
-	if !current.UnsafeRetry || current.Failures != 0 {
-		t.Fatal("intentional stop should require side-effect review without consuming a failure retry")
+type startedProof struct {
+	ProviderPID int    `json:"provider_pid"`
+	RunnerPID   int    `json:"runner_pid"`
+	TaskID      string `json:"task_id"`
+	RunID       string `json:"run_id"`
+	AgentID     string `json:"agent_id"`
+	ConfigPath  string `json:"config_path"`
+	Provider    string `json:"provider"`
+}
+
+func processAlive(pid int) bool {
+	if pid <= 1 {
+		return false
 	}
-	agent.stop(t)
-	if err := os.Remove(started); err != nil {
-		t.Fatal(err)
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func killProcessTree(pid int) {
+	if pid <= 1 {
+		return
 	}
-	crashTask := l.approved(t, "crash")
-	l.cli(t, l.founder, []string{"agent", "mode", l.worker.agent.ID, "--input", "-"}, domain.ModeRequest{Mode: "ai", Reason: "Founder explicitly resumes worker"})
-	agent = l.startAgent(t)
-	waitFor(t, 12*time.Second, func() bool { _, err := os.Stat(started); return err == nil }, "crash fixture process")
-	pidBytes, err := os.ReadFile(started)
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
+func waitForProcessExit(t *testing.T, pid int, timeout time.Duration, description string) {
+	t.Helper()
+	waitFor(t, timeout, func() bool { return !processAlive(pid) }, description)
+}
+
+func verifySupervisedRunnerProcess(t *testing.T, runnerPID, supervisorPID int, configPath string) {
+	t.Helper()
+	output, err := exec.Command("ps", "-ww", "-o", "ppid=,args=", "-p", strconv.Itoa(runnerPID)).CombinedOutput()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("inspect supervised runner pid=%d failed: %v %s", runnerPID, err, string(output))
 	}
-	pid, err := strconv.Atoi(string(pidBytes))
+	line := strings.TrimSpace(string(output))
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		t.Fatalf("unexpected ps output for runner pid=%d: %q", runnerPID, line)
+	}
+	ppid, err := strconv.Atoi(fields[0])
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("invalid ppid in ps output %q: %v", line, err)
 	}
-	agent.crash(t)
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		t.Fatal(err)
+	cmdLine := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
+	if ppid != supervisorPID || !strings.Contains(cmdLine, "--supervised-runner") || !strings.Contains(cmdLine, configPath) {
+		t.Fatalf("fixture runner pid=%d did not match owned supervised runner (supervisor=%d config=%q): ps=%q", runnerPID, supervisorPID, configPath, line)
 	}
-	if err := process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		t.Fatal(err)
+}
+
+func (l *lab) waitForOwnedInvocation(t *testing.T, agent *child, taskID string) (startedProof, string) {
+	t.Helper()
+	proofPath := filepath.Join(l.workspace, "started.json")
+	var proof startedProof
+	var journalID string
+	waitFor(t, 20*time.Second, func() bool {
+		raw, err := os.ReadFile(proofPath)
+		if err != nil {
+			return false
+		}
+		var candidate startedProof
+		if err := json.Unmarshal(raw, &candidate); err != nil {
+			return false
+		}
+		if candidate.ProviderPID <= 1 || candidate.RunnerPID <= 1 || candidate.TaskID != taskID ||
+			candidate.AgentID != l.worker.agent.ID || candidate.RunID == "" || candidate.ConfigPath != l.worker.configFile {
+			return false
+		}
+		current := l.task(t, taskID)
+		if current.Status != domain.Running || current.ActiveRun == nil || current.ActiveRun.ID != candidate.RunID {
+			return false
+		}
+		state, err := local.Open(context.Background(), l.worker.config.StateDir)
+		if err != nil {
+			return false
+		}
+		journals, err := state.Journals(context.Background(), true)
+		_ = state.Close()
+		if err != nil {
+			return false
+		}
+		for _, journal := range journals {
+			if journal.TaskID == taskID && journal.RunID == candidate.RunID && journal.Kind == domain.ExecutionRun &&
+				journal.State == "invoking" && journal.PID == candidate.ProviderPID {
+				proof = candidate
+				journalID = journal.ID
+				return true
+			}
+		}
+		return false
+	}, "fixture-owned provider invocation and durable journal fence")
+	if proof.RunnerPID == agent.cmd.Process.Pid || proof.RunnerPID == proof.ProviderPID {
+		t.Fatalf("fixture proof did not distinguish supervisor=%d, runner=%d, provider=%d", agent.cmd.Process.Pid, proof.RunnerPID, proof.ProviderPID)
 	}
-	agent = l.startAgent(t)
-	time.Sleep(1200 * time.Millisecond)
-	current = l.task(t, crashTask.ID)
-	if current.ActiveRun == nil || current.Status != domain.Running {
-		t.Fatal("restart invented a replacement execution")
+	if proof.Provider != l.worker.config.Provider {
+		t.Fatalf("fixture proof provider mismatch: got=%q want=%q", proof.Provider, l.worker.config.Provider)
 	}
+	verifySupervisedRunnerProcess(t, proof.RunnerPID, agent.cmd.Process.Pid, l.worker.configFile)
+	return proof, journalID
+}
+
+func (l *lab) waitForDaemonStopped(t *testing.T) {
+	t.Helper()
+	waitFor(t, 12*time.Second, func() bool {
+		value := must[struct {
+			Running bool `json:"daemon_running"`
+		}](t, "agent-cli", []string{"--config", l.worker.configFile, "service", "status"}, nil)
+		return !value.Running
+	}, "native daemon stop")
+}
+
+func (l *lab) workerMode(t *testing.T) string {
+	t.Helper()
+	mode := must[map[string]string](t, "agent-cli", []string{"--config", l.worker.configFile, "mode", "show"}, nil)
+	return mode["mode"]
+}
+
+func (l *lab) taskRuns(t *testing.T, taskID string) []domain.Run {
+	t.Helper()
+	return must[[]domain.Run](t, "agent-cli", []string{"--config", l.worker.configFile, "task", "runs", taskID}, nil)
+}
+
+func (l *lab) readJournal(t *testing.T, id string) local.Journal {
+	t.Helper()
 	state, err := local.Open(context.Background(), l.worker.config.StateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	journals, err := state.Journals(context.Background(), true)
+	defer state.Close()
+	journal, err := state.Journal(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.Close()
-	var interrupted string
-	for _, journal := range journals {
-		if journal.TaskID == crashTask.ID && journal.State == "invoking" {
-			interrupted = journal.ID
-		}
+	return journal
+}
+
+func countFileLines(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("expected file %s: %v", path, err)
 	}
-	if interrupted == "" {
-		t.Fatal("durable invocation fence missing")
+	return strings.Count(string(data), "\n")
+}
+
+func assertFileAbsent(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected %s to be absent, stat err=%v", path, err)
 	}
-	args := []string{"--config", l.worker.configFile, "work", "recover", "--journal", interrupted, "--acknowledge-stopped"}
-	waitFor(t, 5*time.Second, func() bool {
-		envelope, code, _ := run(t, "agent-cli", args, nil)
-		if code == 5 {
-			return false
+}
+
+func TestNativeCancellationAndCrashRecovery(t *testing.T) {
+	t.Run("manual-mode-cancellation", func(t *testing.T) {
+		l := newLab(t, "codex")
+		task := l.approved(t, "slow")
+		agent := l.startAgent(t)
+		proof, journalID := l.waitForOwnedInvocation(t, agent, task.ID)
+		t.Cleanup(func() { killProcessTree(proof.ProviderPID) })
+
+		l.cli(t, l.founder, []string{"agent", "mode", l.worker.agent.ID, "--input", "-"}, domain.ModeRequest{Mode: "manual", Reason: "Founder requests bounded test maintenance"})
+		waitFor(t, 10*time.Second, func() bool {
+			current := l.task(t, task.ID)
+			return current.ActiveRun == nil && current.Status == domain.Paused
+		}, "manual mode cancellation and report")
+		waitForProcessExit(t, proof.ProviderPID, 10*time.Second, "cancelled provider process exit")
+
+		current := l.task(t, task.ID)
+		if !current.UnsafeRetry || current.Failures != 0 || current.Attempts != 1 || current.RetryPolicy.MaxRetries != 1 ||
+			current.RecoveryAttempts != 0 || current.LastRunID != proof.RunID {
+			t.Fatalf("intentional stop should retain retry fence without consuming a failure retry: %+v", current)
 		}
-		if code != 0 || !envelope.OK {
-			t.Fatal("explicit stopped-process recovery failed", envelope.Error)
+		if mode := l.workerMode(t); mode != "manual" {
+			t.Fatalf("worker mode changed unexpectedly: got=%q want=manual", mode)
 		}
-		return true
-	}, "exact crash recovery")
-	current = l.task(t, crashTask.ID)
-	if current.ActiveRun != nil || !current.UnsafeRetry || current.Status != domain.Paused {
-		t.Fatal("unsafe crash retry was not fenced")
-	}
-	agent.stop(t)
+		runs := l.taskRuns(t, task.ID)
+		if len(runs) != 1 || runs[0].ID != proof.RunID || runs[0].Kind != domain.ExecutionRun || runs[0].State != "stopped" || runs[0].Attempt != 1 {
+			t.Fatalf("unexpected runs after manual cancellation: %+v", runs)
+		}
+		journal := l.readJournal(t, journalID)
+		if journal.State != "done" || journal.RunID != proof.RunID || journal.PID != proof.ProviderPID {
+			t.Fatalf("original journal was not retained after manual cancellation: %+v", journal)
+		}
+		if got := countFileLines(t, filepath.Join(l.workspace, "invocations.count")); got != 1 {
+			t.Fatalf("unexpected execution invocation count: got=%d want=1", got)
+		}
+		assertFileAbsent(t, filepath.Join(l.workspace, "recovery.count"))
+		assertFileAbsent(t, filepath.Join(l.workspace, "result.txt"))
+		agent.stop(t)
+	})
+
+	t.Run("supervisor-loss", func(t *testing.T) {
+		l := newLab(t, "codex")
+		task := l.approved(t, "crash")
+		agent := l.startAgent(t)
+		proof, journalID := l.waitForOwnedInvocation(t, agent, task.ID)
+		t.Cleanup(func() {
+			killProcessTree(proof.ProviderPID)
+			_ = syscall.Kill(proof.RunnerPID, syscall.SIGKILL)
+		})
+
+		// Kill only the supervisor; parent-socket EOF must trigger bounded cancellation
+		// of the owned runner and provider without losing the original run or journal.
+		agent.crash(t)
+		waitForProcessExit(t, proof.ProviderPID, 12*time.Second, "provider exit after supervisor loss")
+		waitForProcessExit(t, proof.RunnerPID, 12*time.Second, "runner exit after supervisor loss")
+		l.waitForDaemonStopped(t)
+
+		waitFor(t, 10*time.Second, func() bool {
+			current := l.task(t, task.ID)
+			return current.ActiveRun == nil && current.Status == domain.Paused
+		}, "stopped run settlement after supervisor loss")
+
+		current := l.task(t, task.ID)
+		if !current.UnsafeRetry || current.Failures != 0 || current.Attempts != 1 || current.RetryPolicy.MaxRetries != 1 ||
+			current.RecoveryAttempts != 0 || current.RetryApproval != nil || current.LastRunID != proof.RunID {
+			t.Fatalf("supervisor loss broke retry fence or run accounting: %+v", current)
+		}
+		if mode := l.workerMode(t); mode != "ai" {
+			t.Fatalf("supervisor loss unexpectedly changed worker mode: got=%q want=ai", mode)
+		}
+		runs := l.taskRuns(t, task.ID)
+		if len(runs) != 1 || runs[0].ID != proof.RunID || runs[0].Kind != domain.ExecutionRun || runs[0].State != "stopped" || runs[0].Attempt != 1 {
+			t.Fatalf("original stopped run missing after supervisor loss: %+v", runs)
+		}
+		journal := l.readJournal(t, journalID)
+		if journal.State != "done" || journal.RunID != proof.RunID || journal.PID != proof.ProviderPID || journal.TaskID != task.ID {
+			t.Fatalf("original journal missing or altered after supervisor loss: %+v", journal)
+		}
+		if got := countFileLines(t, filepath.Join(l.workspace, "invocations.count")); got != 1 {
+			t.Fatalf("execution invocation count changed after supervisor loss: got=%d want=1", got)
+		}
+		assertFileAbsent(t, filepath.Join(l.workspace, "recovery.count"))
+
+		// Restarting native supervision admits at most one bounded read-only recovery inspection
+		// and must never duplicate the original execution or clear the retry/mode fences.
+		restarted := l.startAgent(t)
+		waitFor(t, 25*time.Second, func() bool {
+			c := l.task(t, task.ID)
+			return c.RecoveryAttempts == 1 && c.ActiveRun == nil && c.Status == domain.Paused
+		}, "bounded post-restart recovery inspection")
+		time.Sleep(1200 * time.Millisecond)
+		restarted.stop(t)
+
+		current = l.task(t, task.ID)
+		if current.Status != domain.Paused || current.ActiveRun != nil || !current.UnsafeRetry ||
+			current.Attempts != 1 || current.Failures != 0 || current.RecoveryAttempts != 1 ||
+			current.RetryPolicy.MaxRetries != 1 || current.RetryApproval != nil || current.LastRunID != proof.RunID {
+			t.Fatalf("restart after supervisor loss altered task fences or accounting: %+v", current)
+		}
+		if mode := l.workerMode(t); mode != "ai" {
+			t.Fatalf("restart after supervisor loss changed worker mode: got=%q want=ai", mode)
+		}
+		runs = l.taskRuns(t, task.ID)
+		if len(runs) != 2 {
+			t.Fatalf("expected original execution run plus one bounded recovery run, got %+v", runs)
+		}
+		var sawExecution, sawRecovery bool
+		for _, run := range runs {
+			if run.ID == proof.RunID && run.Kind == domain.ExecutionRun && run.State == "stopped" && run.Attempt == 1 {
+				sawExecution = true
+			}
+			if run.Kind == domain.RecoveryRun && run.SourceRunID == proof.RunID && run.State == "paused" && run.Attempt == 1 {
+				sawRecovery = true
+			}
+		}
+		if !sawExecution || !sawRecovery {
+			t.Fatalf("runs after supervisor-loss restart did not retain original execution and single paused recovery: %+v", runs)
+		}
+		journal = l.readJournal(t, journalID)
+		if journal.State != "done" || journal.RunID != proof.RunID || journal.PID != proof.ProviderPID {
+			t.Fatalf("original journal lost after supervisor-loss restart: %+v", journal)
+		}
+		if got := countFileLines(t, filepath.Join(l.workspace, "invocations.count")); got != 1 {
+			t.Fatalf("restart after supervisor loss duplicated execution: got=%d want=1", got)
+		}
+		if got := countFileLines(t, filepath.Join(l.workspace, "recovery.count")); got != 1 {
+			t.Fatalf("restart after supervisor loss repeated recovery inspection: got=%d want=1", got)
+		}
+		assertFileAbsent(t, filepath.Join(l.workspace, "result.txt"))
+	})
+
+	t.Run("abrupt-runner-crash", func(t *testing.T) {
+		l := newLab(t, "codex")
+		task := l.approved(t, "crash")
+		agent := l.startAgent(t)
+		proof, journalID := l.waitForOwnedInvocation(t, agent, task.ID)
+		t.Cleanup(func() {
+			killProcessTree(proof.ProviderPID)
+			_ = syscall.Kill(proof.RunnerPID, syscall.SIGKILL)
+		})
+
+		// Abruptly kill the exact fixture-identified supervised runner, not the supervisor.
+		if err := syscall.Kill(proof.RunnerPID, syscall.SIGKILL); err != nil {
+			t.Fatalf("kill owned runner pid=%d failed: %v", proof.RunnerPID, err)
+		}
+		select {
+		case exitErr := <-agent.done:
+			agent.stopped = true
+			if exitErr == nil {
+				t.Fatal("supervisor exited cleanly despite abrupt runner crash")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("supervisor did not exit after abrupt runner crash")
+		}
+		waitForProcessExit(t, proof.RunnerPID, 5*time.Second, "abruptly killed runner exit")
+		if !processAlive(proof.ProviderPID) {
+			t.Fatalf("owned provider pid=%d unexpectedly exited before explicit operator termination", proof.ProviderPID)
+		}
+		killProcessTree(proof.ProviderPID)
+		waitForProcessExit(t, proof.ProviderPID, 10*time.Second, "explicitly terminated provider process exit")
+		l.waitForDaemonStopped(t)
+
+		// Before restart, original run and invoking journal fence must remain intact.
+		current := l.task(t, task.ID)
+		if current.Status != domain.Running || current.ActiveRun == nil || current.ActiveRun.ID != proof.RunID ||
+			current.Attempts != 1 || current.Failures != 0 || current.RecoveryAttempts != 0 || current.UnsafeRetry {
+			t.Fatalf("abrupt runner crash did not preserve active original run before restart: %+v", current)
+		}
+		journal := l.readJournal(t, journalID)
+		if journal.State != "invoking" || journal.RunID != proof.RunID || journal.PID != proof.ProviderPID {
+			t.Fatalf("durable invoking journal fence missing before restart: %+v", journal)
+		}
+
+		// Restarting native supervision must observe invocation-uncertain and never start a replacement run.
+		restarted := l.startAgent(t)
+		waitFor(t, 12*time.Second, func() bool {
+			status := must[struct {
+				Work work.Status `json:"work"`
+			}](t, "agent-cli", []string{"--config", l.worker.configFile, "work", "status"}, nil)
+			return status.Work.Health != nil && status.Work.Health.Blocker == "invocation-uncertain"
+		}, "invocation-uncertain fence after restart")
+		time.Sleep(1200 * time.Millisecond)
+
+		current = l.task(t, task.ID)
+		if current.Status != domain.Running || current.ActiveRun == nil || current.ActiveRun.ID != proof.RunID ||
+			current.Attempts != 1 || current.Failures != 0 || current.RecoveryAttempts != 0 {
+			t.Fatalf("restart cleared or replaced original run across abrupt runner crash: %+v", current)
+		}
+		runs := l.taskRuns(t, task.ID)
+		if len(runs) != 1 || runs[0].ID != proof.RunID || runs[0].Kind != domain.ExecutionRun || runs[0].State != "running" || runs[0].Attempt != 1 {
+			t.Fatalf("unexpected runs before explicit stopped-process recovery: %+v", runs)
+		}
+		journal = l.readJournal(t, journalID)
+		if journal.State != "invoking" || journal.RunID != proof.RunID || journal.PID != proof.ProviderPID {
+			t.Fatalf("durable invoking journal fence changed across restart: %+v", journal)
+		}
+		if mode := l.workerMode(t); mode != "ai" {
+			t.Fatalf("worker mode changed across abrupt runner crash restart: got=%q want=ai", mode)
+		}
+		if got := countFileLines(t, filepath.Join(l.workspace, "invocations.count")); got != 1 {
+			t.Fatalf("restart duplicated execution before explicit recovery: got=%d want=1", got)
+		}
+		assertFileAbsent(t, filepath.Join(l.workspace, "recovery.count"))
+
+		// Recovery without explicit stopped-process acknowledgement must fail closed.
+		unacked, unackedCode, _ := run(t, "agent-cli", []string{"--config", l.worker.configFile, "work", "recover", "--journal", journalID}, nil)
+		if unackedCode == 0 || unacked.OK {
+			t.Fatal("work recover succeeded without explicit --acknowledge-stopped")
+		}
+
+		// Explicit stopped-process recovery settles the original run and fences unsafe retries.
+		recoverArgs := []string{"--config", l.worker.configFile, "work", "recover", "--journal", journalID, "--acknowledge-stopped"}
+		waitFor(t, 8*time.Second, func() bool {
+			envelope, code, _ := run(t, "agent-cli", recoverArgs, nil)
+			if code == 5 {
+				return false
+			}
+			if code != 0 || !envelope.OK {
+				t.Fatalf("explicit stopped-process recovery failed: code=%d error=%v", code, envelope.Error)
+			}
+			return true
+		}, "exact stopped-process crash recovery")
+
+		time.Sleep(1200 * time.Millisecond)
+		restarted.stop(t)
+
+		current = l.task(t, task.ID)
+		if current.Status != domain.Paused || current.ActiveRun != nil || !current.UnsafeRetry ||
+			current.Attempts != 1 || current.Failures != 1 || current.RetryPolicy.MaxRetries != 1 ||
+			current.RecoveryAttempts != 0 || current.RetryApproval != nil || current.LastRunID != proof.RunID {
+			t.Fatalf("explicit crash recovery did not preserve retry fence and accounting: %+v", current)
+		}
+		if mode := l.workerMode(t); mode != "ai" {
+			t.Fatalf("explicit crash recovery altered worker mode: got=%q want=ai", mode)
+		}
+		runs = l.taskRuns(t, task.ID)
+		if len(runs) != 1 || runs[0].ID != proof.RunID || runs[0].Kind != domain.ExecutionRun || runs[0].State != "interrupted" || runs[0].Attempt != 1 {
+			t.Fatalf("original run was not retained as interrupted after explicit recovery: %+v", runs)
+		}
+		journal = l.readJournal(t, journalID)
+		if journal.State != "done" || journal.RunID != proof.RunID || journal.PID != proof.ProviderPID || journal.TaskID != task.ID {
+			t.Fatalf("original journal was not retained as done after explicit recovery: %+v", journal)
+		}
+		if got := countFileLines(t, filepath.Join(l.workspace, "invocations.count")); got != 1 {
+			t.Fatalf("unexpected execution count after explicit crash recovery: got=%d want=1", got)
+		}
+		assertFileAbsent(t, filepath.Join(l.workspace, "recovery.count"))
+		assertFileAbsent(t, filepath.Join(l.workspace, "result.txt"))
+	})
 }

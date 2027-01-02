@@ -30,7 +30,11 @@ var profileV1 = strings.Fields(`
 // Recovery operations are optional. Never add them to an existing named profile.
 const RecoveryOffer = "query.agents.by_id.recovery.v1,command.agents.by_id.recovery.v1,command.agents.by_id.recheck.v1"
 
-var recoveryOps = strings.Split(RecoveryOffer, ",")
+// Separate opt-in. An older worker can report observations without ever
+// accepting a Founder request for a fresh review.
+const RecoverWorkOffer = "command.agents.by_id.recover-work.v1,command.agents.by_id.recovery-status.v1"
+
+var recoveryOps = strings.Split(RecoveryOffer+","+RecoverWorkOffer, ",")
 
 func Supports(base string) bool {
 	return slices.Contains(profileV1, base) || slices.Contains(recoveryOps, base+".v1")

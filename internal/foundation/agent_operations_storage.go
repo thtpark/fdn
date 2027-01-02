@@ -3,10 +3,45 @@ package foundation
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
+
+const agentOperationModePrefix = "agent-operation-mode:"
+
+type agentOperationModeFence struct {
+	TargetID      string `json:"target_id"`
+	ModeRevision  int64  `json:"mode_revision"`
+	PauseRevision int64  `json:"pause_revision"`
+}
+
+func readAgentOperationMode(ctx context.Context, q queryer, id string) (agentOperationModeFence, bool, error) {
+	var raw string
+	if err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", agentOperationModePrefix+id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return agentOperationModeFence{}, false, nil
+		}
+		return agentOperationModeFence{}, false, err
+	}
+	var fence agentOperationModeFence
+	if err := json.Unmarshal([]byte(raw), &fence); err != nil {
+		return agentOperationModeFence{}, false, err
+	}
+	return fence, true, nil
+}
+
+func saveAgentOperationMode(ctx context.Context, tx *sql.Tx, id string, fence agentOperationModeFence) error {
+	raw, err := json.Marshal(fence)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+		agentOperationModePrefix+id, string(raw))
+	return err
+}
 
 func agentOperationFromMessage(message domain.Message) (domain.AgentOperation, error) {
 	if message.Kind != "agent-operation" || message.AgentOperation == nil {
@@ -64,6 +99,27 @@ func agentOperationParties(ctx context.Context, q queryer, operation domain.Agen
 		return target, false, err
 	}
 	targetGeneration, targetActive, err := agentOperationIdentity(ctx, q, target)
+	if err == nil && !domain.AgentOperationTerminal(operation.State) && (operation.Kind == "work-recovery" || operation.Kind == "idle-reset") {
+		if !targetActive || target.Founder || target.Mode != "ai" || target.ModeChangedAt > operation.CreatedAt ||
+			(operation.Kind == "idle-reset" && operation.ExpectedFence != domain.IdleResetFence(target)) {
+			return target, false, nil
+		}
+		fence, found, err := readAgentOperationMode(ctx, q, operation.ID)
+		if err != nil {
+			return target, false, err
+		}
+		auth, err := readAgentModeAuthority(ctx, q, target.ID)
+		if err != nil {
+			return target, false, err
+		}
+		if !found || fence.TargetID != target.ID || fence.ModeRevision != auth.ModeRevision || fence.PauseRevision != auth.PauseRevision {
+			return target, false, nil
+		}
+		record, err := readRecovery(ctx, q, target)
+		if err != nil || !record.matchesAIAuthority(target, auth) {
+			return target, false, err
+		}
+	}
 	return target, err == nil && requesterActive && requester.Founder && targetActive && requesterGeneration == operation.RequesterGeneration && targetGeneration == operation.TargetGeneration, err
 }
 

@@ -29,6 +29,20 @@ func (s *State) Journal(ctx context.Context, id string) (Journal, error) {
 // The response fence must survive together with its retained journal; neither a
 // restart nor a lost recovery response may silently authorize another model call.
 func (s *State) SaveTextResponse(ctx context.Context, journal Journal, actionHash string, block any) error {
+	return s.saveTextResponse(ctx, journal, actionHash, block, nil)
+}
+
+// CommitReviewedText makes the exact work fence transition inseparable from
+// the durable control receipt. No fresh review is granted by redelivery.
+func (s *State) CommitReviewedText(ctx context.Context, journal Journal, block any, receipt AgentOperationReceipt) error {
+	if journal.State != "abandoned" || receipt.Version != domain.AgentOperationVersion || !domain.ValidOperation(receipt.OperationID) || !domain.ValidHash(receipt.RequestHash) ||
+		receipt.DeliveryState != "pending" || receipt.Report.State != "recovered" || receipt.Report.Result == nil || receipt.Report.Result.Code != "review-authorized" {
+		return domain.Fail(domain.Invalid, "a retained authorization receipt is required")
+	}
+	return s.saveTextResponse(ctx, journal, journal.TextActionHash, block, &receipt)
+}
+
+func (s *State) saveTextResponse(ctx context.Context, journal Journal, actionHash string, block any, receipt *AgentOperationReceipt) error {
 	if !domain.ValidOperation(journal.ID) || !domain.ValidHash(actionHash) || journal.TextActionHash != actionHash ||
 		(journal.State != "reply-rejected" && journal.State != "text-failed" && journal.State != "abandoned") || domain.CodingRun(journal.Kind) || journal.RunID != "" || journal.Claim != nil || journal.Report != nil {
 		return domain.Fail(domain.Invalid, "text response requires an exact non-execution journal and action fence")
@@ -52,6 +66,24 @@ func (s *State) SaveTextResponse(ctx context.Context, journal Journal, actionHas
 		return err
 	}
 	defer tx.Rollback()
+	if receipt != nil {
+		data, err := json.Marshal(receipt)
+		if err != nil {
+			return err
+		}
+		prefix := "proposal:" + journal.ID
+		result, err := tx.ExecContext(ctx, `INSERT INTO kv(key,value) SELECT ?,?
+          WHERE EXISTS (SELECT 1 FROM journals WHERE id=? AND state='reply-rejected' AND json_extract(data,'$.text_action_hash')=?)
+          AND EXISTS (SELECT 1 FROM kv WHERE key=? AND json_extract(value,'$.journal_id')=? AND json_extract(value,'$.state')='blocked')
+          AND NOT EXISTS(SELECT 1 FROM kv WHERE (key >= ? AND key < ?) OR key=?)`,
+			AgentOperationResultKey(receipt.OperationID), data, journal.ID, actionHash, "text-response:"+actionHash, journal.ID, prefix+".", prefix+"/", "preferred-model-catalog:"+journal.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return errors.Join(err, domain.Fail(domain.Conflict, "the retained decision or its write evidence changed"))
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "text-response:"+actionHash, blockData); err != nil {
 		return err
 	}

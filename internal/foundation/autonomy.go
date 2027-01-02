@@ -3,9 +3,26 @@ package foundation
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
+
+type agentModeAuthority struct {
+	ModeRevision  int64 `json:"mode_revision"`
+	PauseRevision int64 `json:"pause_revision"`
+}
+
+func readAgentModeAuthority(ctx context.Context, q queryer, id string) (agentModeAuthority, error) {
+	var auth agentModeAuthority
+	if err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", "mode-revision:"+id).Scan(&auth.ModeRevision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return auth, err
+	}
+	if err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", "pause-revision:"+id).Scan(&auth.PauseRevision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return auth, err
+	}
+	return auth, nil
+}
 
 func (s *Store) Agent(ctx context.Context, actor, id string) (domain.Agent, error) {
 	if _, err := s.actor(ctx, s.db, actor); err != nil {

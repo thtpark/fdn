@@ -162,7 +162,7 @@ func requireArgs(args []string, count int) error {
 
 func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, recovery, recheck, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
+		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, recovery, recheck, recover-work, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
 	}
 	if args[0] == "usage" {
 		if err := requireArgs(args, 2); err != nil {
@@ -336,7 +336,7 @@ func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (an
 		}
 		return a.writeAgentOperation(ctx, r, api.Path("agents", id, "repairs"), req)
 	}
-	if args[0] == "reset" || args[0] == "restart" {
+	if args[0] == "reset" || args[0] == "restart" || args[0] == "recover-work" {
 		id, tail, err := idArgs(args[1:])
 		if err != nil {
 			return nil, err
@@ -350,6 +350,15 @@ func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (an
 		}
 		if err := domain.ValidateAgentResetRequest(req); err != nil {
 			return nil, err
+		}
+		if args[0] == "recover-work" {
+			supported, err := r.client.RecoverWorkSupported(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if !supported {
+				return nil, domain.Fail(domain.Prerequisite, "update Foundation to support per-agent work recovery")
+			}
 		}
 		return a.writeAgentOperation(ctx, r, api.Path("agents", id, args[0]), req)
 	}

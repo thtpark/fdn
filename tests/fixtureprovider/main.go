@@ -16,10 +16,51 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/provider"
 	"github.com/thtpark/fdn/internal/work"
 	"github.com/thtpark/fdn/tests/scenario"
 )
+
+type startedProof struct {
+	ProviderPID int    `json:"provider_pid"`
+	RunnerPID   int    `json:"runner_pid"`
+	TaskID      string `json:"task_id"`
+	RunID       string `json:"run_id"`
+	AgentID     string `json:"agent_id"`
+	ConfigPath  string `json:"config_path"`
+	Provider    string `json:"provider"`
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".fixture-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
 
 func main() {
 	args := os.Args[1:]
@@ -196,7 +237,18 @@ func main() {
 		_, err = fmt.Fprintln(count, name)
 		check(err)
 		check(count.Close())
-		check(os.WriteFile("started", []byte(strconv.Itoa(os.Getpid())), 0600))
+		proofData, err := json.Marshal(startedProof{
+			ProviderPID: os.Getpid(),
+			RunnerPID:   os.Getppid(),
+			TaskID:      launch.Task.ID,
+			RunID:       os.Getenv("FDN_WORK_RUN"),
+			AgentID:     launch.AgentID,
+			ConfigPath:  os.Getenv(config.WorkerConfigEnvironment),
+			Provider:    name,
+		})
+		check(err)
+		check(writeFileAtomic("started.json", proofData))
+		check(writeFileAtomic("started", []byte(strconv.Itoa(os.Getpid()))))
 		if launch.Task.Title == "recoverable-stopped" {
 			archive, err := zip.OpenReader("source.zip")
 			check(err)

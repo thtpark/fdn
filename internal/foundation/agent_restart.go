@@ -41,69 +41,75 @@ func saveAgentRestart(ctx context.Context, tx *sql.Tx, id string, record agentRe
 
 func (s *Store) RequestAgentRestart(ctx context.Context, actor, targetID string, request domain.AgentRestartRequest, sign func(domain.AgentRestartPermit) (string, error)) (domain.AgentOperation, error) {
 	operation, err := mutate(ctx, s, actor, "agent-operation.native-restart:"+targetID, request.Command, request, func(tx *sql.Tx, founder domain.Agent) (domain.AgentOperation, error) {
-		if !founder.Founder {
-			return domain.AgentOperation{}, domain.Fail(domain.Denied, "only Founder may restart native agent services")
-		}
-		if err := domain.ValidateDiagnosticRefreshRequest(request); err != nil {
-			return domain.AgentOperation{}, err
-		}
-		target, err := activeIdentitySubject(ctx, tx, targetID)
-		if err != nil {
-			return domain.AgentOperation{}, err
-		}
-		identity, err := get[domain.AgentIdentity](ctx, tx, "agent_identities", target.ID)
-		if err != nil || identity.State != "active" {
-			return domain.AgentOperation{}, errors.Join(err, domain.Fail(domain.Denied, "native restart requires the original active computer binding"))
-		}
-		var pending int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE recipient_id=? AND state='pending'
-AND json_extract(data,'$.agent_operation.kind')='native-restart'
-AND json_extract(data,'$.agent_operation.expires_at')>?`, target.ID, s.timestamp()).Scan(&pending); err != nil {
-			return domain.AgentOperation{}, err
-		}
-		if pending != 0 {
-			return domain.AgentOperation{}, domain.Fail(domain.Conflict, "the original native restart is still pending; inspect its exact operation")
-		}
-		binding := founder.ID
-		if certificate, ok := ctx.Value(identityFenceKey{}).(domain.CertificateIdentity); ok {
-			binding = certificate.BindingID()
-		}
-		issuer, err := get[domain.AgentIdentity](ctx, tx, "agent_identities", binding)
-		if err != nil {
-			return domain.AgentOperation{}, err
-		}
-		if issuer.AgentID != founder.ID || issuer.State != "active" {
-			return domain.AgentOperation{}, domain.Fail(domain.Denied, "native restart requires the exact current Founder device")
-		}
-		prior := target.Mode
-		if prior == "ai" {
-			target, err = s.setAgentMode(ctx, tx, target, founder.ID, "manual", "Temporary pause for the exact Founder native restart")
-			if err != nil {
-				return domain.AgentOperation{}, err
-			}
-		}
-		operation, err := s.createAgentOperation(ctx, tx, founder, target.ID, "native-restart", request.Reason, "", "")
-		if err != nil {
-			return domain.AgentOperation{}, err
-		}
-		instance, err := identityInstance(ctx, tx)
-		if err != nil {
-			return domain.AgentOperation{}, err
-		}
-		permit := domain.AgentRestartPermit{ID: operation.ID, InstanceID: instance, RequesterID: founder.ID,
-			RequesterBindingID: binding, RequesterGeneration: issuer.Generation, TargetID: target.ID,
-			TargetGeneration: identity.Generation, ModeRevision: target.Revision, Reason: request.Reason,
-			CreatedAt: operation.CreatedAt, ExpiresAt: operation.ExpiresAt}
-		if err := upgrade.ValidateRestartPermit(permit); err != nil {
-			return domain.AgentOperation{}, err
-		}
-		permit.Signature, err = sign(permit)
-		if err != nil {
-			return domain.AgentOperation{}, err
-		}
-		return operation, saveAgentRestart(ctx, tx, operation.ID, agentRestartRecord{Permit: permit, PriorMode: prior})
+		return s.queueNativeRestart(ctx, tx, founder, targetID, request, sign)
 	})
 	return s.agentOperationResponse(ctx, actor, operation, err, false)
+}
+
+// The policy and the existing signed permit are created in one transaction.
+// A repeated Recover Agent request must never choose a second action.
+func (s *Store) queueNativeRestart(ctx context.Context, tx *sql.Tx, founder domain.Agent, targetID string, request domain.AgentRestartRequest, sign func(domain.AgentRestartPermit) (string, error)) (domain.AgentOperation, error) {
+	if !founder.Founder {
+		return domain.AgentOperation{}, domain.Fail(domain.Denied, "only Founder may restart native agent services")
+	}
+	if err := domain.ValidateDiagnosticRefreshRequest(request); err != nil {
+		return domain.AgentOperation{}, err
+	}
+	target, err := activeIdentitySubject(ctx, tx, targetID)
+	if err != nil {
+		return domain.AgentOperation{}, err
+	}
+	identity, err := get[domain.AgentIdentity](ctx, tx, "agent_identities", target.ID)
+	if err != nil || identity.State != "active" {
+		return domain.AgentOperation{}, errors.Join(err, domain.Fail(domain.Denied, "native restart requires the original active computer binding"))
+	}
+	var pending int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE recipient_id=? AND state='pending'
+AND json_extract(data,'$.agent_operation.kind')='native-restart'
+AND json_extract(data,'$.agent_operation.expires_at')>?`, target.ID, s.timestamp()).Scan(&pending); err != nil {
+		return domain.AgentOperation{}, err
+	}
+	if pending != 0 {
+		return domain.AgentOperation{}, domain.Fail(domain.Conflict, "the original native restart is still pending; inspect its exact operation")
+	}
+	binding := founder.ID
+	if certificate, ok := ctx.Value(identityFenceKey{}).(domain.CertificateIdentity); ok {
+		binding = certificate.BindingID()
+	}
+	issuer, err := get[domain.AgentIdentity](ctx, tx, "agent_identities", binding)
+	if err != nil {
+		return domain.AgentOperation{}, err
+	}
+	if issuer.AgentID != founder.ID || issuer.State != "active" {
+		return domain.AgentOperation{}, domain.Fail(domain.Denied, "native restart requires the exact current Founder device")
+	}
+	prior := target.Mode
+	if prior == "ai" {
+		target, err = s.setAgentMode(ctx, tx, target, founder.ID, "manual", "Temporary pause for the exact Founder native restart")
+		if err != nil {
+			return domain.AgentOperation{}, err
+		}
+	}
+	operation, err := s.createAgentOperation(ctx, tx, founder, target.ID, "native-restart", request.Reason, "", "")
+	if err != nil {
+		return domain.AgentOperation{}, err
+	}
+	instance, err := identityInstance(ctx, tx)
+	if err != nil {
+		return domain.AgentOperation{}, err
+	}
+	permit := domain.AgentRestartPermit{ID: operation.ID, InstanceID: instance, RequesterID: founder.ID,
+		RequesterBindingID: binding, RequesterGeneration: issuer.Generation, TargetID: target.ID,
+		TargetGeneration: identity.Generation, ModeRevision: target.Revision, Reason: request.Reason,
+		CreatedAt: operation.CreatedAt, ExpiresAt: operation.ExpiresAt}
+	if err := upgrade.ValidateRestartPermit(permit); err != nil {
+		return domain.AgentOperation{}, err
+	}
+	permit.Signature, err = sign(permit)
+	if err != nil {
+		return domain.AgentOperation{}, err
+	}
+	return operation, saveAgentRestart(ctx, tx, operation.ID, agentRestartRecord{Permit: permit, PriorMode: prior})
 }
 
 func agentRestartCurrent(ctx context.Context, q queryer, record agentRestartRecord) (domain.Agent, error) {

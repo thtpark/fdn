@@ -41,6 +41,7 @@ type TextResponseBlock struct {
 	Basis             string `json:"basis,omitempty"`
 	Subject           string `json:"subject,omitempty"`
 	PriorFailures     int    `json:"prior_failures,omitempty"`
+	SingleReview      bool   `json:"single_review,omitempty"`
 }
 
 func phaseOutcomes(phase string) []string {
@@ -297,6 +298,13 @@ func (e *Engine) checkTextResponseFence(ctx context.Context, c config.Worker, ca
 		return "", domain.Fail(domain.Prerequisite, "unsupported retained text-response fence; preserve state for an authorized operator")
 	}
 	if block.State == "retry-authorized" {
+		if block.SingleReview {
+			if block.Attempts != maxTextAttempts || block.Failure != "reply-rejected" {
+				return "", domain.Fail(domain.Prerequisite, "invalid single review authorization")
+			}
+			// Supply the correction guidance and forbid fallback invocations.
+			candidate.CorrectionAttempt = block.Attempts
+		}
 		return block.AutoRecoveredBy, nil
 	}
 	if block.State == "resolved" {

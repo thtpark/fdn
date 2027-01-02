@@ -78,7 +78,7 @@ func operationName(pattern string) string {
 	// Extensions have their own versioned operations. A peer with a different
 	// extension rejects the operation before parsing its payload.
 	switch pattern {
-	case "GET /v1/agents/{id}/recovery", "POST /v1/agents/{id}/recovery", "POST /v1/agents/{id}/recheck":
+	case "POST /v1/agents/{id}/recover-work", "POST /v1/agents/{id}/recovery-status", "GET /v1/agents/{id}/recovery", "POST /v1/agents/{id}/recovery", "POST /v1/agents/{id}/recheck":
 		return name + ".v1"
 	case "GET /v1/projects", "GET /v1/projects/{id}", "POST /v1/projects", "POST /v1/projects/{id}/change",
 		"POST /v1/project-creation-grants", "POST /v1/projects/{id}/delegates",
@@ -163,6 +163,13 @@ func operationQueries(pattern string) map[string]bool {
 	return allowed
 }
 
+func operationFieldLimits(pattern string) message.FieldLimits {
+	if pattern == "POST /v1/agents/{id}/recovery" {
+		return message.FieldLimits{"Go_OperationRecoveryReport": 3}
+	}
+	return nil
+}
+
 func encodeOperationInput[Q any](input any) ([]byte, error) {
 	if input == nil {
 		var zero Q
@@ -236,7 +243,8 @@ func registerCommand[Q any, R any](s *Server, pattern string, call func(*operati
 	spec := &messageOperation{name: operationName(pattern), method: "POST", pattern: pattern,
 		encode: encodeOperationInput[Q], resultJSON: operationResultJSON[R],
 		fromJSON:  operationResultFromJSON[R],
-		inputType: reflect.TypeFor[Q](), queryAllowed: operationQueries(pattern)}
+		inputType: reflect.TypeFor[Q](), queryAllowed: operationQueries(pattern),
+		fieldLimits: operationFieldLimits(pattern)}
 	spec.handle = func(r *operationRequest, actor domain.Agent, data []byte) ([]byte, error) {
 		if len(data) > domain.MaxBody {
 			return nil, domain.Fail(domain.Invalid, "command exceeds its input limit")

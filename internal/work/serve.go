@@ -14,6 +14,7 @@ import (
 	"github.com/thtpark/fdn/internal/local"
 	"github.com/thtpark/fdn/internal/provider"
 	"github.com/thtpark/fdn/internal/secure"
+	"github.com/thtpark/fdn/internal/watchdog"
 )
 
 type SessionRunner interface{ Run(context.Context) error }
@@ -98,7 +99,10 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 	defer timer.Stop()
 	var timerC <-chan time.Time
 	lastUpdate := time.Time{}
+	pulses, stopPulses := watchdog.Heartbeats(ctx)
+	defer stopPulses()
 	for {
+		watchdog.Pulse(ctx, true)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -117,6 +121,7 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 					lastUpdate = e.Now()
 					updater := *manager
 					updater.Config = c
+					watchdog.Pulse(ctx, false)
 					if updateErr := updater.UpdateManaged(ctx, func(ctx context.Context) bool { return e.providerRetentionReady(ctx, c) }); updateErr != nil {
 						if domain.AsFault(updateErr).Code != domain.Unavailable {
 							e.recordProblem(context.WithoutCancel(ctx), "provider-update-problem", updateErr)
@@ -124,6 +129,7 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 					} else {
 						e.clearProblem(ctx, "provider-update-problem")
 					}
+					watchdog.Pulse(ctx, true)
 				}
 				nextProviderUpdate = lastUpdate.Add(time.Hour)
 			}
@@ -150,7 +156,11 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 				timer.Reset(max(nextProviderUpdate.Sub(e.Now()), 0))
 				timerC = timer.C
 			}
+		idle:
 			select {
+			case <-pulses:
+				watchdog.Pulse(ctx, true)
+				goto idle // preserve the scheduled deadline without a work poll
 			case <-ctx.Done():
 				return nil
 			case sessionErr := <-sessionDone:

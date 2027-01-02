@@ -83,6 +83,10 @@ func (e *Engine) resetAgentRuntime(ctx context.Context, c config.Worker, operati
 		return false, e.recordAgentOperationResult(ctx, current, me, "expired", "operation-expired", nil)
 	}
 	e.runtimeMu.Lock()
+	if current.Kind == "idle-reset" && (len(e.runtimeWork) != 0 || current.ExpectedFence != domain.IdleResetFence(me) || me.Mode != "ai" || c.Mode != "ai" || me.Founder) {
+		e.runtimeMu.Unlock()
+		return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "slot-occupied", nil)
+	}
 	if e.resetting {
 		e.runtimeMu.Unlock()
 		return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "slot-occupied", nil)
@@ -122,6 +126,40 @@ func (e *Engine) resetAgentRuntime(ctx context.Context, c config.Worker, operati
 	if remaining <= 1 {
 		return false, e.recordAgentOperationResult(ctx, current, me, "expired", "operation-expired", nil)
 	}
+	var slot *secure.Lock
+	if current.Kind == "idle-reset" {
+		// Session admission and ordinary work take this same lock. Hold it
+		// across the idle check and reset so a newly arrived session can
+		// never be cancelled by this narrower authority.
+		slot, err = secure.Acquire(filepath.Join(c.StateDir, "work.lock"))
+		if err != nil {
+			if domain.AsFault(err).Code == domain.Conflict {
+				return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "slot-occupied", nil)
+			}
+			return false, err
+		}
+		defer func() { err = errors.Join(err, slot.Close()) }()
+		mode, err := secure.Acquire(filepath.Join(c.StateDir, "mode-control.lock"))
+		if err != nil {
+			if domain.AsFault(err).Code == domain.Conflict {
+				return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "slot-occupied", nil)
+			}
+			return false, err
+		}
+		defer func() { err = errors.Join(err, mode.Close()) }()
+		config, err := e.currentConfig()
+		if err != nil || config.Mode != "ai" || config.StateDir != c.StateDir || config.CredentialFile != c.CredentialFile {
+			return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "configuration-unavailable", nil)
+		}
+		if me.Mode != "ai" || me.Founder || current.ExpectedFence != domain.IdleResetFence(me) {
+			return false, e.recordAgentOperationResult(ctx, current, me, "rejected", "authority-changed", nil)
+		}
+		if code, err := e.recoveryBlocker(ctx); err != nil {
+			return false, err
+		} else if code != "" {
+			return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", code, nil)
+		}
+	}
 	resetCtx, cancel := context.WithTimeout(ctx, min(30*time.Second, time.Duration(remaining-1)*time.Second))
 	defer cancel()
 	for _, cancel := range work {
@@ -141,14 +179,16 @@ func (e *Engine) resetAgentRuntime(ctx context.Context, c config.Worker, operati
 		case <-done:
 		}
 	}
-	slot, err := secure.Acquire(filepath.Join(c.StateDir, "work.lock"))
-	if err != nil {
-		if domain.AsFault(err).Code == domain.Conflict {
-			return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "slot-occupied", nil)
+	if slot == nil {
+		slot, err = secure.Acquire(filepath.Join(c.StateDir, "work.lock"))
+		if err != nil {
+			if domain.AsFault(err).Code == domain.Conflict {
+				return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "slot-occupied", nil)
+			}
+			return false, err
 		}
-		return false, err
+		defer func() { err = errors.Join(err, slot.Close()) }()
 	}
-	defer func() { err = errors.Join(err, slot.Close()) }()
 	snapshot, err := e.State.WorkSnapshot(resetCtx, []string{"maintenance", "session-fence"})
 	if err != nil {
 		return false, err
@@ -182,6 +222,9 @@ func (e *Engine) resetAgentRuntime(ctx context.Context, c config.Worker, operati
 		return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "cleanup-unproven", nil)
 	}
 	if fence.Fence.Active {
+		if current.Kind == "idle-reset" {
+			return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "cleanup-unproven", nil)
+		}
 		session, err := api.Call[domain.Session](resetCtx, e.Client, http.MethodGet, api.Path("sessions", fence.Fence.ID), nil)
 		if err != nil || session.TargetID != me.ID || !domain.TerminalSessionState(session.State) {
 			return false, e.recordAgentOperationResult(ctx, current, me, "operator-required", "session-unavailable", nil)

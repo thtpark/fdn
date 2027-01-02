@@ -11,9 +11,16 @@ func TestOperationRecoveryRefusesUnsafeOffers(t *testing.T) {
 	item := domain.OperationRecovery{ID: domain.Hash("subject"), Phase: "review", State: "retry-wait", BlockedSinceAt: 1,
 		NextRetryAt: 5, Attempts: 1, CanRecheck: true, Reason: "Invalid response", NextAction: "Recheck eligibility"}
 	validate := func(item domain.OperationRecovery) error {
-		return validateRecoveryReport(domain.OperationRecoveryReport{ObservedAt: 5, Items: []domain.OperationRecovery{item}})
+		return validateRecoveryReport(domain.OperationRecoveryReport{ObservedAt: 5, Items: []domain.OperationRecovery{item}}, false)
 	}
 	if err := validate(item); err != nil {
+		t.Fatal(err)
+	}
+	assertCode(t, validateRecoveryReport(domain.OperationRecoveryReport{ObservedAt: 5, Mode: "ai", AgentRevision: 1}, false), domain.Invalid)
+	assertCode(t, validateRecoveryReport(domain.OperationRecoveryReport{ObservedAt: 5}, true), domain.Invalid)
+	assertCode(t, validateRecoveryReport(domain.OperationRecoveryReport{ObservedAt: 5, Mode: "ai"}, true), domain.Invalid)
+	assertCode(t, validateRecoveryReport(domain.OperationRecoveryReport{ObservedAt: 5, Mode: "unknown", AgentRevision: 1}, true), domain.Invalid)
+	if err := validateRecoveryReport(domain.OperationRecoveryReport{ObservedAt: 5, Mode: "ai", AgentRevision: 1, Items: []domain.OperationRecovery{item}}, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, edit := range []func(*domain.OperationRecovery){

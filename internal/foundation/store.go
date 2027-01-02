@@ -78,6 +78,7 @@ type Store struct {
 	updateCursorKey []byte
 	files           *filestore.Store
 	fileMu          sync.RWMutex
+	clockMu         sync.RWMutex
 	writerLock      string
 }
 
@@ -92,9 +93,12 @@ func (s *Store) CommitGeneration() uint64 { return s.commits.Load() }
 func (s *Store) NowUnix() int64 { return s.timestamp() }
 
 func (s *Store) SetClock(fn func() time.Time) {
-	if fn != nil {
-		s.now = fn
+	if fn == nil {
+		return
 	}
+	s.clockMu.Lock()
+	s.now = fn
+	s.clockMu.Unlock()
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -144,7 +148,15 @@ func openDatabase(ctx context.Context, path string) (*Store, error) {
 func (s *Store) Close() error                    { return s.closeUpdates() }
 func (s *Store) Ping(ctx context.Context) error  { return s.db.PingContext(ctx) }
 func (s *Store) Check(ctx context.Context) error { return database.Check(ctx, s.db) }
-func (s *Store) timestamp() int64                { return s.now().UTC().Unix() }
+func (s *Store) timestamp() int64 {
+	s.clockMu.RLock()
+	now := s.now
+	s.clockMu.RUnlock()
+	if now == nil {
+		return time.Now().UTC().Unix()
+	}
+	return now().UTC().Unix()
+}
 
 // SQLite already serializes writes. Admit them before leasing a connection so
 // competing IMMEDIATE transactions cannot occupy the entire WAL reader pool.

@@ -3722,9 +3722,17 @@
       "id": 3,
       "name": "acknowledged_id"
     },
+    "AgentRevision": {
+      "id": 5,
+      "name": "agent_revision"
+    },
     "Items": {
       "id": 2,
       "name": "items"
+    },
+    "Mode": {
+      "id": 4,
+      "name": "mode"
     },
     "ObservedAt": {
       "id": 1,

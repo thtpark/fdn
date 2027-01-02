@@ -88,7 +88,7 @@ var embeddedWrites = []string{
 	"agent preferences",
 	"agent usage-reset", "agent usage-report",
 	"retention prune",
-	"agent diagnose", "agent reset", "agent repair", "agent restart",
+	"agent diagnose", "agent recover-work", "agent reset", "agent repair", "agent restart",
 	"local-model init",
 	"comment add", "comment edit", "worklog add", "message send", "message read", "message receipt",
 	"room create", "room change", "room send", "room read", "room message-read",
@@ -114,7 +114,7 @@ func (e *Embedded) Mutate(ctx context.Context, args []string, body json.RawMessa
 		"agent mode", "agent request-sign-in", "project change", "task change", "comment add", "comment edit", "worklog add",
 		"agent preferences",
 		"agent usage-reset",
-		"agent diagnose", "agent reset", "agent repair", "agent restart",
+		"agent diagnose", "agent recover-work", "agent reset", "agent repair", "agent restart",
 		"local-model init",
 		"message read", "message receipt", "message request-report", "mention acknowledge",
 		"room change", "room send", "room read", "room message-read",
@@ -166,7 +166,7 @@ func (e *Embedded) Mutate(ctx context.Context, args []string, body json.RawMessa
 	}
 	pause := args[0] == "agent" && args[1] == "mode"
 	sharing := args[0] == "share"
-	agentControl := (args[0] == "agent" && slices.Contains([]string{"diagnose", "reset", "repair", "restart", "request-sign-in", "usage-reset", "usage-report"}, args[1])) ||
+	agentControl := (args[0] == "agent" && slices.Contains([]string{"diagnose", "recover-work", "reset", "repair", "restart", "request-sign-in", "usage-reset", "usage-report"}, args[1])) ||
 		(args[0] == "local-model" && args[1] == "init")
 	if me.Mode != "manual" && !pause && !sharing && !agentControl {
 		return nil, domain.Fail(domain.Prerequisite, "human publishing requires freshly confirmed manual mode")

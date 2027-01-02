@@ -187,6 +187,10 @@ func (e *Engine) waitForPrerequisite(ctx context.Context, j *local.Journal, laun
 
 // Publish only bounded, controller-authored observations. Neither the
 // invitation to recheck nor the hash grants permission to replay work.
+func recoveryItemID(block TextResponseBlock) string {
+	return domain.Hash(fmt.Sprintf("recheck/v1/%s/%s/%s/%s/%d/%d", block.JournalID, block.ActionHash, block.State, block.Basis, block.Attempts, block.RetryAt))
+}
+
 func (e *Engine) recoveryItems(ctx context.Context) ([]domain.OperationRecovery, error) {
 	blocks, err := e.textResponseBlocks(ctx)
 	if err != nil {
@@ -197,10 +201,8 @@ func (e *Engine) recoveryItems(ctx context.Context) ([]domain.OperationRecovery,
 		if block.CreatedAt <= 0 || len(phaseOutcomes(block.Phase)) == 0 || domain.CodingRun(block.Phase) {
 			continue
 		}
-		key := fmt.Sprintf("recheck/v1/%s/%s/%s/%s/%d/%d", block.JournalID, block.ActionHash,
-			block.State, block.Basis, block.Attempts, block.RetryAt)
 		item := domain.OperationRecovery{
-			ID: domain.Hash(key), Phase: block.Phase, TaskID: block.TaskID, State: block.State,
+			ID: recoveryItemID(block), Phase: block.Phase, TaskID: block.TaskID, State: block.State,
 			BlockedSinceAt: block.CreatedAt, Attempts: max(1, block.Attempts), NextRetryAt: block.RetryAt,
 		}
 		switch {
