@@ -102,7 +102,22 @@ func WorkContext() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&text, "\n--- %s ---\n%s", name, data)
+		fmt.Fprintf(&text, "\n--- %s ---\n", name)
+		if name == "AGENTS.md" {
+			// Setup examples and the Foundation development workflow belong in
+			// the full guide, not in every worker's operating instructions.
+			text.WriteString("For Foundation setup or development, read the complete AGENTS.md and the applicable guide before acting.\n")
+			for _, heading := range []string{"Operating contract", "Writing and completion report"} {
+				_, rest, ok := bytes.Cut(data, []byte("\n## "+heading+"\n"))
+				if !ok {
+					return "", domain.Fail(domain.Prerequisite, "missing operating guidance section: "+heading)
+				}
+				body, _, _ := bytes.Cut(rest, []byte("\n## "))
+				fmt.Fprintf(&text, "\n## %s\n%s", heading, body)
+			}
+			continue
+		}
+		text.Write(data)
 	}
 	if text.Len() > 32<<10 {
 		return "", domain.Fail(domain.Prerequisite, "operating guidance exceeds its 32 KiB prompt budget")

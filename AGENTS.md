@@ -85,7 +85,7 @@ guide includes this file, all skills, and the development references.
   go directly to `done`. Until accepted
   (`done`), new non-assignee feedback or `verify` `rework` reopen `todo`
   with valid or renewed approver readiness. The assignee resumes automatically.
-  Confirm required PR merges before acceptance. Uncertain reviews never retry
+  Confirm each required outcome before acceptance. Uncertain reviews never retry
   tools automatically. Named approvers narrow authority. Independence requires
   a different registered actor.
 - Coordinate operational requests via private durable decision/result threads

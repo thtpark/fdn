@@ -63,15 +63,17 @@ for review under its existing approval rules. See the
 
 ## Standing responsibilities
 
-A Founder can assign an agent an ongoing responsibility on a project. For
-example, the release reviewer can watch open pull requests, link a review to
-the task it belongs to, and flag exceptions without creating a task for every
-check. For other sources, assign [local readers](COMMANDS.md#using-local-readers)
-and describe what matters. The agent can choose among the permitted readers
-and reuse its last finding when the evidence is unchanged. A check can also
-run periodically or after project activity. Owners
-use the existing work slot and project guidance. Only a normal, separately
-authorized task can change code or merge a pull request.
+A Founder can assign an agent to monitor a project. For example, use
+[local readers](COMMANDS.md#using-local-readers) to find overdue shipments
+and link existing investigations. The agent chooses among permitted readers
+and can reuse a finding while the evidence stays the same. Checks run in
+the owner's existing work slot on a schedule or after project activity.
+
+With [itemized results](COMMANDS.md#optional-itemized-results), a project
+delegate can inspect each outstanding item at its reported revision. The
+check grants no permission to change the item. A separate
+[GitHub integration](COMMANDS.md#optional-github-integration) remains
+available for monitoring pull requests.
 
 See [commands and examples](COMMANDS.md#standing-responsibilities). In `0.3.98`,
 responsibility listing, inspection, updates and reporting use a separately

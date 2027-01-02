@@ -18,37 +18,31 @@ func HoldKey(p Project, t Task) string {
 	return t.ID + "." + Hash(fmt.Sprintf("%d/%d/%d/%s/%s/%s/%d", p.Epoch, t.SpecGeneration, t.ResultGeneration, t.LastRunID, t.RecoveryRunID, w.Kind, w.Since))
 }
 
-// A GitHub head is reviewed individually even when multiple findings share a repository.
+// A scoped reader can report more than one independently actionable item.
 // One unchanged exception is investigated once. Repeated periodic reports have
 // different check times and revisions, which are deliberately excluded.
 func FollowUpKey(p Project, r Responsibility, subject string) string {
 	if r.ProjectID != p.ID || r.Paused || r.LastCheckedAt == 0 || r.LastOutcome != "attention" && r.LastOutcome != "blocked" {
 		return ""
 	}
-	if subject == "" && r.LastTaskID != "" {
+	if subject == "" && (r.LastTaskID != "" || r.RequiresSubjects()) {
 		return ""
 	}
 	evidence := r.LastOutcome + "/" + r.LastTaskID
-	if r.Trigger == "tools" {
-		// A blocked observer may have no fingerprint. Bind its inspection to
-		// the original tool set even when another set fails the same way.
-		if subject != "" {
+	if subject != "" {
+		if _, _, ok := r.SubjectReference(subject); !ok || !r.RequiresSubjects() {
 			return ""
 		}
+		evidence = subject
+	}
+	if r.Trigger == "tools" {
+		// Bind both blocked reads and individual findings to the selected scope.
 		evidence += "/" + strings.Join(r.Tools, ",")
 	}
-	if subject != "" {
-		evidence = subject
-	} else {
+	if subject == "" {
 		evidence += "/" + r.Fingerprint
 	}
 	return r.ID + "." + Hash(fmt.Sprintf("%d/%s/%s/%s/%s/%s", p.Epoch, r.OwnerID, r.Trigger, r.Repository, r.Instructions, evidence))
-}
-
-// A GitHub check commits to the ordered, bounded list of observed revisions.
-// The server can check membership without storing repository metadata or logs.
-func ManagementSignal(evidence []string) string {
-	return Hash("github-check-v1/" + strings.Join(evidence, "\n"))
 }
 
 // Bind stalled-worker coverage to the exact project epoch, server notice and

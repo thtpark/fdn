@@ -15,6 +15,7 @@ import (
 // read-only program. Only its name and description are provider-facing.
 // Arguments must be static and non-secret. Use the program's local credential store.
 type ResponsibilityTool struct {
+	Format      string   `json:"format,omitempty"`
 	Name        string   `json:"name"`
 	ProjectID   string   `json:"project_id"`
 	OwnerID     string   `json:"owner_id"`
@@ -23,7 +24,12 @@ type ResponsibilityTool struct {
 	Arguments   []string `json:"arguments,omitempty"`
 }
 
+const ObservationItemsV1 = "items-v1"
+
 func (t ResponsibilityTool) Validate() error {
+	if t.Format != "" && t.Format != ObservationItemsV1 {
+		return domain.Fail(domain.Invalid, "unknown responsibility reader output format")
+	}
 	if err := domain.ValidateResponsibilityTools([]string{t.Name}); err != nil {
 		return err
 	}

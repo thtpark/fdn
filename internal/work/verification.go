@@ -37,7 +37,7 @@ func (e *Engine) verificationCandidates(ctx context.Context, me domain.Agent) ([
 					task.Result.SpecGeneration != task.SpecGeneration || !domain.EligibleApprover(me, project, task, true) {
 					continue
 				}
-				// A stopped verifier may already have merged the PR. Surface the
+				// A stopped verifier may already have acted externally. Surface the
 				// hold to the reviewer without admitting another tool invocation.
 				if task.Waiting != nil {
 					if task.Waiting.Kind == domain.VerificationRun {

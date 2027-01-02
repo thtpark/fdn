@@ -266,7 +266,8 @@ bindings on that worker). Each executable must be a canonical absolute regular
 file outside worker state and writable workspaces, owned by the worker user or
 root without set-ID or group/world write bits, and return 1–8,192 bytes of
 stable UTF-8 output within 20 seconds under fixed arguments and a scrubbed
-environment. See [local reader configuration](COMMANDS.md#using-local-readers).
+environment. See [local reader configuration](COMMANDS.md#using-local-readers)
+and the [optional itemized reader rollout](#optional-itemized-reader-rollout).
 
 ### Remaining client updates and separate rollout
 
@@ -558,6 +559,25 @@ identity, installed versions, work status and responsibility reads before
 restoring eligible temporary pauses. Update embedded clients to the same
 contract. An older service cannot open SQL16. Preserve uncertain outcomes
 for operator inspection.
+
+### Optional itemized reader rollout
+
+Existing assignments and watches keep their triggers. Plain readers keep
+their aggregate results. The
+[`items-v1` format](COMMANDS.md#optional-itemized-results) uses the existing
+protocol fields and settings table. It requires no SQL migration.
+
+1. Upgrade the server and then each participating worker to versions that
+   support itemized results. Older servers reject itemized fingerprints.
+2. Verify that the reader returns only outstanding items and uses stable,
+   project-safe IDs and revisions. Add `"format": "items-v1"` to its local
+   binding. Preserve all other bindings when replacing the array.
+3. Inspect the next result with `agent-cli responsibility show ID`. For
+   separate inspections, the owner must be a project delegate and every
+   reader selected in that check must use the itemized format.
+
+Remove the local `format` field before downgrading a worker. Readers
+without this field return to aggregate reporting, even if they emit JSON.
 
 ## Founder-controlled native upgrades
 
