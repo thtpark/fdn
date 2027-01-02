@@ -194,12 +194,11 @@ func TestFounderDiagnosticRefreshDoesNotWaitForBlockedProviderInvocation(t *test
 }
 
 func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
-	h := newHarness(t)
 	ctx := context.Background()
 	var clock atomic.Int64
 	clock.Store(time.Now().UTC().Truncate(time.Second).Unix())
 	nowFn := func() time.Time { return time.Unix(clock.Load(), 0).UTC() }
-	h.store.SetClock(nowFn)
+	h := newHarnessWithClock(t, nowFn)
 
 	project := requestedHelpProject(t, h)
 	task := requestedHelpTask(t, h, project.ID, "Same-second work-recovery fixture")

@@ -89,12 +89,11 @@ func TestRecoverWorkNegotiatedTargetOnlyAndExactReplay(t *testing.T) {
 }
 
 func TestRecoverWorkStatusBindsModeAuthorityAndLegacyRouteCapsFields(t *testing.T) {
-	f := newAuthenticationAPIFixture(t)
 	ctx := t.Context()
 	var clock atomic.Int64
 	fixed := time.Now().UTC().Truncate(time.Second).Unix()
 	clock.Store(fixed - 1)
-	f.store.SetClock(func() time.Time { return time.Unix(clock.Load(), 0).UTC() })
+	f := newAuthenticationAPIFixtureWithClock(t, func() time.Time { return time.Unix(clock.Load(), 0).UTC() })
 
 	founder := messageFixtureClient(t, f.server, f.founder.ID)
 	worker := messageFixtureClient(t, f.server, f.target.ID)

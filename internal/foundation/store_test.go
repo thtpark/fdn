@@ -457,3 +457,58 @@ func TestPrivateMessagesSessionConsentAndExpiry(t *testing.T) {
 	_, err = f.s.SessionAccess(ctx, f.worker.ID, session.ID, "target")
 	assertCode(t, err, domain.Prerequisite)
 }
+
+func TestStoreSetClockConcurrentWithTimestampAndSweepHealth(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	base := f.now.UTC().Truncate(time.Second).Unix()
+	f.s.SetClock(func() time.Time { return time.Unix(base, 0).UTC() })
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 1)
+	stop := make(chan struct{})
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if got := f.s.NowUnix(); got < base {
+					select {
+					case errs <- domain.Fail(domain.Internal, "observed timestamp predated installed clock"):
+					default:
+					}
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 8 {
+			if err := f.s.SweepHealth(ctx); err != nil {
+				select {
+				case errs <- err:
+				default:
+				}
+				return
+			}
+		}
+	}()
+	for i := int64(1); i <= 64; i++ {
+		next := base + i
+		f.s.SetClock(func() time.Time { return time.Unix(next, 0).UTC() })
+	}
+	close(stop)
+	wg.Wait()
+	select {
+	case err := <-errs:
+		t.Fatal(err)
+	default:
+	}
+	if got := f.s.NowUnix(); got != base+64 {
+		t.Fatalf("unexpected final store timestamp: got=%d want=%d", got, base+64)
+	}
+}

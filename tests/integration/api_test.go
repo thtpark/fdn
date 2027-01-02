@@ -37,16 +37,29 @@ func command() domain.Command { return domain.Command{OperationID: domain.NewID(
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	return newHarnessWithFiles(t, foundation.FileStoreOptions{})
+	return newHarnessWithOptions(t, foundation.FileStoreOptions{}, nil)
+}
+
+func newHarnessWithClock(t *testing.T, clock func() time.Time) *harness {
+	t.Helper()
+	return newHarnessWithOptions(t, foundation.FileStoreOptions{}, clock)
 }
 
 func newHarnessWithFiles(t *testing.T, files foundation.FileStoreOptions) *harness {
+	t.Helper()
+	return newHarnessWithOptions(t, files, nil)
+}
+
+func newHarnessWithOptions(t *testing.T, files foundation.FileStoreOptions, clock func() time.Time) *harness {
 	t.Helper()
 	ctx := context.Background()
 	root := filepath.Join(t.TempDir(), "foundation")
 	store, err := foundation.OpenWithFiles(ctx, filepath.Join(root, "foundation.sqlite"), files)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if clock != nil {
+		store.SetClock(clock)
 	}
 	bundle, err := pki.Generate(time.Now())
 	if err != nil {

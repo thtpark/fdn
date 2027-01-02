@@ -31,11 +31,19 @@ type authenticationAPIFixture struct {
 
 func newAuthenticationAPIFixture(t *testing.T) *authenticationAPIFixture {
 	t.Helper()
+	return newAuthenticationAPIFixtureWithClock(t, nil)
+}
+
+func newAuthenticationAPIFixtureWithClock(t *testing.T, clock func() time.Time) *authenticationAPIFixture {
+	t.Helper()
 	ctx := context.Background()
 	store, err := foundation.OpenWithFiles(ctx, filepath.Join(t.TempDir(), "private", "foundation.sqlite"),
 		foundation.FileStoreOptions{Permissions: filestore.PermissionFunc(func(context.Context, string, []uint32) error { return nil })})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if clock != nil {
+		store.SetClock(clock)
 	}
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
