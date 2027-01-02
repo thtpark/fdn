@@ -346,17 +346,56 @@ func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
 	}
 
 	// Allow future scope replies to succeed, then start the real worker loop at T+1 before any post-resume status is delivered.
-	// Use a diagnostics refresh as a deterministic barrier proving the control loop ran without granting fresh inference.
+	// Wait for startup environment publication and work scans to settle before queueing op2 so work-recovery
+	// never races startup work.lock/mode-control.lock acquisition on slower runners.
 	x.mu.Lock()
 	x.badScope = false
 	x.mu.Unlock()
 	startOperationWorker(t, engine)
+	settleDeadline := time.Now().Add(15 * time.Second)
+	for {
+		env, envErr := api.Call[domain.AgentEnvironment](ctx, h.founder, "GET", api.Path("agents", h.workerAgent.ID, "environment"), nil)
+		var control work.ModeControl
+		foundControl, ctrlErr := engine.State.Get(ctx, "automation-control", &control)
+		if envErr == nil && len(env.Computers) > 0 &&
+			ctrlErr == nil && foundControl && control.Mode == "ai" && control.Revision == resumed.Revision {
+			break
+		}
+		if time.Now().After(settleDeadline) {
+			t.Fatalf("worker startup loops did not settle: env=%+v (%v) control=%+v found=%v (%v)",
+				env, envErr, control, foundControl, ctrlErr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	barrier, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "diagnostics"), domain.DiagnosticRefreshRequest{Command: command(), Reason: "Deterministic worker control-loop barrier"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := waitAgentOperation(t, h.founder, barrier.ID, engine); got.State != "refreshed" {
 		t.Fatalf("barrier diagnostics did not finish: %+v", got)
+	}
+	type updateGen struct {
+		Requested uint64 `json:"requested"`
+		Handled   uint64 `json:"handled"`
+	}
+	type daemonUpdates struct {
+		Work       updateGen `json:"work"`
+		Mode       updateGen `json:"mode"`
+		Operations updateGen `json:"operations"`
+	}
+	for {
+		var updates daemonUpdates
+		foundUpdates, updatesErr := engine.State.Get(ctx, "daemon-updates", &updates)
+		if updatesErr == nil && foundUpdates &&
+			updates.Work.Requested > 0 && updates.Work.Handled >= updates.Work.Requested &&
+			updates.Mode.Requested > 0 && updates.Mode.Handled >= updates.Mode.Requested &&
+			updates.Operations.Requested > 0 && updates.Operations.Handled >= updates.Operations.Requested {
+			break
+		}
+		if time.Now().After(settleDeadline) {
+			t.Fatalf("worker startup work scan did not settle: updates=%+v found=%v err=%v", updates, foundUpdates, updatesErr)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if x.count("scope") != domain.MaxPlanningAttempts {
 		t.Fatalf("revoked work-recovery or delayed pre-pause report granted fresh inference: scopeCount=%d want=%d", x.count("scope"), domain.MaxPlanningAttempts)
@@ -387,7 +426,7 @@ func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
 	}
 	done2 := waitAgentOperation(t, h.founder, op2.ID, engine)
 	if done2.State != "recovered" || done2.Result == nil || done2.Result.Code != "review-authorized" {
-		t.Fatalf("post-resume work-recovery did not authorize review: %+v", done2)
+		t.Fatalf("post-resume work-recovery did not authorize review: %+v result=%+v", done2, done2.Result)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for x.count("scope") != domain.MaxPlanningAttempts+1 {
