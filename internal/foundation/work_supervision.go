@@ -314,9 +314,44 @@ func (s *Store) superviseWork(ctx context.Context, tx *sql.Tx, agent domain.Agen
 		}
 		w.Notices = append(w.Notices, msgID)
 	}
-	if _, err := insertMessage(ctx, tx, domain.Message{
-		ID: msgID, SenderID: to, RecipientID: to, Origin: "service",
-		Kind: "health", Body: body, Urgent: true, State: "pending", CreatedAt: now, Revision: 1,
+	accessScope := "founder-only"
+	cause := "work-stalled"
+	severity := "warning"
+	if delegateNotice {
+		accessScope = "project-delegate"
+	}
+	if escalating {
+		cause = "work-stalled-escalated"
+		severity = "critical"
+	}
+	taskOrAction := "agent:" + agent.ID
+	if wait.task.ID != "" {
+		taskOrAction = "task:" + wait.task.ID
+	} else if wait.project.ID != "" {
+		taskOrAction = "project:" + wait.project.ID
+	}
+	if _, _, err := s.emitAlertTx(ctx, tx, AlertOccurrenceInput{
+		MessageID:        msgID,
+		SenderID:         to,
+		RecipientID:      to,
+		AccessScope:      accessScope,
+		AffectedAgentID:  agent.ID,
+		Cause:            cause,
+		EpisodeKey:       fmt.Sprintf("supervision:gen:%d:%s", w.Generation, w.Incident.ID),
+		TaskOrAction:     taskOrAction,
+		Severity:         severity,
+		ActionableState:  "action-required",
+		Kind:             "health",
+		Origin:           "service",
+		Urgent:           true,
+		EventID:          fmt.Sprintf("supervision:%s:%s:%t", w.Incident.ID, to, escalating),
+		IncidentID:       w.Incident.ID,
+		ObservedAt:       now,
+		Summary:          fmt.Sprintf("worker %s stalled (%ds)", agent.ID, age),
+		Body:             body,
+		TaskID:           wait.task.ID,
+		ProjectID:        wait.project.ID,
+		PreserveDistinct: delegateNotice,
 	}); err != nil {
 		return err
 	}

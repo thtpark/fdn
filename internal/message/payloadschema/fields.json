@@ -785,6 +785,102 @@
       "name": "updated_at"
     }
   },
+  "AlertGroup": {
+    "ActionableState": {
+      "id": 10,
+      "name": "actionable_state"
+    },
+    "AffectedAgentID": {
+      "id": 5,
+      "name": "affected_agent_id"
+    },
+    "Cause": {
+      "id": 6,
+      "name": "cause"
+    },
+    "Details": {
+      "id": 17,
+      "name": "details"
+    },
+    "EpisodeKey": {
+      "id": 7,
+      "name": "episode_key"
+    },
+    "FirstSeenAt": {
+      "id": 12,
+      "name": "first_seen_at"
+    },
+    "GroupID": {
+      "id": 2,
+      "name": "group_id"
+    },
+    "LastSeenAt": {
+      "id": 13,
+      "name": "last_seen_at"
+    },
+    "LatestEventID": {
+      "id": 16,
+      "name": "latest_event_id"
+    },
+    "OccurrenceCount": {
+      "id": 11,
+      "name": "occurrence_count"
+    },
+    "RecipientScope": {
+      "id": 4,
+      "name": "recipient_scope"
+    },
+    "SchemaVersion": {
+      "id": 1,
+      "name": "schema_version"
+    },
+    "SemanticKey": {
+      "id": 3,
+      "name": "semantic_key"
+    },
+    "Severity": {
+      "id": 9,
+      "name": "severity"
+    },
+    "TaskOrAction": {
+      "id": 8,
+      "name": "task_or_action"
+    },
+    "WindowEndAt": {
+      "id": 15,
+      "name": "window_end_at"
+    },
+    "WindowStartAt": {
+      "id": 14,
+      "name": "window_start_at"
+    }
+  },
+  "AlertOccurrence": {
+    "EventID": {
+      "id": 1,
+      "name": "event_id"
+    },
+    "IncidentID": {
+      "id": 2,
+      "name": "incident_id"
+    },
+    "ObservedAt": {
+      "id": 3,
+      "name": "observed_at"
+    },
+    "ProjectID": {
+      "id": 6,
+      "name": "project_id"
+    },
+    "Summary": {
+      "id": 4,
+      "name": "summary"
+    },
+    "TaskID": {
+      "id": 5,
+      "name": "task_id"
+    }
+  },
   "AnnouncementAudience": {
     "ActorID": {
       "id": 1,
@@ -3001,6 +3097,10 @@
     "AgentOperation": {
       "id": 15,
       "name": "agent_operation"
+    },
+    "Alert": {
+      "id": 26,
+      "name": "alert"
     },
     "Announcement": {
       "id": 21,

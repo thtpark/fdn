@@ -110,10 +110,27 @@ func (s *Store) reconcileResponsibility(ctx context.Context, tx *sql.Tx, actor d
 	}
 	// An owner-only service notice survives missed worker updates. Do not
 	// fabricate a request or send prior findings as the previous owner.
-	_, err := insertMessage(ctx, tx, domain.Message{
-		ID:       domain.HealthMessageID(domain.NewID("incident"), "active", req.OwnerID),
-		SenderID: req.OwnerID, RecipientID: req.OwnerID, Origin: "service", Kind: "health",
-		Body: body, State: "pending", CreatedAt: s.timestamp(), Revision: 1,
+	incidentID := domain.NewID("incident")
+	_, _, err := s.emitAlertTx(ctx, tx, AlertOccurrenceInput{
+		MessageID:       domain.HealthMessageID(incidentID, "active", req.OwnerID),
+		SenderID:        req.OwnerID,
+		RecipientID:     req.OwnerID,
+		AccessScope:     "project-delegate",
+		AffectedAgentID: req.OwnerID,
+		Cause:           "responsibility-handoff",
+		EpisodeKey:      fmt.Sprintf("responsibility:%s:rev:%d", previous.ID, h.Revision),
+		TaskOrAction:    "project:" + project.ID,
+		Severity:        "warning",
+		ActionableState: "action-required",
+		Kind:            "health",
+		Origin:          "service",
+		Urgent:          false,
+		EventID:         fmt.Sprintf("responsibility-handoff:%s:%d:%s", previous.ID, h.Revision, req.OwnerID),
+		IncidentID:      incidentID,
+		ObservedAt:      s.timestamp(),
+		Summary:         fmt.Sprintf("responsibility %s handoff in %s", previous.ID, project.ID),
+		Body:            body,
+		ProjectID:       project.ID,
 	})
 	return h, err
 }

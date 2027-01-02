@@ -48,12 +48,33 @@ func (s *Store) observeTaskEscalation(ctx context.Context, tx *sql.Tx, founder s
 	}
 	// Both message parties can read the body. Keep the service notice private
 	// to the current recipient. Delivery and the per-wait receipt commit together.
-	notice := domain.Message{
-		ID:       domain.HealthMessageID(domain.NewID("incident"), "active", to),
-		SenderID: to, RecipientID: to, Origin: "service", Kind: "health",
-		Body: body, Urgent: true, State: "pending", CreatedAt: now, Revision: 1,
+	accessScope := "project-delegate"
+	if to == founder {
+		accessScope = "founder-only"
 	}
-	if _, err := insertMessage(ctx, tx, notice); err != nil {
+	incidentID := domain.NewID("incident")
+	if _, _, err := s.emitAlertTx(ctx, tx, AlertOccurrenceInput{
+		MessageID:       domain.HealthMessageID(incidentID, "active", to),
+		SenderID:        to,
+		RecipientID:     to,
+		AccessScope:     accessScope,
+		AffectedAgentID: t.AssigneeID,
+		Cause:           "task-escalation",
+		EpisodeKey:      fmt.Sprintf("task-escalation:%s:%d", t.ID, t.CoordinationSince),
+		TaskOrAction:    "task:" + t.ID,
+		Severity:        "critical",
+		ActionableState: "action-required",
+		Kind:            "health",
+		Origin:          "service",
+		Urgent:          true,
+		EventID:         fmt.Sprintf("task-escalation:%s:%d:%s", t.ID, t.CoordinationSince, to),
+		IncidentID:      incidentID,
+		ObservedAt:      now,
+		Summary:         fmt.Sprintf("task escalation for %s in %s", t.ID, p.ID),
+		Body:            body,
+		TaskID:          t.ID,
+		ProjectID:       p.ID,
+	}); err != nil {
 		return false, err
 	}
 	t.EscalatedAt = now

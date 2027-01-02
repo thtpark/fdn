@@ -1,0 +1,637 @@
+{
+  "schema_version": 1,
+  "window_seconds": 300,
+  "max_details": 16,
+  "actors": {
+    "founder": "agent_founder_fixture_000000000001",
+    "delegate": "agent_delegate_fixture_00000000002",
+    "worker_a": "agent_worker_a_fixture_00000000003",
+    "worker_b": "agent_worker_b_fixture_00000000004",
+    "task_1": "task_fixture_000000000000000000001",
+    "task_2": "task_fixture_000000000000000000002",
+    "project_1": "project_fixture_000000000000000001"
+  },
+  "canonical_keys": [
+    {
+      "name": "worker_controller_warning",
+      "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:founder-only",
+      "affected_agent_id": "agent_worker_a_fixture_00000000003",
+      "cause": "controller-error:unavailable",
+      "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+      "task_or_action": "task:task_fixture_000000000000000000001",
+      "severity": "WARNING",
+      "actionable_state": "active",
+      "window_start_at": 1700000000,
+      "expected_canonical_json": "[\"recipient:agent_founder_fixture_000000000001|scope:founder-only\",\"agent_worker_a_fixture_00000000003\",\"controller-error:unavailable\",\"agent-health:gen:1:task:task_fixture_000000000000000000001\",\"task:task_fixture_000000000000000000001\",\"warning\",\"active\"]",
+      "expected_semantic_key": "8658ac31aa64d68c2d695327dbf128a86f40db568dfbd6ca8b4e878edbfeeba6",
+      "expected_group_id": "alertgrp_b386eaebafba0d828a80b1f770c9e832"
+    },
+    {
+      "name": "special_chars_no_html_escape",
+      "recipient_scope": "recipient:agent_delegate_fixture_00000000002|scope:project-delegate",
+      "affected_agent_id": "agent_worker_a_fixture_00000000003",
+      "cause": "provider-reply-invalid",
+      "episode_key": "ep:<1>&\"2\"|3",
+      "task_or_action": "task:task_fixture_000000000000000000001",
+      "severity": "urgent",
+      "actionable_state": "actionable",
+      "window_start_at": 1700000100,
+      "expected_canonical_json": "[\"recipient:agent_delegate_fixture_00000000002|scope:project-delegate\",\"agent_worker_a_fixture_00000000003\",\"provider-reply-invalid\",\"ep:<1>&\\\"2\\\"|3\",\"task:task_fixture_000000000000000000001\",\"critical\",\"action-required\"]",
+      "expected_semantic_key": "341c817e276c2ded857b127b961838088dff652f7cbc943196953a99a5a1fdae",
+      "expected_group_id": "alertgrp_e67a0b6158f4b53be933f95710d4a185"
+    },
+    {
+      "name": "recovery_info_resolved",
+      "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:founder-only",
+      "affected_agent_id": "agent_worker_a_fixture_00000000003",
+      "cause": "controller-error:unavailable",
+      "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+      "task_or_action": "task:task_fixture_000000000000000000001",
+      "severity": "info",
+      "actionable_state": "recovered",
+      "window_start_at": 1700000200,
+      "expected_canonical_json": "[\"recipient:agent_founder_fixture_000000000001|scope:founder-only\",\"agent_worker_a_fixture_00000000003\",\"controller-error:unavailable\",\"agent-health:gen:1:task:task_fixture_000000000000000000001\",\"task:task_fixture_000000000000000000001\",\"info\",\"resolved\"]",
+      "expected_semantic_key": "50369e9e2f1bf6babfb7f23f8ce7850fb4f79162befcbf7cb01f3181f0042167",
+      "expected_group_id": "alertgrp_9eb1aa4114c2ca48d64e943d0afd6178"
+    }
+  ],
+  "burst_100_distinct_in_60s": {
+    "recipient_id": "agent_founder_fixture_000000000001",
+    "access_scope": "founder-only",
+    "affected_agent_id": "agent_worker_a_fixture_00000000003",
+    "cause": "controller-error:unavailable",
+    "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+    "task_or_action": "task:task_fixture_000000000000000000001",
+    "severity": "warning",
+    "actionable_state": "active",
+    "base_timestamp": 1700000000,
+    "count": 100,
+    "span_seconds": 59,
+    "expected_groups": 1,
+    "expected_messages": 1,
+    "expected_notifications": 1,
+    "expected_occurrence_count": 100,
+    "expected_first_seen_at": 1700000000,
+    "expected_last_seen_at": 1700000059,
+    "expected_window_end_at": 1700000300,
+    "expected_max_details": 16
+  },
+  "replay_single_event_100x": {
+    "recipient_id": "agent_founder_fixture_000000000001",
+    "access_scope": "founder-only",
+    "affected_agent_id": "agent_worker_a_fixture_00000000003",
+    "cause": "provider-reply-invalid",
+    "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+    "task_or_action": "task:task_fixture_000000000000000000001",
+    "severity": "warning",
+    "actionable_state": "active",
+    "event_id": "evt_replay_single_001",
+    "timestamps": [
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001000,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001299,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300,
+      1700001300
+    ],
+    "expected_groups": 1,
+    "expected_messages": 1,
+    "expected_notifications": 1,
+    "expected_occurrence_count": 1,
+    "expected_first_seen_at": 1700001000,
+    "expected_last_seen_at": 1700001000
+  },
+  "boundary_299s_vs_300s": {
+    "recipient_id": "agent_founder_fixture_000000000001",
+    "access_scope": "founder-only",
+    "affected_agent_id": "agent_worker_a_fixture_00000000003",
+    "cause": "heartbeat-error:unavailable",
+    "episode_key": "agent-health:gen:1:agent:agent_worker_a_fixture_00000000003",
+    "task_or_action": "agent:agent_worker_a_fixture_00000000003",
+    "severity": "warning",
+    "actionable_state": "active",
+    "events": [
+      {
+        "event_id": "evt_b_0",
+        "observed_at": 1700002000
+      },
+      {
+        "event_id": "evt_b_299",
+        "observed_at": 1700002299
+      },
+      {
+        "event_id": "evt_b_300",
+        "observed_at": 1700002300
+      },
+      {
+        "event_id": "evt_b_599",
+        "observed_at": 1700002599
+      }
+    ],
+    "expected_windows": [
+      {
+        "window_start_at": 1700002000,
+        "window_end_at": 1700002300,
+        "occurrence_count": 2,
+        "first_seen_at": 1700002000,
+        "last_seen_at": 1700002299
+      },
+      {
+        "window_start_at": 1700002300,
+        "window_end_at": 1700002600,
+        "occurrence_count": 2,
+        "first_seen_at": 1700002300,
+        "last_seen_at": 1700002599
+      }
+    ]
+  },
+  "out_of_order_events": {
+    "recipient_id": "agent_founder_fixture_000000000001",
+    "access_scope": "founder-only",
+    "affected_agent_id": "agent_worker_a_fixture_00000000003",
+    "cause": "controller-error:conflict",
+    "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000002",
+    "task_or_action": "task:task_fixture_000000000000000000002",
+    "severity": "warning",
+    "actionable_state": "active",
+    "events": [
+      {
+        "event_id": "evt_ooo_3",
+        "observed_at": 1700003020
+      },
+      {
+        "event_id": "evt_ooo_5",
+        "observed_at": 1700003050
+      },
+      {
+        "event_id": "evt_ooo_1",
+        "observed_at": 1700003000
+      },
+      {
+        "event_id": "evt_ooo_2",
+        "observed_at": 1700003010
+      },
+      {
+        "event_id": "evt_ooo_4",
+        "observed_at": 1700003040
+      }
+    ],
+    "expected_groups": 1,
+    "expected_occurrence_count": 5,
+    "expected_first_seen_at": 1700003000,
+    "expected_last_seen_at": 1700003050,
+    "expected_window_start_at": 1700003000,
+    "expected_window_end_at": 1700003300
+  },
+  "client_pagination_and_legacy": {
+    "page_1": [
+      {
+        "id": "message_health_noisy_001",
+        "sender_id": "agent_worker_a_fixture_00000000003",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "health",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700005000,
+        "revision": 1,
+        "body": "Foundation server health observation for agent_worker_a_fixture_00000000003: active incident (incident_noisy_01). Reason: controller-error. Current task scope: task_fixture_000000000000000000001.",
+        "alert": {
+          "schema_version": 1,
+          "group_id": "alertgrp_0c1d25a351526cdcb33022d866bca3be",
+          "semantic_key": "8658ac31aa64d68c2d695327dbf128a86f40db568dfbd6ca8b4e878edbfeeba6",
+          "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:founder-only",
+          "affected_agent_id": "agent_worker_a_fixture_00000000003",
+          "cause": "controller-error:unavailable",
+          "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+          "task_or_action": "task:task_fixture_000000000000000000001",
+          "severity": "warning",
+          "actionable_state": "active",
+          "occurrence_count": 42,
+          "first_seen_at": 1700005000,
+          "last_seen_at": 1700005055,
+          "window_start_at": 1700005000,
+          "window_end_at": 1700005300,
+          "latest_event_id": "incident_noisy_42:active:1700005055",
+          "details": [
+            {
+              "event_id": "incident_noisy_01:active:1700005000",
+              "incident_id": "incident_noisy_01",
+              "observed_at": 1700005000,
+              "summary": "active incident (incident_noisy_01): controller-error",
+              "task_id": "task_fixture_000000000000000000001"
+            },
+            {
+              "event_id": "incident_noisy_42:active:1700005055",
+              "incident_id": "incident_noisy_42",
+              "observed_at": 1700005055,
+              "summary": "active incident (incident_noisy_42): controller-error",
+              "task_id": "task_fixture_000000000000000000001"
+            }
+          ]
+        }
+      },
+      {
+        "id": "message_auth_fixture_1",
+        "sender_id": "agent_worker_a_fixture_00000000003",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "authentication",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700005015,
+        "expires_at": 1700005915,
+        "server_observed_at": 1700005055,
+        "revision": 1,
+        "body": "Authentication handoff required for codex.",
+        "help": {
+          "mode": "tmux",
+          "purpose": "authentication",
+          "provider": "codex",
+          "reason": "Codex login expired"
+        },
+        "alert": {
+          "schema_version": 1,
+          "group_id": "alertgrp_4423c4d40aa81dd90618e40fa3d87cf2",
+          "semantic_key": "93a1c9974fd207b7999af65d9587d505b0e346beb003af8ac15b9ebf14fd72cd",
+          "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:private",
+          "affected_agent_id": "agent_worker_a_fixture_00000000003",
+          "cause": "authentication:codex",
+          "episode_key": "notice:message_auth_fixture_1",
+          "task_or_action": "provider:codex:notice:message_auth_fixture_1",
+          "severity": "critical",
+          "actionable_state": "protected-handoff",
+          "occurrence_count": 1,
+          "first_seen_at": 1700005015,
+          "last_seen_at": 1700005015,
+          "window_start_at": 1700005015,
+          "window_end_at": 1700005315,
+          "latest_event_id": "message_auth_fixture_1",
+          "details": [
+            {
+              "event_id": "message_auth_fixture_1",
+              "observed_at": 1700005015,
+              "summary": "authentication handoff for codex"
+            }
+          ]
+        }
+      },
+      {
+        "id": "message_health_escalated_001",
+        "sender_id": "agent_worker_a_fixture_00000000003",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "health",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700005030,
+        "revision": 1,
+        "body": "Foundation server health observation for agent_worker_a_fixture_00000000003: active incident (incident_esc_01). Reason: invocation-uncertain. Current task scope: task_fixture_000000000000000000001.",
+        "alert": {
+          "schema_version": 1,
+          "group_id": "alertgrp_055b8500a078b47a3fbc46f7653fe9cd",
+          "semantic_key": "3b0a5f8b96e537a52a66d0cd45c621e9c4aa61e656305c87e6c0d0592f029ef9",
+          "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:founder-only",
+          "affected_agent_id": "agent_worker_a_fixture_00000000003",
+          "cause": "invocation-uncertain",
+          "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+          "task_or_action": "task:task_fixture_000000000000000000001",
+          "severity": "critical",
+          "actionable_state": "action-required",
+          "occurrence_count": 1,
+          "first_seen_at": 1700005030,
+          "last_seen_at": 1700005030,
+          "window_start_at": 1700005030,
+          "window_end_at": 1700005330,
+          "latest_event_id": "incident_esc_01:active:1700005030",
+          "details": [
+            {
+              "event_id": "incident_esc_01:active:1700005030",
+              "incident_id": "incident_esc_01",
+              "observed_at": 1700005030,
+              "summary": "active incident (incident_esc_01): invocation-uncertain",
+              "task_id": "task_fixture_000000000000000000001"
+            }
+          ]
+        }
+      }
+    ],
+    "page_2": [
+      {
+        "id": "message_health_escalated_001",
+        "sender_id": "agent_worker_a_fixture_00000000003",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "health",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700005030,
+        "revision": 1,
+        "body": "Foundation server health observation for agent_worker_a_fixture_00000000003: active incident (incident_esc_01). Reason: invocation-uncertain. Current task scope: task_fixture_000000000000000000001.",
+        "alert": {
+          "schema_version": 1,
+          "group_id": "alertgrp_055b8500a078b47a3fbc46f7653fe9cd",
+          "semantic_key": "3b0a5f8b96e537a52a66d0cd45c621e9c4aa61e656305c87e6c0d0592f029ef9",
+          "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:founder-only",
+          "affected_agent_id": "agent_worker_a_fixture_00000000003",
+          "cause": "invocation-uncertain",
+          "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+          "task_or_action": "task:task_fixture_000000000000000000001",
+          "severity": "critical",
+          "actionable_state": "action-required",
+          "occurrence_count": 1,
+          "first_seen_at": 1700005030,
+          "last_seen_at": 1700005030,
+          "window_start_at": 1700005030,
+          "window_end_at": 1700005330,
+          "latest_event_id": "incident_esc_01:active:1700005030",
+          "details": [
+            {
+              "event_id": "incident_esc_01:active:1700005030",
+              "incident_id": "incident_esc_01",
+              "observed_at": 1700005030,
+              "summary": "active incident (incident_esc_01): invocation-uncertain",
+              "task_id": "task_fixture_000000000000000000001"
+            }
+          ]
+        }
+      },
+      {
+        "id": "message_perm_fixture_1",
+        "sender_id": "agent_worker_b_fixture_00000000004",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "permission",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700005020,
+        "expires_at": 1700005920,
+        "revision": 1,
+        "body": "Permission help required for workspace.",
+        "alert": {
+          "schema_version": 1,
+          "group_id": "alertgrp_cbf40fd604ee011fe3a7a034a95064f0",
+          "semantic_key": "56257ed4bfa0081976a1b8c3ad200695000c40a8f5074a8acc331841b6e42d91",
+          "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:private",
+          "affected_agent_id": "agent_worker_b_fixture_00000000004",
+          "cause": "protected-permission",
+          "episode_key": "notice:message_perm_fixture_1",
+          "task_or_action": "notice:message_perm_fixture_1",
+          "severity": "critical",
+          "actionable_state": "protected-handoff",
+          "occurrence_count": 1,
+          "first_seen_at": 1700005020,
+          "last_seen_at": 1700005020,
+          "window_start_at": 1700005020,
+          "window_end_at": 1700005320,
+          "latest_event_id": "message_perm_fixture_1",
+          "details": [
+            {
+              "event_id": "message_perm_fixture_1",
+              "observed_at": 1700005020,
+              "summary": "permission handoff notice"
+            }
+          ]
+        }
+      },
+      {
+        "id": "message_help_fixture_1",
+        "sender_id": "agent_worker_b_fixture_00000000004",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "session",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700005025,
+        "expires_at": 1700005925,
+        "server_observed_at": 1700005055,
+        "revision": 1,
+        "body": "Assistance help requested for screen approval.",
+        "help": {
+          "mode": "screen",
+          "purpose": "screen",
+          "project_id": "project_fixture_000000000000000001",
+          "task_id": "task_fixture_000000000000000000002",
+          "screen_id": "screen_1",
+          "reason": "Approve OS prompt"
+        },
+        "alert": {
+          "schema_version": 1,
+          "group_id": "alertgrp_7df1fd034a2e0e8f63a762ddeb13f39d",
+          "semantic_key": "de86a905827fdd38fdb1dc56baff71f36072da8a61231f50b3e91d862fb512e0",
+          "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:founder-only",
+          "affected_agent_id": "agent_worker_b_fixture_00000000004",
+          "cause": "assistance-help:screen",
+          "episode_key": "notice:message_help_fixture_1",
+          "task_or_action": "task:task_fixture_000000000000000000002:notice:message_help_fixture_1",
+          "severity": "critical",
+          "actionable_state": "protected-handoff",
+          "occurrence_count": 1,
+          "first_seen_at": 1700005025,
+          "last_seen_at": 1700005025,
+          "window_start_at": 1700005025,
+          "window_end_at": 1700005325,
+          "latest_event_id": "message_help_fixture_1",
+          "details": [
+            {
+              "event_id": "message_help_fixture_1",
+              "observed_at": 1700005025,
+              "summary": "assistance help requested (screen)"
+            }
+          ]
+        }
+      },
+      {
+        "id": "message_health_recovered_001",
+        "sender_id": "agent_worker_a_fixture_00000000003",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "health",
+        "urgent": false,
+        "response_requested": false,
+        "state": "pending",
+        "read_at": 1700005065,
+        "created_at": 1700005060,
+        "revision": 2,
+        "body": "Foundation server health observation for agent_worker_a_fixture_00000000003: observed recovery or transition (incident_noisy_42). Reason: within-phase-deadline. Current task scope: task_fixture_000000000000000000001.",
+        "alert": {
+          "schema_version": 1,
+          "group_id": "alertgrp_cfb00d03e6551cc24da420826d5a7798",
+          "semantic_key": "50369e9e2f1bf6babfb7f23f8ce7850fb4f79162befcbf7cb01f3181f0042167",
+          "recipient_scope": "recipient:agent_founder_fixture_000000000001|scope:founder-only",
+          "affected_agent_id": "agent_worker_a_fixture_00000000003",
+          "cause": "controller-error:unavailable",
+          "episode_key": "agent-health:gen:1:task:task_fixture_000000000000000000001",
+          "task_or_action": "task:task_fixture_000000000000000000001",
+          "severity": "info",
+          "actionable_state": "resolved",
+          "occurrence_count": 1,
+          "first_seen_at": 1700005060,
+          "last_seen_at": 1700005060,
+          "window_start_at": 1700005060,
+          "window_end_at": 1700005360,
+          "latest_event_id": "incident_noisy_42:resolved:1700005060",
+          "details": [
+            {
+              "event_id": "incident_noisy_42:resolved:1700005060",
+              "incident_id": "incident_noisy_42",
+              "observed_at": 1700005060,
+              "summary": "observed recovery or transition (incident_noisy_42): within-phase-deadline",
+              "task_id": "task_fixture_000000000000000000001"
+            }
+          ]
+        }
+      },
+      {
+        "id": "message_health_legacy_001",
+        "sender_id": "agent_worker_b_fixture_00000000004",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "health",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700004000,
+        "revision": 1,
+        "body": "Foundation server health observation for agent_worker_b_fixture_00000000004: active incident (incident_leg_1). Reason: provider-reply-invalid. Next authorized action: Wait for retry. Since 2023-11-14T23:20:00Z; observed 2023-11-14T23:20:00Z. Current task scope: task_fixture_000000000000000000002."
+      },
+      {
+        "id": "message_health_legacy_002",
+        "sender_id": "agent_worker_b_fixture_00000000004",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "health",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700004299,
+        "revision": 1,
+        "body": "Foundation server health observation for agent_worker_b_fixture_00000000004: active incident (incident_leg_2). Reason: provider-reply-invalid. Next authorized action: Wait for retry. Since 2023-11-14T23:24:59Z; observed 2023-11-14T23:24:59Z. Current task scope: task_fixture_000000000000000000002."
+      },
+      {
+        "id": "message_health_legacy_003",
+        "sender_id": "agent_worker_b_fixture_00000000004",
+        "recipient_id": "agent_founder_fixture_000000000001",
+        "origin": "service",
+        "kind": "health",
+        "urgent": true,
+        "response_requested": false,
+        "state": "pending",
+        "created_at": 1700004300,
+        "revision": 1,
+        "body": "Foundation server health observation for agent_worker_b_fixture_00000000004: active incident (incident_leg_3). Reason: provider-reply-invalid. Next authorized action: Wait for retry. Since 2023-11-14T23:25:00Z; observed 2023-11-14T23:25:00Z. Current task scope: task_fixture_000000000000000000002."
+      }
+    ],
+    "expected_deduplicated_messages": 9,
+    "expected_groups": 8,
+    "expected_unread_items": 8,
+    "expected_unread_groups": 7,
+    "expected_legacy_window_1_count": 2,
+    "expected_legacy_window_2_count": 1,
+    "expected_protected_handoff_ids": [
+      "message_auth_fixture_1",
+      "message_perm_fixture_1",
+      "message_help_fixture_1"
+    ]
+  }
+}

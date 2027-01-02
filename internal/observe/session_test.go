@@ -149,3 +149,43 @@ func TestObserverRejectsMutatingAndUnboundedQueries(t *testing.T) {
 		t.Fatal("background provider probing was permitted")
 	}
 }
+
+func TestAlertRefreshFilterScoping(t *testing.T) {
+	inboxQ := Query{Kind: "inbox", Limit: 50}
+	historyQ := Query{Kind: "messageHistory", Limit: 50}
+	msgQ := Query{Kind: "message", ID: "message_alert_1"}
+	threadQ := Query{Kind: "thread", ID: "message_dm_1"}
+	threadPageQ := Query{Kind: "threadPage", ID: "message_dm_1"}
+
+	refresh := domain.Update{Topic: "alert-refresh", SourceID: "message_alert_1"}
+
+	privateInbox, _, err := Filters([]Query{inboxQ, historyQ}, "agent_founder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !privateInbox.Matches(refresh, "agent_founder") {
+		t.Fatal("inbox/messageHistory filter must subscribe to alert-refresh")
+	}
+	if !inboxQ.Matches(refresh, "agent_founder") || !historyQ.Matches(refresh, "agent_founder") {
+		t.Fatal("inbox and messageHistory queries must match alert-refresh")
+	}
+
+	privateMsg, _, err := Filters([]Query{msgQ}, "agent_founder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !privateMsg.Matches(refresh, "agent_founder") || !msgQ.Matches(refresh, "agent_founder") {
+		t.Fatal("single-message query must match alert-refresh by source ID")
+	}
+	if msgQ.Matches(domain.Update{Topic: "alert-refresh", SourceID: "message_other"}, "agent_founder") {
+		t.Fatal("single-message query must not match another alert's refresh")
+	}
+
+	privateThread, _, err := Filters([]Query{threadQ, threadPageQ}, "agent_founder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if privateThread.Matches(refresh, "agent_founder") || threadQ.Matches(refresh, "agent_founder") || threadPageQ.Matches(refresh, "agent_founder") {
+		t.Fatal("thread queries must not subscribe to or match alert-refresh")
+	}
+}

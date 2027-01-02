@@ -90,6 +90,15 @@ func (s *Store) RequestAssistanceHelp(ctx context.Context, actor string, req dom
 		for _, recipient := range recipients {
 			message := domain.Message{ID: domain.NewID("message_help"), SenderID: a.ID, RecipientID: recipient,
 				Body: body, Help: &req, ServerObservedAt: now, Origin: "service", Kind: "session", Urgent: true, State: "pending", CreatedAt: now, ExpiresAt: help.ExpiresAt, Revision: 1}
+			accessScope := "project-delegate"
+			if recipient == founder.ID {
+				accessScope = "founder-only"
+			}
+			taskOrAction := "notice:" + message.ID
+			if req.TaskID != "" {
+				taskOrAction = "task:" + req.TaskID + ":notice:" + message.ID
+			}
+			attachProtectedAlertMeta(&message, accessScope, a.ID, "assistance-help:"+req.Purpose, taskOrAction, "assistance help requested ("+req.Purpose+")")
 			message, err = insertMessage(ctx, tx, message)
 			if err != nil {
 				return domain.AssistanceHelp{}, err

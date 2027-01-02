@@ -38,6 +38,7 @@ func (s *Store) RequestAuthentication(ctx context.Context, actor, target string,
 			State: "pending", CreatedAt: now, ExpiresAt: now + domain.AuthenticationRequestTTL, Revision: 1,
 			AuthenticationRefresh: &domain.AuthenticationRefresh{Provider: req.Provider, ProjectID: req.ProjectID, Reason: req.Reason},
 		}
+		attachProtectedAlertMeta(&message, "private", target, "authentication-refresh:"+req.Provider, "provider:"+req.Provider+":notice:"+message.ID, "authentication refresh requested for "+req.Provider)
 		return insertMessage(ctx, tx, message)
 	})
 }

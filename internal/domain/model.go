@@ -438,6 +438,7 @@ type Message struct {
 	Insistence            bool                   `json:"insistence,omitempty"`
 	Request               *MessageActionState    `json:"request,omitempty"`
 	RequestUpdate         *MessageActionUpdate   `json:"request_update,omitempty"`
+	Alert                 *AlertGroup            `json:"alert,omitempty"`
 }
 
 type Session struct {

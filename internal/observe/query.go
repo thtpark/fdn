@@ -124,7 +124,9 @@ func (q Query) Matches(u domain.Update, actor string) bool {
 		return u.TaskID == q.ID && (u.Topic == "comment" || u.Topic == "worklog")
 	case "entry":
 		return u.SourceID == q.ID && (u.Topic == "comment" || u.Topic == "worklog")
-	case "inbox", "messageHistory", "thread", "threadPage":
+	case "inbox", "messageHistory":
+		return u.Topic == "message" || u.Topic == "alert-refresh"
+	case "thread", "threadPage":
 		return u.Topic == "message"
 	case "rooms":
 		return u.Topic == "room" || u.Topic == "project" || u.Topic == "project-creation" || u.Topic == "task"
@@ -183,7 +185,9 @@ func Filters(queries []Query, actor string) (domain.UpdateFilter, domain.UpdateF
 		case "publication", "publicationVersions":
 			public.Sources = append(public.Sources, q.ID)
 		case "status", "identity", "work":
-		case "inbox", "messageHistory", "thread", "threadPage":
+		case "inbox", "messageHistory":
+			private.Topics = append(private.Topics, "message", "alert-refresh")
+		case "thread", "threadPage":
 			private.Topics = append(private.Topics, "message")
 		case "rooms":
 			private.Topics = append(private.Topics, "room")

@@ -18,7 +18,13 @@ type recoveryNoticeReceipt struct {
 	Recipients []string `json:"recipients"`
 }
 
-type recoveryNotices map[string][]string
+type recoveryNoticeBatch struct {
+	tasks     []string
+	holds     []string
+	assignees []string
+}
+
+type recoveryNotices map[string]*recoveryNoticeBatch
 
 // A retained recovery may belong to a previous execution. Only a settled
 // inspection for the current run can block a fresh automatic inspection.
@@ -109,17 +115,54 @@ func (notices recoveryNotices) observe(ctx context.Context, tx *sql.Tx, roster p
 		return true, err
 	}
 	receipt.Recipients = append(receipt.Recipients, to)
-	notices[to] = append(notices[to], "@"+t.ID)
+	batch := notices[to]
+	if batch == nil {
+		batch = &recoveryNoticeBatch{}
+		notices[to] = batch
+	}
+	batch.tasks = append(batch.tasks, "@"+t.ID)
+	batch.holds = append(batch.holds, condition)
+	if t.AssigneeID != "" && !slices.Contains(batch.assignees, t.AssigneeID) {
+		batch.assignees = append(batch.assignees, t.AssigneeID)
+	}
 	return true, saveHealthSetting(ctx, tx, setting, receipt)
 }
 
-func (notices recoveryNotices) send(ctx context.Context, tx *sql.Tx, project string, now int64) error {
-	for to, tasks := range notices {
-		body := fmt.Sprintf("Automatic recovery needs review in @%s for %s. An inspection could not establish safe continuation or the approved budget is spent. Check the latest run, recovery evidence and external effects. Reuse linked work. If the budget is spent, scope only the remaining corrective work with an owner. No retry is authorized by this notice.", project, strings.Join(tasks, ", "))
-		_, err := insertMessage(ctx, tx, domain.Message{
-			ID:       domain.HealthMessageID(domain.NewID("incident"), "active", to),
-			SenderID: to, RecipientID: to, Origin: "service", Kind: "health",
-			Body: body, Urgent: true, State: "pending", CreatedAt: now, Revision: 1,
+func (notices recoveryNotices) send(ctx context.Context, s *Store, tx *sql.Tx, founder, project string, now int64) error {
+	for to, batch := range notices {
+		body := fmt.Sprintf("Automatic recovery needs review in @%s for %s. An inspection could not establish safe continuation or the approved budget is spent. Check the latest run, recovery evidence and external effects. Reuse linked work. If the budget is spent, scope only the remaining corrective work with an owner. No retry is authorized by this notice.", project, strings.Join(batch.tasks, ", "))
+		holds := slices.Clone(batch.holds)
+		slices.Sort(holds)
+		holdDigest := domain.Hash(strings.Join(holds, ","))[:16]
+		accessScope := "project-delegate"
+		if to == founder {
+			accessScope = "founder-only"
+		}
+		affectedAgent := ""
+		if len(batch.assignees) == 1 {
+			affectedAgent = batch.assignees[0]
+		}
+		incidentID := domain.NewID("incident")
+		_, _, err := s.emitAlertTx(ctx, tx, AlertOccurrenceInput{
+			MessageID:       domain.HealthMessageID(incidentID, "active", to),
+			SenderID:        to,
+			RecipientID:     to,
+			AccessScope:     accessScope,
+			AffectedAgentID: affectedAgent,
+			Cause:           "recovery-review",
+			EpisodeKey:      "recovery-hold:" + holdDigest,
+			TaskOrAction:    "project:" + project,
+			Severity:        "critical",
+			ActionableState: "action-required",
+			Kind:            "health",
+			Origin:          "service",
+			Urgent:          true,
+			EventID:         fmt.Sprintf("recovery-review:%s:%s:%s", project, to, holdDigest),
+			IncidentID:      incidentID,
+			ObservedAt:      now,
+			Summary:         fmt.Sprintf("recovery review needed in %s (%d task(s))", project, len(batch.tasks)),
+			Body:            body,
+			ProjectID:       project,
 		})
 		if err != nil {
 			return err

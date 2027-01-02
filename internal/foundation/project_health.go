@@ -305,16 +305,37 @@ ORDER BY id LIMIT ?`, p.ID, state.Cursor, projectHealthTasks+1)
 		}
 		// Enrolled senders can also read a private message. Both parties must
 		// be the Founder so this service observation stays Founder-only.
-		id := domain.HealthMessageID(domain.NewID("incident"), "active", founder)
+		incidentID := domain.NewID("incident")
+		id := domain.HealthMessageID(incidentID, "active", founder)
 		body := fmt.Sprintf("Foundation project @%s needs attention. Check %s on @%s and the remaining project queue. %s", p.ID, duty, t.ID, reason)
-		_, err = insertMessage(ctx, tx, domain.Message{ID: id, SenderID: founder, RecipientID: founder, Origin: "service",
-			Kind: "health", Body: body, Urgent: true, ResponseRequest: false, State: "pending", CreatedAt: now, Revision: 1})
+		_, _, err = s.emitAlertTx(ctx, tx, AlertOccurrenceInput{
+			MessageID:       id,
+			SenderID:        founder,
+			RecipientID:     founder,
+			AccessScope:     "founder-only",
+			AffectedAgentID: t.AssigneeID,
+			Cause:           "project-attention:" + duty,
+			EpisodeKey:      "project-health:" + p.ID,
+			TaskOrAction:    "task:" + t.ID,
+			Severity:        "warning",
+			ActionableState: "action-required",
+			Kind:            "health",
+			Origin:          "service",
+			Urgent:          true,
+			EventID:         fmt.Sprintf("project-health:%s:%s:%s:%d", p.ID, t.ID, duty, t.UpdatedAt),
+			IncidentID:      incidentID,
+			ObservedAt:      now,
+			Summary:         fmt.Sprintf("project attention (%s) on %s", duty, t.ID),
+			Body:            body,
+			TaskID:          t.ID,
+			ProjectID:       p.ID,
+		})
 		if err != nil {
 			return err
 		}
 		state.NotifiedAt, state.Pending = now, true
 	}
-	if err := recovery.send(ctx, tx, p.ID, now); err != nil {
+	if err := recovery.send(ctx, s, tx, founder, p.ID, now); err != nil {
 		return err
 	}
 	if state.Cursor == "" {

@@ -17,6 +17,7 @@ import (
 type messageClient struct {
 	discovery               discoveryCache
 	responsibilityDiscovery discoveryCache
+	alertGroupingDiscovery  discoveryCache
 	dial                    func(context.Context) (net.Conn, error)
 	mu                      sync.Mutex
 	session                 *message.Session
