@@ -7,10 +7,11 @@ for migrations.
 Native message protocol version is **2**. Server SQLite migration version is
 **19**. Local-worker SQLite remains **1**. Existing SQL5-SQL18 databases advance
 through ordered SQL19 after verified SQL10 filesystem materialization.
-SQL19 adds `alert_groups` and `alert_event_receipts` (with semantic-key/window
-indexes) for durable five-minute alert coalescing and replay idempotency without
-rewriting SQL1-SQL18; SQL18 binaries cannot open SQL19, and legacy ungrouped
-messages remain readable.
+SQL19 adds `alert_groups`, `alert_event_receipts`, and `alert_refresh_state`
+(with semantic-key, window, and observer-refresh indexes) for durable
+five-minute alert coalescing, replay idempotency, and bodyless observer refresh
+hints without rewriting SQL1-SQL18; SQL18 binaries cannot open SQL19, and legacy
+ungrouped messages remain readable.
 SQL18 adds `task_dependencies(task_id, prerequisite_id)`, the reverse index
 `task_dependents` and a partial `tasks_outcome_owner` index. SQL17 binaries
 cannot open SQL18. Existing tasks have no implicit policy or dependencies.
@@ -214,8 +215,9 @@ creates a whole-desktop profile or screen authorization.
 | `entries` | Creator-owned comment/worklog, body generation/revision, task/reply references, mentions; server-only run/spec/result/decision provenance on verification and pre-acceptance rework feedback |
 | `attention` | Recipient/entry/body-generation receipt: pending, handled, deferred or stale |
 | `messages` | Immutable private payload (with optional coalesced `alert` group metadata updated in-place without bumping revision or emitting duplicate notifications), explicit recipient `read_at`, independent disposition/revision, urgency and declared origin/kind; protected server-only `agent-operation` controls/results are excluded from ordinary inbox/read/disposition mutation |
-| `alert_groups` | Fixed five-minute (`[window_start_at, window_end_at)`) alert coalescing windows keyed by canonical semantic key (`recipient_scope`, `affected_agent_id`, `cause`, `episode_key`, `task_or_action`, `severity`, `actionable_state`), persisted occurrence counter, first/latest timestamps, bounded non-secret occurrence details (max 16) and primary `message_id` |
+| `alert_groups` | Fixed five-minute (`[window_start_at, window_end_at)`) alert coalescing windows keyed by canonical semantic key (`recipient_scope`, `affected_agent_id`, `cause`, `episode_key`, `task_or_action`, `severity`, `actionable_state`), persisted occurrence counter, first/latest timestamps, `refresh_sequence` for scoped observer invalidation without duplicating `update_feed` rows, bounded non-secret occurrence details (max 16) and primary `message_id` |
 | `alert_event_receipts` | Durable `(semantic_key, event_id)` replay-idempotency receipts linking each source occurrence to its `group_id` so retries and replays across restarts count once and never open extra windows |
+| `alert_refresh_state` | Singleton monotonic `sequence` counter advanced on in-window alert coalescing so scoped `alert-refresh` observers re-snapshot live occurrence counts without emitting duplicate `update_feed` notifications |
 | `sessions` | Private requester/target/project scope, mode/purpose, explicit-open flag, consent state, expiry/revision |
 | `assistance_grants` | Persistent requester/target, mode/purpose/provider/project scope; Founder issuance/revocation, active/revision/attribution; no connection-lifetime coupling |
 | `histories` | Latest three snapshots per mutable source, global sequence, authenticated actor, action, reason, time |

@@ -80,11 +80,16 @@ group_id     = "alertgrp_" + lowercase_hex(SHA256(UTF8(semantic_key + "|" + deci
     five-minute window covers all existing events in that window (`last_seen_at
     < observed_at + 300`) and does not overlap a prior window absorbs cleanly
     into that group while keeping `group_id` and `message_id` stable.
-- Bounded notifications: Within any rolling five-minute window for one
-  `(recipient, semantic_key)`, the server creates at most one persisted alert
-  message and emits at most one logical `update_feed`/`update_recipients`
-  notification. In-place repeat counter updates do not bump `revision` or emit
-  duplicate notifications.
+- Bounded notifications and live observer refresh: Within any rolling
+  five-minute window for one `(recipient, semantic_key)`, the server creates at
+  most one persisted alert message and emits at most one logical
+  `update_feed`/`update_recipients` notification (`topic = "message"`). In-place
+  repeat counter updates do not bump `revision` or insert duplicate
+  `update_feed` rows; instead they advance a bounded `alert_groups`
+  `refresh_sequence` that wakes only scoped `alert-refresh` / matching-source
+  observers (such as live `inbox`, `messageHistory`, and `message` views) so
+  continuously connected clients observe updated occurrence counts and latest
+  timestamps without reconnecting, polling, or waking unrelated consumers.
 - Quiet periods emit zero reminders.
 - Bounded audit details: `details` keeps at most 16 `AlertOccurrence` items per
   group (retaining the earliest trigger plus the 15 most recent non-secret
@@ -124,9 +129,16 @@ Grouping grants no authority and discards no pending action.
   `Go_Message` projected to fields 1..25.
 - Older persisted messages without `alert` metadata remain readable. Clients
   must render legacy ungrouped alerts cleanly:
-  - Coalesce legacy ungrouped `kind == "health"` messages sharing inferred
-    `(recipient, sender/affected_agent, normalized_reason, task_ref, urgency,
-    resolved_state)` inside `[first_created_at, first_created_at + 300)`.
+  - Coalesce legacy ungrouped `kind == "health"` messages only when an explicit
+    legacy producer shape identifies `(recipient, affected_agent, cause,
+    episode/task/project scope, urgency, resolved_state)` inside
+    `[first_created_at, first_created_at + 300)`. Keep unidentified legacy
+    service notices and distinct responsibility handoffs on separate rows rather
+    than merging unrelated records or attributing self-addressed notices
+    (`sender_id == recipient_id`) to the recipient.
+  - Preserve legacy group identity (`group_id`) across live updates when an
+    earlier equivalent record arrives inside the same five-minute window so
+    active selection, expansion state, and keyboard focus remain intact.
   - Never merge distinct legacy protected handoffs (`authentication`,
     `authentication-refresh`, `permission`, `session` / `help` / `help_scope`).
 

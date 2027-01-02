@@ -217,11 +217,11 @@ func (s *Store) emitAlertTx(ctx context.Context, tx *sql.Tx, in AlertOccurrenceI
 		return domain.Message{}, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO alert_groups(
-		group_id, semantic_key, recipient_id, message_id,
+		group_id, semantic_key, sender_id, recipient_id, message_id,
 		window_start_at, window_end_at, first_seen_at, last_seen_at,
-		occurrence_count, data
-	) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		group.GroupID, group.SemanticKey, in.RecipientID, msg.ID,
+		occurrence_count, refresh_sequence, data
+	) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+		group.GroupID, group.SemanticKey, in.SenderID, in.RecipientID, msg.ID,
 		group.WindowStartAt, group.WindowEndAt, group.FirstSeenAt, group.LastSeenAt,
 		group.OccurrenceCount, groupBytes,
 	); err != nil {
@@ -319,10 +319,17 @@ func coalesceIntoAlertWindow(ctx context.Context, tx *sql.Tx, existing storedAle
 	if err != nil {
 		return domain.Message{}, false, err
 	}
+	if _, err := tx.ExecContext(ctx, "UPDATE alert_refresh_state SET sequence = sequence + 1 WHERE id = 1"); err != nil {
+		return domain.Message{}, false, err
+	}
+	var refreshSeq int64
+	if err := tx.QueryRowContext(ctx, "SELECT sequence FROM alert_refresh_state WHERE id = 1").Scan(&refreshSeq); err != nil {
+		return domain.Message{}, false, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE alert_groups
-SET window_start_at = ?, window_end_at = ?, first_seen_at = ?, last_seen_at = ?, occurrence_count = ?, data = ?
+SET window_start_at = ?, window_end_at = ?, first_seen_at = ?, last_seen_at = ?, occurrence_count = ?, refresh_sequence = ?, data = ?
 WHERE group_id = ?`,
-		group.WindowStartAt, group.WindowEndAt, group.FirstSeenAt, group.LastSeenAt, group.OccurrenceCount, groupBytes, group.GroupID,
+		group.WindowStartAt, group.WindowEndAt, group.FirstSeenAt, group.LastSeenAt, group.OccurrenceCount, refreshSeq, groupBytes, group.GroupID,
 	); err != nil {
 		return domain.Message{}, false, err
 	}

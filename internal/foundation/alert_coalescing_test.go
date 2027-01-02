@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/thtpark/fdn/internal/database"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/observe"
 )
 
 type alertGroupingFixtureFile struct {
@@ -975,4 +977,538 @@ func TestAlertCoalescingSQL19MigrationPreservesLegacyMessages(t *testing.T) {
 	if _, err := database.Open(ctx, dbPath, serverSchemas()[:18], 5); err == nil {
 		t.Fatal("SQL18 schema unexpectedly opened an SQL19 database")
 	}
+}
+
+func TestCoalescedAlertRepeatsWakeScopedObserversWithoutFloodingUpdateFeed(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	base := int64(1700008000)
+
+	// Emit occurrence 1: creates the alert message and emits 1 logical notification.
+	first, created, err := f.s.EmitAlert(ctx, AlertOccurrenceInput{
+		SenderID:        f.worker.ID,
+		RecipientID:     f.founder.ID,
+		AccessScope:     "founder-only",
+		AffectedAgentID: f.worker.ID,
+		Cause:           "controller-error:unavailable",
+		EpisodeKey:      "agent-health:gen:1:agent:" + f.worker.ID,
+		TaskOrAction:    "agent:" + f.worker.ID,
+		Severity:        "critical",
+		ActionableState: "active",
+		Kind:            "health",
+		Origin:          "service",
+		Urgent:          true,
+		EventID:         "evt_obs_000",
+		ObservedAt:      base,
+		Summary:         "occurrence 0",
+		Body:            "Observed burst incident",
+	})
+	if err != nil || !created {
+		t.Fatalf("first EmitAlert failed: created=%v err=%v", created, err)
+	}
+	notifAfterFirst := recipientMessageNotificationCount(t, f.s, f.founder.ID)
+
+	// Capture watermarks after occurrence 1 across four distinct consumer classes:
+	// 1. Unfiltered daemon feed (Updates / WaitUpdates)
+	// 2. Plain message-topic scoped feed (without alert-refresh)
+	// 3. Inbox observer scoped feed (message + alert-refresh)
+	// 4. Single-message observer scoped feed (Sources: [first.ID])
+	// 5. Unrelated actor inbox observer (strict recipient isolation)
+	unfilteredCursor, err := f.s.Updates(ctx, f.founder.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainMsgFilter := domain.UpdateFilter{Topics: []string{"message"}}
+	plainMsgCursor, err := f.s.ScopedUpdates(ctx, f.founder.ID, "", 50, plainMsgFilter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxFilter := domain.UpdateFilter{Topics: []string{"message", "alert-refresh"}}
+	inboxCursor, err := f.s.ScopedUpdates(ctx, f.founder.ID, "", 50, inboxFilter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgFilter := domain.UpdateFilter{Sources: []string{first.ID}}
+	msgCursor, err := f.s.ScopedUpdates(ctx, f.founder.ID, "", 50, msgFilter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCursor, err := f.s.ScopedUpdates(ctx, f.other.ID, "", 50, inboxFilter)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start blocking waiters before emitting repeats 2..100.
+	inboxWaitCtx, cancelInboxWait := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelInboxWait()
+	inboxCh := make(chan domain.Page[domain.Update], 1)
+	inboxErrCh := make(chan error, 1)
+	go func() {
+		p, err := f.s.WaitScopedUpdates(inboxWaitCtx, f.founder.ID, inboxCursor.NextCursor, 50, inboxFilter)
+		if err != nil {
+			inboxErrCh <- err
+			return
+		}
+		inboxCh <- p
+	}()
+
+	msgWaitCtx, cancelMsgWait := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelMsgWait()
+	msgCh := make(chan domain.Page[domain.Update], 1)
+	msgErrCh := make(chan error, 1)
+	go func() {
+		p, err := f.s.WaitScopedUpdates(msgWaitCtx, f.founder.ID, msgCursor.NextCursor, 50, msgFilter)
+		if err != nil {
+			msgErrCh <- err
+			return
+		}
+		msgCh <- p
+	}()
+
+	unfilteredWaitCtx, cancelUnfiltered := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancelUnfiltered()
+	unfilteredWoke := make(chan domain.Page[domain.Update], 1)
+	go func() {
+		if p, err := f.s.WaitUpdates(unfilteredWaitCtx, f.founder.ID, unfilteredCursor.NextCursor, 50); err == nil {
+			unfilteredWoke <- p
+		}
+	}()
+
+	otherWaitCtx, cancelOther := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancelOther()
+	otherWoke := make(chan domain.Page[domain.Update], 1)
+	go func() {
+		if p, err := f.s.WaitScopedUpdates(otherWaitCtx, f.other.ID, otherCursor.NextCursor, 50, inboxFilter); err == nil {
+			otherWoke <- p
+		}
+	}()
+
+	// Allow waiters to register before coalescing occurrences 2..100.
+	time.Sleep(30 * time.Millisecond)
+
+	for i := 1; i < 100; i++ {
+		msg, created, err := f.s.EmitAlert(ctx, AlertOccurrenceInput{
+			SenderID:        f.worker.ID,
+			RecipientID:     f.founder.ID,
+			AccessScope:     "founder-only",
+			AffectedAgentID: f.worker.ID,
+			Cause:           "controller-error:unavailable",
+			EpisodeKey:      "agent-health:gen:1:agent:" + f.worker.ID,
+			TaskOrAction:    "agent:" + f.worker.ID,
+			Severity:        "critical",
+			ActionableState: "active",
+			Kind:            "health",
+			Origin:          "service",
+			Urgent:          true,
+			EventID:         fmt.Sprintf("evt_obs_%03d", i),
+			ObservedAt:      base + int64(i),
+			Summary:         fmt.Sprintf("occurrence %d", i),
+			Body:            "Observed burst incident",
+		})
+		if err != nil || created || msg.ID != first.ID {
+			t.Fatalf("repeat[%d] failed: id=%s created=%v err=%v", i, msg.ID, created, err)
+		}
+	}
+
+	// Verify 0 duplicate update_feed rows or unfiltered notifications were emitted.
+	if got := recipientMessageNotificationCount(t, f.s, f.founder.ID); got != notifAfterFirst {
+		t.Fatalf("coalesced repeats must not add update_feed message rows: got %d want %d", got, notifAfterFirst)
+	}
+	unfilteredPage, err := f.s.Updates(ctx, f.founder.ID, unfilteredCursor.NextCursor, 50)
+	if err != nil || len(unfilteredPage.Items) != 0 {
+		t.Fatalf("unfiltered Updates unexpectedly returned %d items (err=%v)", len(unfilteredPage.Items), err)
+	}
+	plainMsgPage, err := f.s.ScopedUpdates(ctx, f.founder.ID, plainMsgCursor.NextCursor, 50, plainMsgFilter)
+	if err != nil || len(plainMsgPage.Items) != 0 {
+		t.Fatalf("plain message-topic filter unexpectedly returned %d items (err=%v)", len(plainMsgPage.Items), err)
+	}
+
+	// Both scoped observers must wake with alert-refresh for first.ID.
+	var inboxPage domain.Page[domain.Update]
+	select {
+	case err := <-inboxErrCh:
+		t.Fatalf("inbox WaitScopedUpdates error: %v", err)
+	case inboxPage = <-inboxCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("inbox scoped observer did not wake on coalesced alert repeat")
+	}
+	if len(inboxPage.Items) != 1 || inboxPage.Items[0].Topic != "alert-refresh" || inboxPage.Items[0].SourceID != first.ID {
+		t.Fatalf("unexpected inbox refresh items: %+v", inboxPage.Items)
+	}
+
+	var msgPage domain.Page[domain.Update]
+	select {
+	case err := <-msgErrCh:
+		t.Fatalf("message WaitScopedUpdates error: %v", err)
+	case msgPage = <-msgCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("single-message scoped observer did not wake on coalesced alert repeat")
+	}
+	if len(msgPage.Items) != 1 || msgPage.Items[0].Topic != "alert-refresh" || msgPage.Items[0].SourceID != first.ID {
+		t.Fatalf("unexpected message refresh items: %+v", msgPage.Items)
+	}
+
+	// Drain any remaining repeats that happened after the initial wake and verify quiet period returns 0 items.
+	drainCursor := inboxPage.NextCursor
+	for range 200 {
+		p, err := f.s.ScopedUpdates(ctx, f.founder.ID, drainCursor, 50, inboxFilter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drainCursor = p.NextCursor
+		if len(p.Items) == 0 {
+			break
+		}
+	}
+	quietPage, err := f.s.ScopedUpdates(ctx, f.founder.ID, drainCursor, 50, inboxFilter)
+	if err != nil || len(quietPage.Items) != 0 {
+		t.Fatalf("quiet period must return 0 alert-refresh items: got %+v err=%v", quietPage.Items, err)
+	}
+
+	// Confirm unfiltered WaitUpdates and unrelated actor never woke.
+	select {
+	case p := <-unfilteredWoke:
+		t.Fatalf("unfiltered WaitUpdates unexpectedly woke on coalesced repeat: %+v", p.Items)
+	case <-unfilteredWaitCtx.Done():
+	}
+	select {
+	case p := <-otherWoke:
+		t.Fatalf("unrelated actor unexpectedly woke on another recipient's alert: %+v", p.Items)
+	case <-otherWaitCtx.Done():
+	}
+	otherPage, err := f.s.ScopedUpdates(ctx, f.other.ID, otherCursor.NextCursor, 50, inboxFilter)
+	if err != nil || len(otherPage.Items) != 0 {
+		t.Fatalf("unrelated actor observed alert-refresh leak: %+v err=%v", otherPage.Items, err)
+	}
+
+	// Verify pagination across multiple refreshed alert groups with limit=1 never skips.
+	second, created, err := f.s.EmitAlert(ctx, AlertOccurrenceInput{
+		SenderID:        f.worker.ID,
+		RecipientID:     f.founder.ID,
+		AccessScope:     "founder-only",
+		AffectedAgentID: f.worker.ID,
+		Cause:           "provider-reply-invalid",
+		EpisodeKey:      "agent-health:gen:1:agent:" + f.worker.ID,
+		TaskOrAction:    "agent:" + f.worker.ID,
+		Severity:        "warning",
+		ActionableState: "active",
+		Kind:            "health",
+		Origin:          "service",
+		Urgent:          true,
+		EventID:         "evt_obs_second_000",
+		ObservedAt:      base + 120,
+		Summary:         "second group 0",
+		Body:            "Second distinct alert",
+	})
+	if err != nil || !created {
+		t.Fatalf("second EmitAlert failed: created=%v err=%v", created, err)
+	}
+	pageCursor, err := f.s.ScopedUpdates(ctx, f.founder.ID, "", 50, inboxFilter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trigger coalesced repeats on both groups.
+	if _, _, err := f.s.EmitAlert(ctx, AlertOccurrenceInput{
+		SenderID: f.worker.ID, RecipientID: f.founder.ID, AccessScope: "founder-only",
+		AffectedAgentID: f.worker.ID, Cause: "controller-error:unavailable",
+		EpisodeKey: "agent-health:gen:1:agent:" + f.worker.ID, TaskOrAction: "agent:" + f.worker.ID,
+		Severity: "critical", ActionableState: "active", Kind: "health", Origin: "service", Urgent: true,
+		EventID: "evt_obs_100", ObservedAt: base + 121, Summary: "first repeat", Body: "Observed burst incident",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.EmitAlert(ctx, AlertOccurrenceInput{
+		SenderID: f.worker.ID, RecipientID: f.founder.ID, AccessScope: "founder-only",
+		AffectedAgentID: f.worker.ID, Cause: "provider-reply-invalid",
+		EpisodeKey: "agent-health:gen:1:agent:" + f.worker.ID, TaskOrAction: "agent:" + f.worker.ID,
+		Severity: "warning", ActionableState: "active", Kind: "health", Origin: "service", Urgent: true,
+		EventID: "evt_obs_second_001", ObservedAt: base + 122, Summary: "second repeat", Body: "Second distinct alert",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p1, err := f.s.ScopedUpdates(ctx, f.founder.ID, pageCursor.NextCursor, 1, inboxFilter)
+	if err != nil || len(p1.Items) != 1 || p1.Items[0].SourceID != first.ID {
+		t.Fatalf("page 1 mismatch: %+v err=%v", p1.Items, err)
+	}
+	p2, err := f.s.ScopedUpdates(ctx, f.founder.ID, p1.NextCursor, 1, inboxFilter)
+	if err != nil || len(p2.Items) != 1 || p2.Items[0].SourceID != second.ID {
+		t.Fatalf("page 2 mismatch: %+v err=%v", p2.Items, err)
+	}
+	p3, err := f.s.ScopedUpdates(ctx, f.founder.ID, p2.NextCursor, 1, inboxFilter)
+	if err != nil || len(p3.Items) != 0 {
+		t.Fatalf("page 3 should be empty: %+v err=%v", p3.Items, err)
+	}
+}
+
+type storeObserveSource struct {
+	store       *Store
+	actor       domain.AgentIdentity
+	mu          sync.Mutex
+	threadReads int
+}
+
+func (s *storeObserveSource) Identity(context.Context) (domain.AgentIdentity, error) {
+	return s.actor, nil
+}
+
+func (s *storeObserveSource) Snapshot(ctx context.Context, q observe.Query) (json.RawMessage, error) {
+	switch q.Kind {
+	case "inbox":
+		limit := q.Limit
+		if limit == 0 {
+			limit = 50
+		}
+		page, err := s.store.Inbox(ctx, s.actor.AgentID, q.Cursor, limit, q.Urgent)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(page)
+	case "message":
+		msg, err := s.store.Message(ctx, s.actor.AgentID, q.ID)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(msg)
+	case "thread":
+		s.mu.Lock()
+		s.threadReads++
+		s.mu.Unlock()
+		items, err := s.store.MessageThread(ctx, s.actor.AgentID, q.ID)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(items)
+	default:
+		return nil, domain.Fail(domain.Invalid, "unsupported test query kind")
+	}
+}
+
+func (s *storeObserveSource) Updates(ctx context.Context, cursor string, filter domain.UpdateFilter, wait bool) (domain.Page[domain.Update], error) {
+	if wait {
+		return s.store.WaitScopedUpdates(ctx, s.actor.AgentID, cursor, 50, filter)
+	}
+	return s.store.ScopedUpdates(ctx, s.actor.AgentID, cursor, 50, filter)
+}
+
+func (s *storeObserveSource) Events(ctx context.Context, cursor string, filter domain.UpdateFilter, wait bool) (domain.Page[domain.Event], error) {
+	if wait {
+		return s.store.WaitScopedEvents(ctx, s.actor.AgentID, cursor, 50, filter)
+	}
+	return s.store.ScopedEvents(ctx, s.actor.AgentID, cursor, 50, filter)
+}
+
+func TestObserveSessionRefreshesLiveAlertCountsWithoutReconnect(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	base := int64(1700009000)
+
+	// Seed an unrelated ordinary direct message for thread subscription isolation check.
+	ordinary, err := f.s.SendMessage(ctx, f.worker.ID, domain.MessageRequest{
+		Command:     op(),
+		RecipientID: f.founder.ID,
+		Body:        "Ordinary message for thread isolation",
+		Origin:      "ai",
+		Kind:        "direct",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Emit occurrence 1 of the alert before subscribing.
+	first, created, err := f.s.EmitAlert(ctx, AlertOccurrenceInput{
+		SenderID:        f.worker.ID,
+		RecipientID:     f.founder.ID,
+		AccessScope:     "founder-only",
+		AffectedAgentID: f.worker.ID,
+		Cause:           "controller-error:unavailable",
+		EpisodeKey:      "agent-health:gen:1:agent:" + f.worker.ID,
+		TaskOrAction:    "agent:" + f.worker.ID,
+		Severity:        "critical",
+		ActionableState: "active",
+		Kind:            "health",
+		Origin:          "service",
+		Urgent:          true,
+		EventID:         "evt_live_000",
+		ObservedAt:      base,
+		Summary:         "live occurrence 0",
+		Body:            "Live observed alert",
+	})
+	if err != nil || !created {
+		t.Fatalf("EmitAlert[0] failed: created=%v err=%v", created, err)
+	}
+	notifBeforeBurst := recipientMessageNotificationCount(t, f.s, f.founder.ID)
+
+	founderIdentity, err := f.s.Identity(ctx, f.founder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &storeObserveSource{store: f.s, actor: founderIdentity}
+
+	input, send := io.Pipe()
+	read, output := io.Pipe()
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	done := make(chan error, 1)
+	go func() {
+		done <- observe.Run(runCtx, input, output, source)
+		output.Close()
+	}()
+	frames := make(chan observe.Frame, 64)
+	go func() {
+		dec := json.NewDecoder(read)
+		for {
+			var frame observe.Frame
+			if err := dec.Decode(&frame); err != nil {
+				return
+			}
+			frames <- frame
+		}
+	}()
+	nextFrame := func() observe.Frame {
+		t.Helper()
+		select {
+		case frame := <-frames:
+			return frame
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for observe frame")
+			return observe.Frame{}
+		}
+	}
+
+	if frame := nextFrame(); frame.Type != "ready" {
+		t.Fatalf("expected ready frame, got %+v", frame)
+	}
+	enc := json.NewEncoder(send)
+	if err := enc.Encode(observe.Request{
+		ID: "sub-live-alerts",
+		Op: "subscribe",
+		Queries: []observe.Query{
+			{Kind: "inbox", Limit: 50},
+			{Kind: "message", ID: first.ID},
+			{Kind: "thread", ID: ordinary.ID},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for initial snapshots (occurrence_count == 1).
+	var gotInitialInbox, gotInitialMessage, gotInitialThread bool
+	for !(gotInitialInbox && gotInitialMessage && gotInitialThread) {
+		frame := nextFrame()
+		if frame.Type != "snapshot" || frame.Query == nil {
+			continue
+		}
+		switch frame.Query.Kind {
+		case "inbox":
+			var page domain.Page[domain.Message]
+			if err := json.Unmarshal(frame.Data, &page); err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range page.Items {
+				if m.ID == first.ID && m.Alert != nil && m.Alert.OccurrenceCount == 1 {
+					gotInitialInbox = true
+				}
+			}
+		case "message":
+			var msg domain.Message
+			if err := json.Unmarshal(frame.Data, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.ID == first.ID && msg.Alert != nil && msg.Alert.OccurrenceCount == 1 {
+				gotInitialMessage = true
+			}
+		case "thread":
+			gotInitialThread = true
+		}
+	}
+
+	// Now emit 99 coalesced repeats while continuously connected — NO reconnect,
+	// NO unrelated message traffic, NO read/disposition mutations.
+	for i := 1; i < 100; i++ {
+		if _, _, err := f.s.EmitAlert(ctx, AlertOccurrenceInput{
+			SenderID:        f.worker.ID,
+			RecipientID:     f.founder.ID,
+			AccessScope:     "founder-only",
+			AffectedAgentID: f.worker.ID,
+			Cause:           "controller-error:unavailable",
+			EpisodeKey:      "agent-health:gen:1:agent:" + f.worker.ID,
+			TaskOrAction:    "agent:" + f.worker.ID,
+			Severity:        "critical",
+			ActionableState: "active",
+			Kind:            "health",
+			Origin:          "service",
+			Urgent:          true,
+			EventID:         fmt.Sprintf("evt_live_%03d", i),
+			ObservedAt:      base + int64(i),
+			Summary:         fmt.Sprintf("live occurrence %d", i),
+			Body:            "Live observed alert",
+		}); err != nil {
+			t.Fatalf("EmitAlert[%d]: %v", i, err)
+		}
+	}
+
+	// Both inbox and message subscriptions must receive fresh snapshots reaching
+	// occurrence_count == 100 and last_seen_at == base+99 without reconnecting.
+	var inboxAt100, msgAt100 bool
+	deadline := time.After(5 * time.Second)
+	for !(inboxAt100 && msgAt100) {
+		select {
+		case frame := <-frames:
+			if frame.Type != "snapshot" || frame.Query == nil {
+				continue
+			}
+			switch frame.Query.Kind {
+			case "inbox":
+				var page domain.Page[domain.Message]
+				if err := json.Unmarshal(frame.Data, &page); err != nil {
+					t.Fatal(err)
+				}
+				for _, m := range page.Items {
+					if m.ID == first.ID && m.Alert != nil && m.Alert.OccurrenceCount == 100 && m.Alert.LastSeenAt == base+99 {
+						if m.ReadAt != 0 || m.State != "pending" || m.Revision != 1 {
+							t.Fatalf("passive alert refresh altered read/state/revision: %+v", m)
+						}
+						inboxAt100 = true
+					}
+				}
+			case "message":
+				var msg domain.Message
+				if err := json.Unmarshal(frame.Data, &msg); err != nil {
+					t.Fatal(err)
+				}
+				if msg.ID == first.ID && msg.Alert != nil && msg.Alert.OccurrenceCount == 100 && msg.Alert.LastSeenAt == base+99 {
+					if msg.ReadAt != 0 || msg.State != "pending" || msg.Revision != 1 {
+						t.Fatalf("passive single-message refresh altered read/state/revision: %+v", msg)
+					}
+					msgAt100 = true
+				}
+			case "thread":
+				t.Fatalf("coalesced alert-refresh must not re-snapshot unrelated thread subscriptions: %+v", frame)
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for live observer count=100 (inboxAt100=%v msgAt100=%v)", inboxAt100, msgAt100)
+		}
+	}
+
+	// Verify thread subscription was never spuriously re-read and 0 extra message notifications were added.
+	source.mu.Lock()
+	threadReads := source.threadReads
+	source.mu.Unlock()
+	if threadReads != 1 {
+		t.Fatalf("expected thread query to be read once, got %d", threadReads)
+	}
+	if got := recipientMessageNotificationCount(t, f.s, f.founder.ID); got != notifBeforeBurst {
+		t.Fatalf("expected 0 duplicate message notifications in update_feed, got delta %d", got-notifBeforeBurst)
+	}
+
+	send.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("observer did not exit on EOF")
+	}
+	read.Close()
 }

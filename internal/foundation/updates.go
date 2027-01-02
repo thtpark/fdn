@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,6 +20,7 @@ type updateCursor struct {
 	Actor      string `json:"a"`
 	Generation int64  `json:"g"`
 	Sequence   int64  `json:"s"`
+	Refresh    int64  `json:"r,omitempty"`
 	Scope      string `json:"q,omitempty"`
 }
 
@@ -56,23 +58,24 @@ func (s *Store) loadUpdateFeed(ctx context.Context) error {
 }
 
 func (s *Store) makeUpdateCursor(actor string, generation, sequence int64) string {
-	return s.scopedUpdateCursor(actor, generation, sequence, "")
+	return s.scopedUpdateCursor(actor, generation, sequence, 0, "")
 }
 
-func (s *Store) scopedUpdateCursor(actor string, generation, sequence int64, scope string) string {
-	data, _ := json.Marshal(updateCursor{Version: 1, Feed: s.updateFeedID, Actor: actor, Generation: generation, Sequence: sequence, Scope: scope})
+func (s *Store) scopedUpdateCursor(actor string, generation, sequence, refresh int64, scope string) string {
+	data, _ := json.Marshal(updateCursor{Version: 1, Feed: s.updateFeedID, Actor: actor, Generation: generation, Sequence: sequence, Refresh: refresh, Scope: scope})
 	signature := hmac.New(sha256.New, s.updateCursorKey)
 	signature.Write(data)
 	return base64.RawURLEncoding.EncodeToString(data) + "." + base64.RawURLEncoding.EncodeToString(signature.Sum(nil))
 }
 
 func (s *Store) readUpdateCursor(value, actor string, generation int64) (int64, error) {
-	return s.readScopedUpdateCursor(value, actor, generation, "")
+	sequence, _, err := s.readScopedUpdateCursor(value, actor, generation, "")
+	return sequence, err
 }
 
-func (s *Store) readScopedUpdateCursor(value, actor string, generation int64, scope string) (int64, error) {
+func (s *Store) readScopedUpdateCursor(value, actor string, generation int64, scope string) (int64, int64, error) {
 	if len(value) > 4096 {
-		return 0, domain.Fail(domain.Invalid, "update cursor is too long")
+		return 0, 0, domain.Fail(domain.Invalid, "update cursor is too long")
 	}
 	payload, signature, found := strings.Cut(value, ".")
 	data, dataErr := base64.RawURLEncoding.DecodeString(payload)
@@ -80,16 +83,16 @@ func (s *Store) readScopedUpdateCursor(value, actor string, generation int64, sc
 	expected := hmac.New(sha256.New, s.updateCursorKey)
 	expected.Write(data)
 	var cursor updateCursor
-	if !found || dataErr != nil || macErr != nil || !hmac.Equal(mac, expected.Sum(nil)) || json.Unmarshal(data, &cursor) != nil || cursor.Sequence < 0 {
-		return 0, domain.Fail(domain.Invalid, "invalid update cursor")
+	if !found || dataErr != nil || macErr != nil || !hmac.Equal(mac, expected.Sum(nil)) || json.Unmarshal(data, &cursor) != nil || cursor.Sequence < 0 || cursor.Refresh < 0 {
+		return 0, 0, domain.Fail(domain.Invalid, "invalid update cursor")
 	}
 	if cursor.Actor != actor {
-		return 0, domain.Fail(domain.Denied, "update cursor belongs to a different actor")
+		return 0, 0, domain.Fail(domain.Denied, "update cursor belongs to a different actor")
 	}
 	if cursor.Version != 1 || cursor.Feed != s.updateFeedID || cursor.Generation != generation || cursor.Scope != scope {
-		return 0, domain.Fail(domain.Conflict, "stale update cursor; initialize a current identity watermark and resnapshot")
+		return 0, 0, domain.Fail(domain.Conflict, "stale update cursor; initialize a current identity watermark and resnapshot")
 	}
-	return cursor.Sequence, nil
+	return cursor.Sequence, cursor.Refresh, nil
 }
 
 // Updates returns a bounded, actor/key-generation-scoped replay. An empty since
@@ -137,9 +140,17 @@ func (s *Store) ScopedUpdates(ctx context.Context, actor, since string, limit in
 COALESCE((SELECT seq FROM sqlite_sequence WHERE name='update_feed'),0) FROM update_state WHERE id=1`).Scan(&floor, &watermark); err != nil {
 		return page, err
 	}
+	wantsAlertRefresh := !filter.Empty() && (slices.Contains(filter.Topics, "alert-refresh") || len(filter.Sources) > 0)
+	var refreshWatermark int64
+	if wantsAlertRefresh {
+		if err := snapshot.QueryRowContext(ctx, "SELECT sequence FROM alert_refresh_state WHERE id=1").Scan(&refreshWatermark); err != nil {
+			return page, err
+		}
+	}
 	last := watermark
+	lastRefresh := refreshWatermark
 	if since != "" {
-		last, err = s.readScopedUpdateCursor(since, actor, generation, filter.Fingerprint())
+		last, lastRefresh, err = s.readScopedUpdateCursor(since, actor, generation, filter.Fingerprint())
 		if err != nil {
 			return page, err
 		}
@@ -148,6 +159,9 @@ COALESCE((SELECT seq FROM sqlite_sequence WHERE name='update_feed'),0) FROM upda
 		}
 		if last < floor {
 			return page, domain.Fail(domain.Conflict, "stale update cursor; retained replay begins after this watermark; resnapshot")
+		}
+		if wantsAlertRefresh && lastRefresh > refreshWatermark {
+			return page, domain.Fail(domain.Conflict, "update cursor is ahead of the current alert refresh watermark")
 		}
 		clause, arguments := observationClause(filter, actor, "f.")
 		query := `SELECT f.sequence,f.topic,f.source_id,f.task_id,f.project_id,f.urgent
@@ -181,8 +195,61 @@ WHERE r.actor_id=? AND r.key_generation=? AND r.sequence>? AND r.sequence<=?` + 
 		last = page.Items[limit-1].Sequence
 	} else {
 		last = watermark
+		if since != "" && wantsAlertRefresh && refreshWatermark > lastRefresh {
+			rem := limit - len(page.Items)
+			if rem > 0 {
+				query := `SELECT refresh_sequence, message_id FROM alert_groups
+WHERE refresh_sequence > ? AND refresh_sequence <= ? AND (sender_id = ? OR recipient_id = ?)`
+				arguments := []any{lastRefresh, refreshWatermark, actor, actor}
+				if !slices.Contains(filter.Topics, "alert-refresh") {
+					query += " AND message_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(filter.Sources)), ",") + ")"
+					for _, source := range filter.Sources {
+						arguments = append(arguments, source)
+					}
+				}
+				query += " ORDER BY refresh_sequence ASC LIMIT ?"
+				arguments = append(arguments, rem+1)
+				rows, err := snapshot.QueryContext(ctx, query, arguments...)
+				if err != nil {
+					return page, err
+				}
+				var refreshSeqs []int64
+				for rows.Next() {
+					var seq int64
+					var msgID string
+					if err := rows.Scan(&seq, &msgID); err != nil {
+						rows.Close()
+						return page, err
+					}
+					refreshSeqs = append(refreshSeqs, seq)
+					page.Items = append(page.Items, domain.Update{
+						Topic:    "alert-refresh",
+						SourceID: msgID,
+					})
+				}
+				err = rows.Err()
+				closeErr := rows.Close()
+				if err != nil {
+					return page, err
+				}
+				if closeErr != nil {
+					return page, closeErr
+				}
+				if len(refreshSeqs) > rem {
+					page.Items = page.Items[:limit]
+					lastRefresh = refreshSeqs[rem-1]
+				} else {
+					lastRefresh = refreshWatermark
+				}
+			}
+		} else if wantsAlertRefresh {
+			lastRefresh = refreshWatermark
+		}
 	}
-	page.NextCursor = s.scopedUpdateCursor(actor, generation, last, filter.Fingerprint())
+	if !wantsAlertRefresh {
+		lastRefresh = 0
+	}
+	page.NextCursor = s.scopedUpdateCursor(actor, generation, last, lastRefresh, filter.Fingerprint())
 	return page, nil
 }
 

@@ -227,10 +227,19 @@ func TestPublicIdentityStatusAndFounderRevocationRemainOrdinaryRoutes(t *testing
 // Negotiation precedes the first versioned operation on a local session.
 // Keep it separate from the exact business requests recorded by these tests.
 func proxyDiscoveryReply(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/protocol?profile="+url.QueryEscape(evolution.Profile) {
+	if r.Method != http.MethodGet || r.URL.Path != "/v1/protocol" {
 		return nil, domain.Fail(domain.Invalid, "unexpected protocol discovery request")
 	}
-	manifest, err := evolution.Negotiate(evolution.Profile, ledger.Latest, ledger.Successors)
+	var profile string
+	switch r.URL.RequestURI() {
+	case "/v1/protocol?profile=" + url.QueryEscape(evolution.Profile):
+		profile = evolution.Profile
+	case "/v1/protocol?profile=" + url.QueryEscape(evolution.AlertGroupingOffer):
+		profile = evolution.AlertGroupingOffer
+	default:
+		return nil, domain.Fail(domain.Invalid, "unexpected protocol discovery request")
+	}
+	manifest, err := evolution.Negotiate(profile, ledger.Latest, ledger.Successors)
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +256,63 @@ func proxyDiscoveryReply(r *http.Request) (*http.Response, error) {
 		Header:     http.Header{"Content-Type": {"application/json"}, "X-Fdn-Api-Version": {strconv.Itoa(domain.APIVersion)}},
 		Body:       io.NopCloser(bytes.NewReader(reply)), Request: r,
 	}, nil
+}
+
+func TestProxyDiscoveryReplyNegotiatesSupportedProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		uri      string
+		wantOp   string
+		wantSel  string
+		wantFail bool
+	}{
+		{
+			name:    "base-profile",
+			uri:     "/v1/protocol?profile=" + url.QueryEscape(evolution.Profile),
+			wantOp:  "query.projects",
+			wantSel: "query.projects.v1",
+		},
+		{
+			name:    "alert-grouping-offer",
+			uri:     "/v1/protocol?profile=" + url.QueryEscape(evolution.AlertGroupingOffer),
+			wantOp:  "command.messages.by_id.read",
+			wantSel: "command.messages.by_id.read.v2",
+		},
+		{
+			name:     "unexpected-profile",
+			uri:      "/v1/protocol?profile=unexpected",
+			wantFail: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "https://localhost:8443"+tc.uri, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := proxyDiscoveryReply(req)
+			if tc.wantFail {
+				if err == nil {
+					t.Fatal("expected unexpected profile discovery to fail")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("proxyDiscoveryReply failed: %v", err)
+			}
+			defer resp.Body.Close()
+			var env api.Envelope
+			if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+				t.Fatal(err)
+			}
+			var manifest domain.ProtocolManifest
+			if err := json.Unmarshal(env.Data, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			if got := manifest.Selected[tc.wantOp]; got != tc.wantSel {
+				t.Fatalf("selected[%s]=%q, want %q", tc.wantOp, got, tc.wantSel)
+			}
+		})
+	}
 }
 
 func TestWorkerProxyForwardsExactDiagnosticAndOperationRoutes(t *testing.T) {

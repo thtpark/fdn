@@ -34,14 +34,16 @@ type updateRouteKey struct {
 }
 
 type updateRouter struct {
-	ctx            context.Context
-	tx             *sql.Tx
-	founders       []string
-	foundersLoaded bool
-	projects       map[string]domain.Project
-	tasks          map[string]domain.Task
-	updates        []routedUpdate
-	updateKeys     map[updateRouteKey]int
+	ctx                context.Context
+	tx                 *sql.Tx
+	founders           []string
+	foundersLoaded     bool
+	projects           map[string]domain.Project
+	tasks              map[string]domain.Task
+	updates            []routedUpdate
+	updateKeys         map[updateRouteKey]int
+	observerRefreshes  []routedUpdate
+	observerRefreshKey map[updateRouteKey]int
 }
 
 // Every server write transaction commits here, including maintenance, health,
@@ -74,7 +76,14 @@ func (s *Store) commit(ctx context.Context, tx *sql.Tx) error {
 	var privateUpdates []routedUpdate
 	var publicUpdates []domain.Update
 	if len(changes) != 0 {
-		router := updateRouter{ctx: ctx, tx: tx, projects: make(map[string]domain.Project), tasks: make(map[string]domain.Task), updateKeys: make(map[updateRouteKey]int)}
+		router := updateRouter{
+			ctx:                ctx,
+			tx:                 tx,
+			projects:           make(map[string]domain.Project),
+			tasks:              make(map[string]domain.Task),
+			updateKeys:         make(map[updateRouteKey]int),
+			observerRefreshKey: make(map[updateRouteKey]int),
+		}
 		for _, change := range changes {
 			if change.table == "events" {
 				var scope eventScope
@@ -101,7 +110,6 @@ func (s *Store) commit(ctx context.Context, tx *sql.Tx) error {
 				if _, ok := generations[actor]; ok {
 					continue
 				}
-				privateUpdates = router.updates
 				var generation int64
 				err := tx.QueryRowContext(ctx, `SELECT COALESCE(json_extract(i.data,'$.generation'),0)
 FROM agents a LEFT JOIN agent_identities i ON i.id=a.id WHERE a.id=?`, actor).Scan(&generation)
@@ -133,6 +141,11 @@ FROM agents a LEFT JOIN agent_identities i ON i.id=a.id WHERE a.id=?`, actor).Sc
 				}
 				affected.add(actor)
 			}
+		}
+		if len(router.updates) != 0 || len(router.observerRefreshes) != 0 {
+			privateUpdates = make([]routedUpdate, 0, len(router.updates)+len(router.observerRefreshes))
+			privateUpdates = append(privateUpdates, router.updates...)
+			privateUpdates = append(privateUpdates, router.observerRefreshes...)
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM update_changes"); err != nil {
 			return err
@@ -175,6 +188,19 @@ func (r *updateRouter) queue(u domain.Update, parties updateParties) {
 	}
 	r.updateKeys[key] = len(r.updates)
 	r.updates = append(r.updates, routedUpdate{u, parties})
+}
+
+func (r *updateRouter) queueObserverRefresh(u domain.Update, parties updateParties) {
+	key := updateRouteKey{u.Topic, u.SourceID, u.TaskID, u.ProjectID}
+	if index, ok := r.observerRefreshKey[key]; ok {
+		existing := &r.observerRefreshes[index]
+		for id := range parties {
+			existing.parties.add(id)
+		}
+		return
+	}
+	r.observerRefreshKey[key] = len(r.observerRefreshes)
+	r.observerRefreshes = append(r.observerRefreshes, routedUpdate{u, parties})
 }
 
 // Private messages/session controls already name their exact parties. Resolve
@@ -479,6 +505,13 @@ AND COALESCE(json_extract(t.data,'$.readiness.inherited'),0)=1`,
 			return err
 		}
 		if len(values) == 2 && isCoalescedAlertCounterUpdate(values[0], values[1]) {
+			// Suppress update_feed fanout (enforcing at most one logical notification per
+			// active five-minute window) while signaling scoped alert observers so live
+			// views refresh occurrence counts and latest timestamps without reconnect.
+			for _, message := range values {
+				parties.add(message.SenderID, message.RecipientID)
+			}
+			r.queueObserverRefresh(domain.Update{Topic: "alert-refresh", SourceID: change.id}, parties)
 			return nil
 		}
 		u.Topic = "message"
