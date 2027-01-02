@@ -22,6 +22,7 @@ import (
 	"github.com/thtpark/fdn/internal/provider"
 	"github.com/thtpark/fdn/internal/releasepolicy"
 	"github.com/thtpark/fdn/internal/secure"
+	"github.com/thtpark/fdn/internal/watchdog"
 )
 
 //go:embed prompt.txt
@@ -279,6 +280,14 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
+// Only the serial controller uses this helper, after reconciliation and
+// while still holding the work slot. A fresh check never submits a command.
+func controllerRead[T any](ctx context.Context, client *api.Client, path string) (T, error) {
+	return watchdog.ReadOnly(ctx, func() (T, error) {
+		return api.Call[T](ctx, client, http.MethodGet, path, nil)
+	})
+}
+
 func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err error) {
 	c, err := e.currentConfig()
 	if err != nil {
@@ -398,7 +407,7 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 	if err := e.phaseHealth(ctx, "checking", nil, "", 120, false); err != nil {
 		return status, err
 	}
-	me, err := api.Call[domain.Agent](ctx, e.Client, http.MethodGet, "/v1/me", nil)
+	me, err := controllerRead[domain.Agent](ctx, e.Client, "/v1/me")
 	if err != nil {
 		return status, err
 	}
@@ -426,7 +435,7 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		}
 		return status, nil
 	}
-	owned, err := api.Call[[]domain.Task](ctx, e.Client, http.MethodGet, "/v1/ownership", nil)
+	owned, err := controllerRead[[]domain.Task](ctx, e.Client, "/v1/ownership")
 	if err != nil {
 		return status, err
 	}
@@ -434,7 +443,7 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		status.TaskID = owned[0].ID
 		return status, errors.Join(domain.Fail(domain.Prerequisite, "an active server claim has no reconciled local invocation; confirm original processes stopped and obtain an explicit fenced release"), e.blockHealth(ctx, "unreconciled-claim"))
 	}
-	sessions, err := api.Call[[]domain.Session](ctx, e.Client, http.MethodGet, "/v1/sessions", nil)
+	sessions, err := controllerRead[[]domain.Session](ctx, e.Client, "/v1/sessions")
 	if err != nil {
 		return status, err
 	}

@@ -118,7 +118,10 @@ func TestWatchdogAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			called := false
-			err = guard(c, testID, check)(t.Context(), still, func() error {
+			err = guard(c, testID, check)(t.Context(), false, still, func(book func() error) error {
+				if err := book(); err != nil {
+					return err
+				}
 				called = true
 				if lock, err := secure.Acquire(filepath.Join(c.StateDir, "work.lock")); err == nil {
 					lock.Close()
@@ -155,6 +158,16 @@ func TestWatchdogChildFixture(t *testing.T) {
 	if mode == "" {
 		return
 	}
+	if mode == "wrong-fd" {
+		if _, _, err := Native(t.Context(), []string{childArg, "fixture"}); err == nil {
+			t.Fatal("pipe accepted as a supervisor socket")
+		}
+		var info syscall.Stat_t
+		if err := syscall.Fstat(3, &info); err != nil {
+			t.Fatal("unrelated fd 3 was closed", err)
+		}
+		return
+	}
 	ctx, args, err := Native(t.Context(), []string{childArg, "fixture"})
 	if err != nil || IsSupervisor(ctx) || strings.Join(args, " ") != "--config fixture serve" {
 		t.Fatal(args, err)
@@ -182,6 +195,36 @@ func TestWatchdogChildFixture(t *testing.T) {
 	case "frozen":
 		time.Sleep(8 * time.Second)
 		t.Fatal("watchdog did not stop this child")
+	case "reading", "resume", "completed", "invalid-read", "busy-read":
+		slot, err := secure.Acquire(filepath.Join(os.Getenv("FDN_WATCHDOG_STATE"), "work.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer slot.Close()
+		for i := 0; i < 4; i++ {
+			got, err := ReadOnly(ctx, func() (int, error) {
+				switch mode {
+				case "reading":
+					time.Sleep(8 * time.Second)
+					t.Fatal("stalled read was not stopped")
+				case "resume":
+					if i == 0 {
+						time.Sleep(330 * time.Millisecond)
+					}
+				case "invalid-read", "busy-read":
+					if i == 0 {
+						time.Sleep(500 * time.Millisecond)
+					}
+				}
+				return i, nil
+			})
+			if err != nil || got != i {
+				t.Fatalf("read %d did not resume correctly: %d %v", i, got, err)
+			}
+		}
+		// Even if the persisted health still says checking, the parent
+		// must not stop ordinary work that has crossed the read barrier.
+		time.Sleep(400 * time.Millisecond)
 	case "busy":
 		Pulse(ctx, false)
 		time.Sleep(500 * time.Millisecond)
@@ -201,16 +244,51 @@ func TestWatchdogChildFixture(t *testing.T) {
 }
 
 func TestWatchdogIndependentProcess(t *testing.T) {
-	for _, mode := range []string{"normal", "frozen", "busy", "orphan", "stop", "pulsing"} {
+	for _, mode := range []string{"normal", "frozen", "busy", "orphan", "stop", "pulsing", "wrong-fd", "reading", "resume", "completed", "invalid-read", "busy-read"} {
 		t.Run(mode, func(t *testing.T) {
-			c, _ := fixture(t)
+			c, db := fixture(t)
+			check := approved
+			switch mode {
+			case "resume":
+				check = func(context.Context) (string, bool) {
+					time.Sleep(330 * time.Millisecond) // read completes during the live probe
+					return testID, true
+				}
+				fallthrough
+			case "completed", "reading", "busy-read":
+				h := domain.WorkerHealth{
+					Version: domain.WorkerHealthVersion, Sequence: 4, Mode: "ai", Phase: "checking",
+					PhaseStartedAt: 10, ObservedAt: 10, StepStartedAt: 10, DeadlineAt: 130, Authentication: "unknown",
+				}
+				if err := db.Put(t.Context(), "worker-health", map[string]any{"health": h}); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "busy-read" {
+					if err := db.SaveJournal(t.Context(), local.Journal{ID: "in-flight", State: "invoking"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			s := supervisor{grace: 80 * time.Millisecond, timeout: 180 * time.Millisecond, log: io.Discard,
-				recover: guard(c, testID, approved)}
+				recover: guard(c, testID, check)}
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWatchdogChildFixture$")
-			cmd.Env = append(os.Environ(), "FDN_TEST_SUPERVISION="+mode, "GORACE=atexit_sleep_ms=0")
+			cmd.Env = append(os.Environ(), "FDN_TEST_SUPERVISION="+mode, "FDN_WATCHDOG_STATE="+c.StateDir, "GORACE=atexit_sleep_ms=0")
 			cmd.Stderr = os.Stderr
+			if mode == "wrong-fd" {
+				reader, writer, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				defer writer.Close()
+				cmd.ExtraFiles = []*os.File{reader}
+				if err := cmd.Run(); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			if mode == "orphan" {
 				peer, f, err := socketpair()
 				if err != nil {
@@ -249,7 +327,7 @@ func TestWatchdogIndependentProcess(t *testing.T) {
 				t.Fatal(e)
 			}
 			attempts := len(h.Attempts)
-			if mode == "frozen" {
+			if mode == "frozen" || mode == "reading" {
 				if err == nil || !strings.Contains(err.Error(), "watchdog stopped") || attempts != 1 || cmd.ProcessState == nil || cmd.ProcessState.Success() {
 					t.Fatalf("failed recovery %d: %v", attempts, err)
 				}

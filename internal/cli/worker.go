@@ -164,7 +164,23 @@ func (a *app) service(ctx context.Context, args []string) (value any, err error)
 				return "", false
 			}
 			defer r.close()
-			return r.client.Credential.AgentID, r.autonomousWorker
+			if !r.autonomousWorker || r.client.Credential.AgentID != credential.AgentID {
+				return "", false
+			}
+			owned, err := api.Call[[]domain.Task](checkCtx, r.client, "GET", "/v1/ownership", nil)
+			if err != nil || len(owned) != 0 {
+				return "", false
+			}
+			sessions, err := api.Call[[]domain.Session](checkCtx, r.client, "GET", "/v1/sessions", nil)
+			if err != nil {
+				return "", false
+			}
+			for _, session := range sessions {
+				if session.TargetID == credential.AgentID && (session.State == "active" || session.OpenRequested && session.State == "consented") {
+					return "", false
+				}
+			}
+			return credential.AgentID, true
 		}, a.diagnostic)
 	}
 	r, err := a.load(ctx, true)

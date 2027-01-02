@@ -1739,15 +1739,23 @@ while idle. These signals do not count as work progress. Supervision starts
 with the first loop signal. Unlocked provider housekeeping suspends the
 check. After three minutes of silence the parent checks every 30 seconds.
 It requires the same local configuration and identity, fresh authenticated
-non-Founder AI authority, a completed idle or controller-error step and
-exclusive work, mode, reset, upgrade and configuration locks. Pending
-journals or reports, live sessions or fences, maintenance, manual mode,
-unknown evidence and an unavailable server prevent intervention. A hung
-step that still owns the work slot requires independent inspection.
+non-Founder AI authority, no owned claims or active target sessions, and
+exclusive mode, reset, upgrade and configuration locks. Pending journals
+or reports, session fences, maintenance, manual mode, unknown evidence
+and an unavailable server prevent intervention.
+
+The parent normally requires a completed idle or controller-error step
+and an exclusive work lock. It also detects a freeze during the controller's
+read-only identity, ownership and session checks. For those checks the child
+already holds the work lock. It cannot proceed to other work until the
+parent acknowledges that the read finished. Intervention requires an
+expired checking deadline, no active action and an uninterrupted read.
+Other occupied work slots require independent inspection, including any
+provider execution, claim, report or reconciliation in progress.
 
 For a confirmed safe stall, the parent records the attempt durably before
 requesting termination. After ten seconds it may force-stop only its own
-unresponsive child while still holding the locks. The parent joins the
+unresponsive child while still excluding new work. The parent joins the
 child and exits with failure so the existing native manager relaunches the
 service. A manually launched foreground service needs a new launch on exit.
 The watchdog never signals a stored PID, changes mode, clears a hold,

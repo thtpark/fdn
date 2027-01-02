@@ -18,7 +18,8 @@ import (
 // active, non-Founder in AI mode is eligible. No offline or cached fallback.
 type Check func(context.Context) (agent string, automatic bool)
 
-type admission func(context.Context, func() bool, func() error) error
+type commit func(reserve func() error) error
+type admission func(context.Context, bool, func() bool, commit) error
 
 type History struct {
 	Version  int     `json:"version"`
@@ -64,7 +65,7 @@ func reserve(root string, now int64) error {
 	return nil
 }
 
-func safeSnapshot(snapshot local.WorkSnapshot, id string) bool {
+func safeSnapshot(snapshot local.WorkSnapshot, id string, readOnly bool) bool {
 	if id == "" || len(snapshot.Journals) != 0 || snapshot.PendingReports != 0 {
 		return false
 	}
@@ -81,11 +82,18 @@ func safeSnapshot(snapshot local.WorkSnapshot, id string) bool {
 		return false
 	}
 	h := state.Health
-	// The work lock may just have been released by a legitimate long step
-	// before its next pulse. A recent completed step wins that race.
-	if domain.ValidateWorkerHealth(h) != nil || h.Mode != "ai" || h.DeadlineAt != 0 || h.PendingReports != 0 ||
-		h.StepStartedAt <= 0 || h.StepFinishedAt < h.StepStartedAt || time.Since(time.Unix(h.StepFinishedAt, 0)) < stallTimeout ||
+	if domain.ValidateWorkerHealth(h) != nil || h.Mode != "ai" || h.PendingReports != 0 || h.StepStartedAt <= 0 {
+		return false
+	}
+	if readOnly {
+		if h.Phase != "checking" || h.StepFinishedAt != 0 || h.DeadlineAt <= h.StepStartedAt || h.DeadlineAt >= time.Now().Unix() ||
+			h.ActionKind != "" || h.ActionID != "" || h.TaskID != "" || h.JournalID != "" {
+			return false
+		}
+	} else if h.DeadlineAt != 0 || h.StepFinishedAt < h.StepStartedAt || time.Since(time.Unix(h.StepFinishedAt, 0)) < stallTimeout ||
 		(h.Phase != "idle" && !(h.Phase == "blocked" && h.Blocker == "controller-error")) {
+		// The work lock may just have been released by a legitimate long step
+		// before its next pulse. A recent completed step wins that race.
 		return false
 	}
 	for _, key := range []string{"maintenance", "session-fence"} {
@@ -102,22 +110,30 @@ func safeSnapshot(snapshot local.WorkSnapshot, id string) bool {
 }
 
 func guard(original config.Worker, id string, check Check) admission {
-	return func(ctx context.Context, silent func() bool, stop func() error) error {
+	return func(ctx context.Context, readOnly bool, silent func() bool, stop commit) error {
 		// Lock the same admission paths used by the worker, interactive
 		// sessions, mode reconciliation, runtime reset and local maintenance.
 		// All locks are nonblocking and held until our direct child is joined.
 		root := original.StateDir
-		for _, path := range []string{filepath.Join(root, "work.lock"), filepath.Join(root, "mode-control.lock"),
+		work := filepath.Join(root, "work.lock")
+		for _, path := range []string{work, filepath.Join(root, "mode-control.lock"),
 			filepath.Join(root, "runtime-reset.lock"), filepath.Join(root, "upgrade.lock"), original.SourcePath() + ".lock"} {
 			lock, err := secure.Acquire(path)
 			if err != nil && domain.AsFault(err).Code == domain.Conflict {
-				// Legitimate long work or a control already holds the slot.
+				if path == work && readOnly {
+					// The child entered the read after acquiring this slot. Our
+					// final commit excludes acknowledgement of its completion.
+					continue
+				}
 				return nil
 			}
 			if err != nil {
 				return errors.New("work or control slot unavailable")
 			}
 			defer lock.Close()
+			if path == work && readOnly {
+				return errors.New("read check no longer owns the work slot")
+			}
 		}
 		c, err := config.LoadWorker(original.SourcePath())
 		if err != nil || c.Mode != "ai" || c.StateDir != root || c.CredentialFile != original.CredentialFile ||
@@ -133,15 +149,12 @@ func guard(original config.Worker, id string, check Check) admission {
 			return nil
 		}
 		snapshot, err := local.InspectIdleWorker(probe, root, id, []string{"automation-control", "worker-health", "session-fence", "maintenance"})
-		if err != nil || !safeSnapshot(snapshot, id) {
+		if err != nil || !safeSnapshot(snapshot, id, readOnly) {
 			return errors.New("work, session, maintenance or uncertainty prevents restart")
 		}
 		if probe.Err() != nil || !silent() {
 			return nil
 		}
-		if err := reserve(root, time.Now().Unix()); err != nil {
-			return err
-		}
-		return stop()
+		return stop(func() error { return reserve(root, time.Now().Unix()) })
 	}
 }

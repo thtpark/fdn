@@ -10,11 +10,13 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/thtpark/fdn/internal/config"
+	"github.com/thtpark/fdn/internal/domain"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,10 +28,19 @@ const (
 	childArg      = "--supervised-runner"
 )
 
+const (
+	suspend byte = iota
+	pulse
+	reading
+	finishedRead
+)
+
 type contextKey struct{}
 type controller struct {
-	conn net.Conn
-	last time.Time
+	conn    net.Conn
+	last    time.Time
+	resumed chan struct{}
+	done    <-chan struct{}
 }
 
 // Native is called only by the service executable. Embedded, CLI and test
@@ -41,6 +52,17 @@ func Native(ctx context.Context, args []string) (context.Context, []string, erro
 	}
 	if len(args) != 2 || args[1] == "" {
 		return nil, nil, errors.New("invalid supervised runner")
+	}
+	// If the private invocation is attempted without an inherited socket,
+	// fd 3 may already be a Go runtime or signal descriptor. Do not adopt
+	// (and later close) it before verifying the connected socket type.
+	kind, err := unix.GetsockoptInt(3, unix.SOL_SOCKET, unix.SO_TYPE)
+	if err != nil || kind != unix.SOCK_STREAM {
+		return nil, nil, errors.New("missing supervisor channel")
+	}
+	peer, err := unix.Getpeername(3)
+	if _, ok := peer.(*unix.SockaddrUnix); err != nil || !ok {
+		return nil, nil, errors.New("invalid supervisor channel")
 	}
 	parent := os.NewFile(3, "watchdog")
 	if parent == nil {
@@ -58,13 +80,23 @@ func Native(ctx context.Context, args []string) (context.Context, []string, erro
 		return nil, nil, errors.New("supervisor channel must be local")
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	c := &controller{conn: conn, resumed: make(chan struct{}), done: ctx.Done()}
 	go func() {
+		defer cancel() // EOF means the parent disappeared.
 		var b [1]byte
-		_, _ = conn.Read(b[:]) // No commands. EOF means the parent disappeared.
-		cancel()
+		for {
+			if _, err := io.ReadFull(conn, b[:]); err != nil || b[0] != finishedRead {
+				return
+			}
+			select {
+			case c.resumed <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+		}
 	}()
 	context.AfterFunc(ctx, func() { _ = conn.Close() })
-	return context.WithValue(ctx, contextKey{}, &controller{conn: conn}), []string{"--config", args[1], "serve"}, nil
+	return context.WithValue(ctx, contextKey{}, c), []string{"--config", args[1], "serve"}, nil
 }
 
 func IsSupervisor(ctx context.Context) bool {
@@ -89,47 +121,88 @@ func Pulse(ctx context.Context, armed bool) {
 	if c == nil || ctx.Err() != nil {
 		return
 	}
-	var b byte
-	if armed {
-		if time.Since(c.last) < pulseInterval/2 {
-			return
-		}
-		b = 1
-		c.last = time.Now()
-	} else {
+	if !armed {
 		c.last = time.Time{}
+		c.send(suspend)
+	} else if time.Since(c.last) >= pulseInterval/2 {
+		c.last = time.Now()
+		c.send(pulse)
 	}
-	if err := c.conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
-		_ = c.conn.Close()
-		return
+}
+
+func (c *controller) send(b byte) bool {
+	if c.conn.SetWriteDeadline(time.Now().Add(time.Second)) == nil {
+		if _, err := c.conn.Write([]byte{b}); err == nil {
+			return true
+		}
 	}
-	if _, err := c.conn.Write([]byte{b}); err != nil {
-		_ = c.conn.Close() // lost proof disarms supervision and cancels this runner
+	_ = c.conn.Close() // lost proof disarms supervision and cancels this runner
+	return false
+}
+
+// ReadOnly brackets a single bounded, side-effect-free check by the scheduling
+// loop while holding work.lock. The controller cannot proceed to a write or
+// release the slot without its parent's acknowledgement or a service stop.
+// Never use this from background goroutines, work execution or reconciliation.
+func ReadOnly[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	c, _ := ctx.Value(contextKey{}).(*controller)
+	if c == nil {
+		return read()
+	}
+	var zero T
+	if !c.send(reading) {
+		return zero, context.Canceled
+	}
+	result, err := read()
+	if !c.send(finishedRead) {
+		return zero, context.Canceled
+	}
+	// Wait on the service, not the individual step. A cancelled step cannot
+	// leave a stale acknowledgement for the next read.
+	select {
+	case <-c.done:
+		return zero, context.Canceled
+	case <-c.resumed:
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		c.last = time.Now()
+		return result, err
 	}
 }
 
 type observation struct {
-	at    time.Time
-	armed bool
+	at              time.Time
+	armed, readOnly bool
 }
 
 type supervisor struct {
 	timeout, grace time.Duration
 	last           atomic.Pointer[observation]
+	transition     sync.Mutex
 	recover        admission
 	log            io.Writer
 }
 
 func (s *supervisor) observe(conn net.Conn) {
-	var buf [128]byte
+	defer conn.Close()
+	defer s.last.Store(nil)
+	var b [1]byte
 	for {
-		n, err := conn.Read(buf[:])
-		if n > 0 {
-			s.last.Store(&observation{at: time.Now(), armed: buf[n-1] == 1})
-		}
-		if err != nil {
-			s.last.Store(nil)
+		if _, err := io.ReadFull(conn, b[:]); err != nil || b[0] > finishedRead {
 			return
+		}
+		s.last.Store(&observation{at: time.Now(), armed: b[0] != suspend, readOnly: b[0] == reading})
+		if b[0] == finishedRead {
+			// Serialize resuming work with the final decision to terminate.
+			// While the parent checks admission, a reply invalidates the
+			// observation immediately. Once committed, no reply can escape.
+			s.transition.Lock()
+			_, err := conn.Write(b[:])
+			s.transition.Unlock()
+			if err != nil {
+				return
+			}
 		}
 	}
 }
@@ -166,8 +239,16 @@ func (s *supervisor) supervise(ctx context.Context, cmd *exec.Cmd, conn net.Conn
 		}
 		still := func() bool { return ctx.Err() == nil && s.last.Load() == o }
 		intervened := false
-		err := s.recover(ctx, still, func() error {
+		err := s.recover(ctx, o.readOnly, still, func(reserve func() error) error {
+			s.transition.Lock()
+			defer s.transition.Unlock()
 			if !still() {
+				return nil
+			}
+			if err := reserve(); err != nil {
+				return err
+			}
+			if ctx.Err() != nil {
 				return nil
 			}
 			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
@@ -186,7 +267,7 @@ func (s *supervisor) supervise(ctx context.Context, cmd *exec.Cmd, conn net.Conn
 			return nil
 		})
 		if intervened {
-			return errors.New("watchdog stopped an unresponsive idle controller; native service restart required")
+			return domain.Fail(domain.Unavailable, "watchdog stopped an unresponsive controller; native service restart required")
 		}
 		if err != nil && previous != err.Error() {
 			previous = err.Error()
