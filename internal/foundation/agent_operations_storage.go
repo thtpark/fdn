@@ -116,7 +116,7 @@ func agentOperationParties(ctx context.Context, q queryer, operation domain.Agen
 			return target, false, nil
 		}
 		record, err := readRecovery(ctx, q, target)
-		if err != nil || !record.WorkRecovery {
+		if err != nil || !record.matchesAIAuthority(target, auth) {
 			return target, false, err
 		}
 	}

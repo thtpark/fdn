@@ -242,7 +242,12 @@ func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fixed := clock.Load()
+	// Retain a valid pre-pause snapshot at T-1 under initial mode authority, then advance to T.
+	initialMe, err := api.Call[domain.Agent](ctx, h.worker, "GET", "/v1/me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := clock.Load()
 	recoveryID := domain.Hash(fmt.Sprintf("recheck/v1/%s/%s/%s/%s/%d/%d",
 		block.JournalID, block.ActionHash, block.State, block.Basis, block.Attempts, block.RetryAt))
 	item := domain.OperationRecovery{
@@ -250,9 +255,17 @@ func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
 		BlockedSinceAt: block.CreatedAt, NextRetryAt: block.RetryAt, Attempts: block.Attempts, WaitingCount: 1,
 		Reason: "The returned decision did not meet the phase contract.", NextAction: "Inspect the retained evidence on the worker. Fresh review requires exact local recovery.",
 	}
-	report := domain.OperationRecoveryReport{ObservedAt: fixed, Items: []domain.OperationRecovery{item}}
-	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), report); err != nil {
+	priorReport := domain.OperationRecoveryReport{
+		ObservedAt: prior, Mode: "ai", AgentRevision: initialMe.Revision, Items: []domain.OperationRecovery{item},
+	}
+	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), priorReport); err != nil {
 		t.Fatal(err)
+	}
+	clock.Store(prior + 1)
+	fixed := clock.Load()
+	// Capture a pre-pause report at ObservedAt=T (fixed) before pause/resume, holding it unsent until T+1.
+	delayedPrePause := domain.OperationRecoveryReport{
+		ObservedAt: fixed, Mode: "ai", AgentRevision: initialMe.Revision, Items: []domain.OperationRecovery{item},
 	}
 	health := domain.WorkerHealth{
 		Version: domain.WorkerHealthVersion, Sequence: 100, ObservedAt: fixed, Mode: "ai",
@@ -311,18 +324,28 @@ func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
 		t.Fatalf("exact replay revived revoked work-recovery: %+v err=%v", replay1, err)
 	}
 
-	// Both the stored pre-pause snapshot and a re-presented duplicate at the same ObservedAt must be rejected.
+	// Stored pre-pause snapshot must not authorize a new control.
 	if _, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), domain.AgentResetRequest{Command: command(), Reason: "Pre-pause stored snapshot"}); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
 		t.Fatalf("stored pre-pause snapshot authorized new control: %v", err)
 	}
-	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), report); err != nil {
-		t.Fatal(err)
+
+	// Advance server clock to T+1 BEFORE first delivery of the ObservedAt=T pre-pause report.
+	// Neither that delayed pre-pause report, a forward-skewed pre-pause report, nor a delayed manual-mode report may be relabeled or authorize recovery.
+	clock.Store(fixed + 1)
+	for _, stale := range []domain.OperationRecoveryReport{
+		delayedPrePause,
+		{ObservedAt: fixed + 3600, Mode: "ai", AgentRevision: initialMe.Revision, Items: []domain.OperationRecovery{item}},
+		{ObservedAt: fixed, Mode: "manual", AgentRevision: paused.Revision, Items: []domain.OperationRecovery{item}},
+	} {
+		if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), stale); err == nil || domain.AsFault(err).Code != domain.Conflict {
+			t.Fatalf("delayed pre-resume report %+v was not rejected: %v", stale, err)
+		}
 	}
-	if _, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), domain.AgentResetRequest{Command: command(), Reason: "Pre-pause duplicate snapshot"}); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
-		t.Fatalf("re-presented pre-pause snapshot authorized new control: %v", err)
+	if _, err := api.Call[domain.AgentOperation](ctx, h.founder, "POST", api.Path("agents", h.workerAgent.ID, "recover-work"), domain.AgentResetRequest{Command: command(), Reason: "Delayed pre-pause snapshot"}); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+		t.Fatalf("delayed pre-pause snapshot authorized new control: %v", err)
 	}
 
-	// Allow future scope replies to succeed, then start the real worker loop while still at the fixed second.
+	// Allow future scope replies to succeed, then start the real worker loop at T+1 before any post-resume status is delivered.
 	// Use a diagnostics refresh as a deterministic barrier proving the control loop ran without granting fresh inference.
 	x.mu.Lock()
 	x.badScope = false
@@ -336,7 +359,7 @@ func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
 		t.Fatalf("barrier diagnostics did not finish: %+v", got)
 	}
 	if x.count("scope") != domain.MaxPlanningAttempts {
-		t.Fatalf("revoked work-recovery granted fresh inference: scopeCount=%d want=%d", x.count("scope"), domain.MaxPlanningAttempts)
+		t.Fatalf("revoked work-recovery or delayed pre-pause report granted fresh inference: scopeCount=%d want=%d", x.count("scope"), domain.MaxPlanningAttempts)
 	}
 	retained, err := engine.State.Journal(ctx, badJournal.ID)
 	if err != nil || retained.State != "reply-rejected" {
@@ -347,10 +370,11 @@ func TestRecoverWorkSameSecondPauseResumeGrantsNoFreshInvocation(t *testing.T) {
 		t.Fatalf("revoked work-recovery mutated text response fence: %+v err=%v", currentStatus.TextResponseBlocks, err)
 	}
 
-	// Advance clock by 1 second, submit a fresh post-resume snapshot, and verify a new work-recovery grants exactly one review while op1 stays rejected.
-	clock.Store(fixed + 1)
-	report.ObservedAt = fixed + 1
-	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), report); err != nil {
+	// Submit a genuinely post-resume observation under resumed.Revision and verify a new work-recovery grants exactly one review while op1 stays rejected.
+	postResume := domain.OperationRecoveryReport{
+		ObservedAt: fixed + 1, Mode: "ai", AgentRevision: resumed.Revision, Items: []domain.OperationRecovery{item},
+	}
+	if _, err := api.Call[domain.OperationRecheckReceipt](ctx, h.worker, "POST", api.Path("agents", h.workerAgent.ID, "recovery-status"), postResume); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := api.Call[domain.AgentOperation](ctx, h.worker, "POST", api.Path("agent-operations", op1.ID, "result"), domain.AgentOperationReport{Command: checkCmd, State: "checking"}); err == nil || domain.AsFault(err).Code != domain.Denied {

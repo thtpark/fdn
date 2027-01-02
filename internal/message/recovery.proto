@@ -38,6 +38,8 @@ message Recovery_Go_OperationRecoveryReport {
   Signed observed_at = 1;
   Recovery_List_Go_OperationRecovery items = 2;
   String acknowledged_id = 3;
+  String mode = 4;
+  Signed agent_revision = 5;
 }
 
 message Recovery_Go_OperationRecoverySnapshot {

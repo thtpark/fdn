@@ -14,7 +14,7 @@ func TestRecoverWorkSelectionAndGuards(t *testing.T) {
 			f := newFixture(t)
 			h := observedHealth(f.now.Unix())
 			target := f.worker.ID
-			report := domain.OperationRecoveryReport{ObservedAt: f.now.Unix()}
+			report := domain.OperationRecoveryReport{ObservedAt: f.now.Unix(), Mode: "ai", AgentRevision: f.worker.Revision}
 			want := ""
 			item := domain.OperationRecovery{ID: domain.Hash("review"), Phase: "preflight", State: "blocked", Reason: "rejected", NextAction: "inspect", BlockedSinceAt: f.now.Unix(), Attempts: 3}
 			switch name {
@@ -55,7 +55,8 @@ func TestRecoverWorkSelectionAndGuards(t *testing.T) {
 			}
 			switch name {
 			case "older worker", "downgrade":
-				if _, err := f.s.ReportOperationRecovery(ctx, target, target, report); err != nil {
+				legacyReport := domain.OperationRecoveryReport{ObservedAt: report.ObservedAt, Items: report.Items}
+				if _, err := f.s.ReportOperationRecovery(ctx, target, target, legacyReport); err != nil {
 					t.Fatal(err)
 				}
 			case "stale":
@@ -130,7 +131,7 @@ func TestRecoverWorkRevokesPendingControlOnPauseOrDowngrade(t *testing.T) {
 			h := observedHealth(f.now.Unix())
 			h.Phase, h.Blocker, h.BlockedSinceAt = "blocked", "controller-error", f.now.Unix()
 			publishHealth(t, f.s, id, h)
-			report := domain.OperationRecoveryReport{ObservedAt: f.now.Unix()}
+			report := domain.OperationRecoveryReport{ObservedAt: f.now.Unix(), Mode: "ai", AgentRevision: f.worker.Revision}
 			if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +151,7 @@ func TestRecoverWorkRevokesPendingControlOnPauseOrDowngrade(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "legacy report":
-				if _, err := f.s.ReportOperationRecovery(ctx, id, id, report); err != nil {
+				if _, err := f.s.ReportOperationRecovery(ctx, id, id, domain.OperationRecoveryReport{ObservedAt: f.now.Unix()}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -218,8 +219,9 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 			f := newFixture(t)
 			id := f.worker.ID
 			fixed := f.now.Unix()
+			initialRev := f.worker.Revision
 			h := observedHealth(fixed)
-			report := domain.OperationRecoveryReport{ObservedAt: fixed}
+			report := domain.OperationRecoveryReport{ObservedAt: fixed, Mode: "ai", AgentRevision: initialRev}
 			if kind == "work-recovery" {
 				h.Phase, h.Blocker, h.BlockedSinceAt = "blocked", "provider-reply-invalid", fixed
 				h.JournalID = "invocation_held"
@@ -252,26 +254,31 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 			}
 			assertRevoked(t, f, id, op1, req1)
 
-			// The stored pre-pause snapshot (ReceivedAt == ModeChangedAt) must not authorize a new control.
+			// The stored pre-pause snapshot (AgentRevision == initialRev) must not authorize a new control.
 			if _, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Pre-pause snapshot attempt"}, nil); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
 				t.Fatalf("stored pre-pause snapshot authorized control: %v", err)
 			}
-			// Re-presenting the pre-pause snapshot at the same ObservedAt must also stay rejected.
-			if receipt, err := f.s.ReportRecoverableWork(ctx, id, id, report); err != nil || receipt.State != "observed" {
-				t.Fatalf("duplicate pre-pause snapshot report failed: %+v err=%v", receipt, err)
+			// Re-presenting the pre-pause snapshot at the old authority revision must be rejected with Conflict.
+			if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err == nil || domain.AsFault(err).Code != domain.Conflict {
+				t.Fatalf("pre-pause snapshot report was not rejected: %v", err)
 			}
 			if _, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Re-presented pre-pause snapshot attempt"}, nil); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
 				t.Fatalf("re-presented pre-pause snapshot authorized control: %v", err)
 			}
 
-			// Even after the clock advances by 1 second, no new control may be authorized before a fresh post-resume snapshot.
+			// Even after the clock advances by 1 second, neither the stored snapshot nor a delayed pre-pause report may authorize a new control.
 			f.now = f.now.Add(time.Second)
+			if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err == nil || domain.AsFault(err).Code != domain.Conflict {
+				t.Fatalf("delayed pre-pause snapshot was not rejected on next second: %v", err)
+			}
 			if _, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Stale pre-pause snapshot next second"}, nil); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
 				t.Fatalf("pre-pause snapshot authorized control on next second: %v", err)
 			}
 
-			// A fresh post-resume observation allows a new control while the original operation remains permanently rejected.
+			// A fresh post-resume observation bound to resumed.Revision allows a new control while the original operation remains permanently rejected.
 			report.ObservedAt = f.now.Unix()
+			report.Mode = "ai"
+			report.AgentRevision = resumed.Revision
 			if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err != nil {
 				t.Fatal(err)
 			}
@@ -326,7 +333,7 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 		h.JournalID = "invocation_held"
 		publishHealth(t, f.s, id, h)
 		report := domain.OperationRecoveryReport{
-			ObservedAt: fixed,
+			ObservedAt: fixed, Mode: "ai", AgentRevision: f.worker.Revision,
 			Items: []domain.OperationRecovery{{
 				ID: domain.Hash("midcheck"), Phase: "preflight", State: "blocked",
 				Reason: "rejected", NextAction: "inspect", BlockedSinceAt: fixed, Attempts: domain.MaxPlanningAttempts,
@@ -346,7 +353,7 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 			t.Fatal(checked, err)
 		}
 		setMode(t, f, id, "manual", "Mid-check same-second pause")
-		setMode(t, f, id, "ai", "Mid-check same-second resume")
+		resumed := setMode(t, f, id, "ai", "Mid-check same-second resume")
 		view, err := f.s.GetAgentOperation(ctx, f.founder.ID, op1.ID)
 		if err != nil || view.State != "rejected" || view.Result == nil || view.Result.Code != "authority-changed" {
 			t.Fatalf("mid-check op not projected rejected: %+v err=%v", view, err)
@@ -366,6 +373,7 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 		// Even with a fresh post-resume snapshot, an in-flight checking op blocks overlapping controls until expiry.
 		f.now = f.now.Add(time.Second)
 		report.ObservedAt = f.now.Unix()
+		report.AgentRevision = resumed.Revision
 		if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err != nil {
 			t.Fatal(err)
 		}
@@ -383,9 +391,9 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 		h.Phase, h.Blocker, h.BlockedSinceAt = "blocked", "provider-reply-invalid", fixed
 		h.JournalID = "invocation_held"
 		publishHealth(t, f.s, id, h)
-		setMode(t, f, id, "manual", "Pause before snapshot")
+		paused := setMode(t, f, id, "manual", "Pause before snapshot")
 		report := domain.OperationRecoveryReport{
-			ObservedAt: fixed,
+			ObservedAt: fixed, Mode: "manual", AgentRevision: paused.Revision,
 			Items: []domain.OperationRecovery{{
 				ID: domain.Hash("manual-snap"), Phase: "preflight", State: "blocked",
 				Reason: "rejected", NextAction: "inspect", BlockedSinceAt: fixed, Attempts: domain.MaxPlanningAttempts,
@@ -394,12 +402,17 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 		if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err != nil {
 			t.Fatal(err)
 		}
-		setMode(t, f, id, "ai", "Resume in same second")
+		resumed := setMode(t, f, id, "ai", "Resume in same second")
 		if _, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Should reject manual-mode snapshot"}, nil); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
 			t.Fatalf("accepted snapshot captured while paused: %v", err)
 		}
 		f.now = f.now.Add(time.Second)
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err == nil || domain.AsFault(err).Code != domain.Conflict {
+			t.Fatalf("delayed manual snapshot was not rejected after resume: %v", err)
+		}
 		report.ObservedAt = f.now.Unix()
+		report.Mode = "ai"
+		report.AgentRevision = resumed.Revision
 		if _, err := f.s.ReportRecoverableWork(ctx, id, id, report); err != nil {
 			t.Fatal(err)
 		}
@@ -441,6 +454,7 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 		ctx := t.Context()
 		f := newFixture(t)
 		id := f.worker.ID
+		initialRev := f.worker.Revision
 		prior := f.now.Unix()
 		h := observedHealth(prior)
 		h.Phase, h.Blocker, h.BlockedSinceAt = "blocked", "provider-reply-invalid", prior
@@ -450,7 +464,7 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 			ID: domain.Hash("inflight-snap"), Phase: "preflight", State: "blocked",
 			Reason: "rejected", NextAction: "inspect", BlockedSinceAt: prior, Attempts: domain.MaxPlanningAttempts,
 		}
-		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{ObservedAt: prior, Items: []domain.OperationRecovery{item}}); err != nil {
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{ObservedAt: prior, Mode: "ai", AgentRevision: initialRev, Items: []domain.OperationRecovery{item}}); err != nil {
 			t.Fatal(err)
 		}
 		f.now = f.now.Add(time.Second)
@@ -461,26 +475,150 @@ func TestRecoverWorkRevokesAcrossSameSecondPauseAndResume(t *testing.T) {
 			t.Fatalf("initial queue failed: %+v err=%v", op1, err)
 		}
 		setMode(t, f, id, "manual", "Same-second pause")
-		setMode(t, f, id, "ai", "Same-second resume")
+		resumed := setMode(t, f, id, "ai", "Same-second resume")
 		assertRevoked(t, f, id, op1, req1)
 
-		// Even a newer-ObservedAt snapshot arriving during the same Unix second as the pause/resume must be rejected.
-		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{ObservedAt: fixed, Items: []domain.OperationRecovery{item}}); err != nil {
-			t.Fatal(err)
+		// An in-flight pre-pause report with a newer ObservedAt arriving during the pause/resume second must be rejected.
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{ObservedAt: fixed, Mode: "ai", AgentRevision: initialRev, Items: []domain.OperationRecovery{item}}); err == nil || domain.AsFault(err).Code != domain.Conflict {
+			t.Fatalf("in-flight pre-pause snapshot was not rejected: %v", err)
 		}
 		if _, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Same-second in-flight snapshot"}, nil); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
 			t.Fatalf("in-flight same-second snapshot authorized recovery: %v", err)
 		}
 
-		// Strictly after the mode-change second, a fresh observation authorizes a new control while op1 stays rejected.
+		// Strictly after the mode-change second, a fresh post-resume observation authorizes a new control while op1 stays rejected.
 		f.now = f.now.Add(time.Second)
-		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{ObservedAt: f.now.Unix(), Items: []domain.OperationRecovery{item}}); err != nil {
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{ObservedAt: f.now.Unix(), Mode: "ai", AgentRevision: resumed.Revision, Items: []domain.OperationRecovery{item}}); err != nil {
 			t.Fatal(err)
 		}
 		assertRevoked(t, f, id, op1, req1)
 		op2, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Post-resume snapshot"}, nil)
 		if err != nil || op2.ID == op1.ID || op2.Kind != "work-recovery" || op2.State != "queued" {
 			t.Fatalf("post-resume recovery failed: %+v err=%v", op2, err)
+		}
+	})
+
+	t.Run("delayed-pre-pause-first-delivery-at-next-second", func(t *testing.T) {
+		ctx := t.Context()
+		f := newFixture(t)
+		id := f.worker.ID
+		initialRev := f.worker.Revision
+		prior := f.now.Unix()
+		h := observedHealth(prior)
+		h.Phase, h.Blocker, h.BlockedSinceAt = "blocked", "provider-reply-invalid", prior
+		h.JournalID = "invocation_held"
+		publishHealth(t, f.s, id, h)
+		item := domain.OperationRecovery{
+			ID: domain.Hash("delayed-first-delivery"), Phase: "preflight", State: "blocked",
+			Reason: "rejected", NextAction: "inspect", BlockedSinceAt: prior, Attempts: domain.MaxPlanningAttempts,
+		}
+		// Retain a valid snapshot at T-1.
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{
+			ObservedAt: prior, Mode: "ai", AgentRevision: initialRev, Items: []domain.OperationRecovery{item},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Advance to T; capture a new pre-pause report at ObservedAt=T without delivering it yet.
+		f.now = f.now.Add(time.Second)
+		fixed := f.now.Unix()
+		delayedPrePause := domain.OperationRecoveryReport{
+			ObservedAt: fixed, Mode: "ai", AgentRevision: initialRev, Items: []domain.OperationRecovery{item},
+		}
+		req1 := domain.AgentResetRequest{Command: op(), Reason: "Queue before same-second pause/resume"}
+		op1, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, req1, nil)
+		if err != nil || op1.Kind != "work-recovery" || op1.State != "queued" {
+			t.Fatalf("initial queue failed: %+v err=%v", op1, err)
+		}
+
+		// Pause and resume in the same Unix second T.
+		paused := setMode(t, f, id, "manual", "Same-second pause")
+		resumed := setMode(t, f, id, "ai", "Same-second resume")
+		if paused.ModeChangedAt != fixed || resumed.ModeChangedAt != fixed {
+			t.Fatalf("expected same-second pause/resume at %d, got paused=%d resumed=%d", fixed, paused.ModeChangedAt, resumed.ModeChangedAt)
+		}
+		assertRevoked(t, f, id, op1, req1)
+
+		// Advance server clock to T+1 BEFORE first delivery of the ObservedAt=T pre-pause report.
+		f.now = f.now.Add(time.Second)
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, delayedPrePause); err == nil || domain.AsFault(err).Code != domain.Conflict {
+			t.Fatalf("delayed pre-pause first delivery was not rejected: %v", err)
+		}
+		// Forward worker clock skew on a pre-pause report, delayed manual-mode report, and future revision must also fail.
+		for _, bad := range []domain.OperationRecoveryReport{
+			{ObservedAt: fixed + 3600, Mode: "ai", AgentRevision: initialRev, Items: []domain.OperationRecovery{item}},
+			{ObservedAt: fixed, Mode: "manual", AgentRevision: paused.Revision, Items: []domain.OperationRecovery{item}},
+			{ObservedAt: f.now.Unix(), Mode: "ai", AgentRevision: resumed.Revision + 1, Items: []domain.OperationRecovery{item}},
+		} {
+			if _, err := f.s.ReportRecoverableWork(ctx, id, id, bad); err == nil || domain.AsFault(err).Code != domain.Conflict {
+				t.Fatalf("stale or mismatched report %+v was not rejected: %v", bad, err)
+			}
+		}
+		// Recovery must remain unavailable because the delayed pre-pause report was never relabeled.
+		if _, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Delayed pre-pause must not authorize"}, nil); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+			t.Fatalf("delayed pre-pause arrival authorized new control: %v", err)
+		}
+
+		// Only a genuine post-resume observation under resumed.Revision authorizes a new control, while op1 remains permanently rejected.
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{
+			ObservedAt: f.now.Unix(), Mode: "ai", AgentRevision: resumed.Revision, Items: []domain.OperationRecovery{item},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		assertRevoked(t, f, id, op1, req1)
+		req2 := domain.AgentResetRequest{Command: op(), Reason: "Post-resume recovery after delayed arrival"}
+		op2, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, req2, nil)
+		if err != nil || op2.ID == op1.ID || op2.Kind != "work-recovery" || op2.State != "queued" {
+			t.Fatalf("post-resume recovery failed: %+v err=%v", op2, err)
+		}
+		replay2, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, req2, nil)
+		if err != nil || replay2.ID != op2.ID || replay2.State != "queued" {
+			t.Fatalf("exact replay of post-resume recovery changed: %+v err=%v", replay2, err)
+		}
+	})
+
+	t.Run("same-second-post-resume-and-downgrade-duplicate", func(t *testing.T) {
+		ctx := t.Context()
+		f := newFixture(t)
+		id := f.worker.ID
+		fixed := f.now.Unix()
+		h := observedHealth(fixed)
+		h.Phase, h.Blocker, h.BlockedSinceAt = "blocked", "provider-reply-invalid", fixed
+		h.JournalID = "invocation_held"
+		publishHealth(t, f.s, id, h)
+		item := domain.OperationRecovery{
+			ID: domain.Hash("same-second-post-resume"), Phase: "preflight", State: "blocked",
+			Reason: "rejected", NextAction: "inspect", BlockedSinceAt: fixed, Attempts: domain.MaxPlanningAttempts,
+		}
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{
+			ObservedAt: fixed, Mode: "ai", AgentRevision: f.worker.Revision, Items: []domain.OperationRecovery{item},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		setMode(t, f, id, "manual", "Same-second pause")
+		resumed := setMode(t, f, id, "ai", "Same-second resume")
+
+		// A genuine post-resume observation captured in the same second under resumed.Revision is fresh and authorizes recovery.
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{
+			ObservedAt: fixed, Mode: "ai", AgentRevision: resumed.Revision, Items: []domain.OperationRecovery{item},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Legacy downgrade clears work-recovery capability without resetting monotonic ObservedAgentRevision.
+		if _, err := f.s.ReportOperationRecovery(ctx, id, id, domain.OperationRecoveryReport{
+			ObservedAt: fixed, Items: []domain.OperationRecovery{item},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(2 * time.Minute)
+		// Re-sending the exact same (ObservedAt, AgentRevision) after downgrade must NOT re-enable WorkRecovery or freshen ReceivedAt.
+		if _, err := f.s.ReportRecoverableWork(ctx, id, id, domain.OperationRecoveryReport{
+			ObservedAt: fixed, Mode: "ai", AgentRevision: resumed.Revision, Items: []domain.OperationRecovery{item},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.RequestWorkRecovery(ctx, f.founder.ID, id, domain.AgentResetRequest{Command: op(), Reason: "Downgraded duplicate must not re-enable recovery"}, nil); err == nil || domain.AsFault(err).Code != domain.Prerequisite {
+			t.Fatalf("downgraded duplicate re-enabled work recovery: %v", err)
 		}
 	})
 }

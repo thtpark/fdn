@@ -46,4 +46,6 @@ type OperationRecoveryReport struct {
 	ObservedAt     int64               `json:"observed_at"`
 	Items          []OperationRecovery `json:"items"`
 	AcknowledgedID string              `json:"acknowledged_id,omitempty"`
+	Mode           string              `json:"mode,omitempty"`
+	AgentRevision  int64               `json:"agent_revision,omitempty"`
 }

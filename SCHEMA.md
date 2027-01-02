@@ -39,8 +39,14 @@ private journal. No SQL or base protocol migration is required.
 
 The separately negotiated `recover-work` and `recovery-status` operations
 reuse the reason-only request, recovery snapshot and agent-operation receipt
-contracts. A new worker reports support only on the negotiated status path.
-An original report revokes that signal. Identity replacement invalidates the
+contracts, with optional observation-time `mode` and `agent_revision` fields
+appended to `OperationRecoveryReport` for `recovery-status`. A new worker
+reports support only on the negotiated status path, reads/reconciles mode
+authority before capturing local items, and never relabels pre-capture items
+with later authority. The server rejects pre-pause, pre-resume or mismatched
+status reports instead of stamping them with receipt-time mode authority.
+The original `recovery` route caps reports at fields 1-3 for older peers and
+revokes the work-recovery signal. Identity replacement invalidates the
 snapshot. A worker may continue reporting to an older server.
 
 Selection and enqueue share the original command transaction. The explicit

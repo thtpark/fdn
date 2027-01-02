@@ -45,11 +45,16 @@ authorization to repeat effects cross this boundary. Existing heartbeat,
 diagnostic and named profile contracts are unchanged.
 
 A second optional offer pairs `command.agents.by_id.recover-work.v1` and
-`command.agents.by_id.recovery-status.v1`. A compatible worker posts its
-ordinary recovery observations to the status route. A compatible Founder
-may request one selected action using a reason only. Both use existing
-payloads. Original peers continue using their original routes. Unknown
-action kinds carry no authority to execute a fallback.
+`command.agents.by_id.recovery-status.v1`. `Recovery_Go_OperationRecoveryReport`
+appends optional observation-time `mode` (field 4) and `agent_revision`
+(field 5) for `recovery-status.v1`, while `command.agents.by_id.recovery.v1`
+stays capped at fields 1-3 so original peers exchange byte-identical payloads.
+A compatible worker binds each status observation to its reconciled
+observation-time mode authority before capturing items; the server rejects
+stale or mismatched authority instead of relabeling delayed reports. A
+compatible Founder may request one selected action using a reason only.
+Original peers continue using their original routes. Unknown action kinds
+carry no authority to execute a fallback.
 
 ## Upgrade rollout compatibility
 

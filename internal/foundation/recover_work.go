@@ -36,8 +36,7 @@ func (s *Store) RequestWorkRecovery(ctx context.Context, actor, id string, req d
 		if err != nil {
 			return zero, err
 		}
-		if !rec.WorkRecovery || rec.Snapshot.ReceivedAt == 0 || rec.Snapshot.ReceivedAt <= target.ModeChangedAt ||
-			rec.Mode != "ai" || rec.ModeRevision != auth.ModeRevision || rec.PauseRevision != auth.PauseRevision {
+		if !rec.matchesAIAuthority(target, auth) {
 			return zero, domain.Fail(domain.Prerequisite, "wait for a recovery observation from a compatible worker in its current mode")
 		}
 		if err := rec.currentTasks(ctx, tx); err != nil {

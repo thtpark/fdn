@@ -14,13 +14,14 @@ import (
 const recoveryPrefix = "health.recovery-snapshot:"
 
 type recoveryRecord struct {
-	WorkRecovery  bool                             `json:"work_recovery,omitempty"`
-	Mode          string                           `json:"mode,omitempty"`
-	ModeRevision  int64                            `json:"mode_revision,omitempty"`
-	PauseRevision int64                            `json:"pause_revision,omitempty"`
-	Snapshot      domain.OperationRecoverySnapshot `json:"snapshot"`
-	Generation    int64                            `json:"generation"`
-	Pending       *recoveryWake                    `json:"pending,omitempty"`
+	WorkRecovery          bool                             `json:"work_recovery,omitempty"`
+	ObservedMode          string                           `json:"observed_mode,omitempty"`
+	ObservedAgentRevision int64                            `json:"observed_agent_revision,omitempty"`
+	ModeRevision          int64                            `json:"mode_revision,omitempty"`
+	PauseRevision         int64                            `json:"pause_revision,omitempty"`
+	Snapshot              domain.OperationRecoverySnapshot `json:"snapshot"`
+	Generation            int64                            `json:"generation"`
+	Pending               *recoveryWake                    `json:"pending,omitempty"`
 }
 
 type recoveryWake struct {
@@ -42,6 +43,19 @@ func (r *recoveryRecord) recheckable(id string) bool {
 
 func (r *recoveryRecord) stale(now int64) bool {
 	return r.Snapshot.ReceivedAt <= 0 || now-r.Snapshot.ReceivedAt > domain.HealthReportSeconds
+}
+
+func (r *recoveryRecord) matchesAIAuthority(target domain.Agent, auth agentModeAuthority) bool {
+	return r.WorkRecovery &&
+		r.Snapshot.ReceivedAt > 0 &&
+		r.Snapshot.ReceivedAt >= target.ModeChangedAt &&
+		r.ObservedMode == "ai" &&
+		r.ObservedAgentRevision >= 1 &&
+		r.ObservedAgentRevision <= target.Revision &&
+		r.ObservedAgentRevision >= auth.ModeRevision &&
+		r.ObservedAgentRevision > auth.PauseRevision &&
+		r.ModeRevision == auth.ModeRevision &&
+		r.PauseRevision == auth.PauseRevision
 }
 
 // A worker may retain older evidence after its linked task closes. Keep it
@@ -141,9 +155,16 @@ func (s *Store) OperationRecovery(ctx context.Context, actor, target string) (do
 	return out, nil
 }
 
-func validateRecoveryReport(in domain.OperationRecoveryReport) error {
+func validateRecoveryReport(in domain.OperationRecoveryReport, capable bool) error {
 	if in.ObservedAt <= 0 || len(in.Items) > domain.MaxRecoveryItems || in.AcknowledgedID != "" && !domain.ValidOperation(in.AcknowledgedID) {
 		return domain.Fail(domain.Invalid, "invalid recovery observation or acknowledgement")
+	}
+	if capable {
+		if (in.Mode != "ai" && in.Mode != "manual") || in.AgentRevision < 1 {
+			return domain.Fail(domain.Invalid, "recovery status requires observation-time mode and agent revision")
+		}
+	} else if in.Mode != "" || in.AgentRevision != 0 {
+		return domain.Fail(domain.Invalid, "legacy recovery report does not accept mode authority fields")
 	}
 	seen := map[string]bool{}
 	for _, v := range in.Items {
@@ -185,7 +206,7 @@ func (s *Store) reportOperationRecovery(ctx context.Context, actor, target strin
 	if actor != target {
 		return out, domain.Fail(domain.Denied, "only the target may report recovery observations")
 	}
-	if err := validateRecoveryReport(in); err != nil {
+	if err := validateRecoveryReport(in, capable); err != nil {
 		return out, err
 	}
 	tx, finish, err := s.beginWrite(ctx)
@@ -206,18 +227,35 @@ func (s *Store) reportOperationRecovery(ctx context.Context, actor, target strin
 		return out, err
 	}
 	now := s.timestamp()
-	if in.ObservedAt < r.Snapshot.ObservedAt || in.ObservedAt == r.Snapshot.ObservedAt && !slices.Equal(in.Items, r.Snapshot.Items) {
+	if capable {
+		if in.AgentRevision > a.Revision || in.AgentRevision < auth.ModeRevision ||
+			(a.Mode == "ai" && in.AgentRevision <= auth.PauseRevision) || in.Mode != a.Mode {
+			return out, domain.Fail(domain.Conflict, "recovery observation predates or does not match current agent mode authority")
+		}
+		if in.AgentRevision < r.ObservedAgentRevision {
+			return out, domain.Fail(domain.Conflict, "recovery observation is out of order")
+		}
+	}
+	sameObserved := in.ObservedAt == r.Snapshot.ObservedAt
+	sameRevision := !capable || in.AgentRevision == r.ObservedAgentRevision
+	if in.ObservedAt < r.Snapshot.ObservedAt || (sameObserved && sameRevision && (!slices.Equal(in.Items, r.Snapshot.Items) || (capable && r.WorkRecovery && in.Mode != r.ObservedMode))) {
 		return out, domain.Fail(domain.Conflict, "recovery observation is out of order")
 	}
-	fresh := in.ObservedAt > r.Snapshot.ObservedAt
+	fresh := in.ObservedAt > r.Snapshot.ObservedAt || (capable && in.AgentRevision > r.ObservedAgentRevision)
 	if !capable {
 		r.WorkRecovery = false
+		r.ObservedMode = ""
+		r.ModeRevision = 0
+		r.PauseRevision = 0
 	}
 	if fresh {
 		r.WorkRecovery = capable
-		r.Mode = a.Mode
-		r.ModeRevision = auth.ModeRevision
-		r.PauseRevision = auth.PauseRevision
+		if capable {
+			r.ObservedMode = in.Mode
+			r.ObservedAgentRevision = in.AgentRevision
+			r.ModeRevision = auth.ModeRevision
+			r.PauseRevision = auth.PauseRevision
+		}
 		r.Snapshot = domain.OperationRecoverySnapshot{AgentID: actor, ObservedAt: in.ObservedAt, ReceivedAt: now, Items: append([]domain.OperationRecovery{}, in.Items...)}
 	}
 	out.AgentID, out.State = actor, "observed"
