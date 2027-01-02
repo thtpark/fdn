@@ -143,6 +143,69 @@ package ownership conflicts. The packaged Foundation unit expects ingress group
 regenerate the reviewed unit for different actual names/paths; installation does
 not itself provision ingress or start the root helper.
 
+## Upgrade to 0.3.101
+
+`0.3.100` was prepared on `main` and never published. Installations upgrading
+from published `0.3.99` (or earlier) move directly to `0.3.101` and receive
+both the prepared `0.3.100` changes below and the post-`0.3.100` controller
+recovery, handoff, priority and reader updates.
+
+Prepare a verified backup before upgrading and follow the existing server-first
+rollout. Foundation stays on SQL18 and workers stay on local SQL1; no new
+database migration runs. From `0.3.96` or earlier, the server still applies the
+SQL18 upgrade described below.
+
+- **Controller recovery, operation isolation and queue supervision**: rejected
+  tool-disabled replies (including retained legacy decisions) are validated
+  before effects and isolated to their source under a persistent three-attempt
+  planning budget (5- and 10-second backoffs) so unrelated work continues.
+  Execution requests for ineligible tasks or recurring parent schedules now
+  fail early at submission and acceptance; select an approved concrete
+  occurrence for recurring work (recipients can still defer legacy schedule
+  requests). Server-side `work-stalled` supervision runs automatically at
+  default thresholds (300s diagnostic, 600s delegate coverage, 1200s
+  escalation; optional `work_supervision` server config object). Optional
+  negotiated recovery operations (`query.agents.by_id.recovery.v1`,
+  `command.agents.by_id.recovery.v1`, `command.agents.by_id.recheck.v1`) back
+  `agent-cli agent recovery` and Founder-only exact `agent-cli agent recheck`
+  (90-second expiry; requests a normal eligibility scan without clearing holds,
+  approvals or retry budgets). Upgrade the server before workers and the local
+  CLI; older clients continue using `agent diagnose`.
+- **Stalled recovery routing and responsibility v2 handoffs**: workers schedule
+  post-settlement recovery eligibility checks (including after reconnect) while
+  preserving backoff and the original provider, and the server groups stalled
+  or exhausted recoveries into private delegate notices without resetting
+  budgets or holds. Optional negotiated responsibility `v2` operations
+  (`query.responsibilities.v2`, `query.responsibilities.by_id.v2`,
+  `command.responsibilities.v2`, `command.responsibilities.by_id.report.v2`)
+  surface open linked tasks on owner changes and allow atomic Founder `handoff`
+  writes (up to 32 tasks by exact project epoch and revisions). `v1` stays
+  intact and unsupported handoff writes are rejected before submission against
+  older servers.
+- **P1-highest task priority scale**: P1 (`4`) is now highest through P4 (`1`)
+  across task scheduling, delegate review, verification, agent triage and CLI
+  named priorities (`--priority-labels` displays labels while default JSON
+  stays numeric). Persisted tasks, schedules, receipts and operation identity
+  are unchanged. Operators who created tasks in older UIs where numeric rank 1
+  was labeled highest (such as `fdn-ui-webapp` v0.4.35) should review those
+  tasks manually.
+- **Neutral coordination and optional `items-v1` readers**: shared review,
+  recovery and delivery prompts no longer assume GitHub for ordinary work while
+  preserving hosted-source verification rules, and GitHub watch is isolated
+  without service-specific queue priority. Upgrade the server and participating
+  workers before adding `"format": "items-v1"` to local reader bindings (older
+  servers reject itemized fingerprints). Remove `"format": "items-v1"` before
+  downgrading a worker.
+- **Carried from unpublished `0.3.100`**: `command.tasks.by_id.report.v1`
+  (warned in `0.3.99`) stays retired from `foundation-1` negotiation in favor
+  of `command.tasks.by_id.settle.v1` while pre-negotiation legacy report
+  delivery and pinned `0.3.84–0.3.98` replay probes remain available;
+  `release-policy.json` `client_compatibility` requires upgraded checking and
+  signing tools; official server updaters reclaim verified obsolete
+  `release.zip` downloads unless `keep_server_installer_zips` is `true`; and
+  Founder-only `agent-cli upgrade fleet --details` reports per-worker rollout
+  states and validated capacity refusals.
+
 ## Upgrade to 0.3.100
 
 Prepare a verified backup before upgrading and follow the existing server-first

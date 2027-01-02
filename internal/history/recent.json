@@ -1,11 +1,6 @@
 {
   "entries": [
     {
-      "version": "0.3.51",
-      "status": "source",
-      "summary": "Maintenance commands could authenticate without reopening a stopped worker's database."
-    },
-    {
       "version": "0.3.52",
       "status": "source",
       "summary": "macOS setup could verify large login domains before registering user services."
@@ -298,6 +293,20 @@
         "Upgrade Foundation first; server storage stays on SQL18 and worker storage stays on SQL1. Compatible official server receivers automatically reclaim verified obsolete release.zip downloads while keeping the running release, predecessor, extracted installers and backups. Set keep_server_installer_zips to true in the protected server policy before planning to retain all downloads.",
         "Founder-only agent-cli upgrade fleet --details reports per-worker rollout states and validated capacity refusals on 0.3.100 servers while filtering private maintenance faults and preserving default upgrade fleet counts. Against older servers, --details returns per-worker states with empty text."
       ]
+    },
+    {
+      "version": "0.3.101",
+      "status": "prepared",
+      "summary": "Controller recovery isolates rejected tool-disabled replies under a three-attempt budget, rejects ineligible execution requests early, supervises stalled worker queues on the server, and adds optional recovery observations and Founder-only exact rechecks. Workers reschedule post-settlement recovery checks, route stalled recoveries to delegates, and negotiate optional responsibility v2 handoffs. Task priority aligns on P1 highest (4) through P4 (1), coordination is decoupled from GitHub with opt-in items-v1 readers, and the unpublished 0.3.100 release-policy, fleet-details, server-installer cleanup and report.v1 retirement ship together. Isolating rejected replies and supervising stalled queues independently of heartbeats prevent one malformed decision or stale schedule request from wedging a worker, while delegate recovery routing, atomic handoffs, P1-first priorities, neutral itemized readers and carried 0.3.100 safeguards keep coordination reliable without changing SQL18 or core S2 compatibility.",
+      "migrations": [
+        "0.3.100 was prepared on main and never published; upgrade directly from 0.3.99 (or earlier) using the server-first rollout after a verified backup. Server storage stays on SQL18 and worker storage stays on SQL1 with no new database migration (upgrades from 0.3.96 or earlier still run the SQL18 migration).",
+        "command.tasks.by_id.report.v1 (warned in 0.3.99 and retired in the 0.3.100 ledger) remains retired from foundation-1 negotiation in favor of command.tasks.by_id.settle.v1. Pre-negotiation legacy report delivery and pinned 0.3.84-0.3.98 client replay probes remain available.",
+        "Controller recovery adds optional negotiated v1 operations (query.agents.by_id.recovery.v1, command.agents.by_id.recovery.v1, command.agents.by_id.recheck.v1) for agent-cli agent recovery and Founder-only agent recheck (90s expiry) plus server-side work-stalled supervision (defaults 300s/600s/1200s; optional work_supervision server config). Upgrade the server first, then workers and local CLI; older clients keep agent diagnose. Execution requests for ineligible tasks or recurring parent schedules now fail early; target an approved concrete occurrence.",
+        "Responsibility v2 operations (query.responsibilities.v2, query.responsibilities.by_id.v2, command.responsibilities.v2, command.responsibilities.by_id.report.v2) negotiate optionally for open-link handoff surfacing and atomic Founder handoff writes (up to 32 tasks by exact project epoch and revisions). v1 reads stay intact and older servers reject unsupported handoff writes before submission.",
+        "Task priority now treats P1 (rank 4) as highest through P4 (rank 1) across scheduling, triage and CLI named priorities (--priority-labels displays labels; default JSON stays numeric) without changing stored tasks or operation identity. Review tasks previously entered in older UIs where numeric rank 1 was labeled highest.",
+        "Opt-in itemized readers (format: items-v1) require upgrading the server and participating workers before enabling; older servers reject itemized fingerprints. Remove format: items-v1 before downgrading a worker. Plain readers and the isolated GitHub watch keep working without schema changes.",
+        "Carried from unpublished 0.3.100: release-policy.json client_compatibility requires upgraded 0.3.100+/0.3.101 checkers and hosted signing tools (run go run ./cmd/agent-cli release check from the candidate checkout during preparation); compatible official server receivers reclaim verified obsolete release.zip downloads unless keep_server_installer_zips is true; Founder-only agent-cli upgrade fleet --details returns per-worker states and validated capacity refusals (empty text against older servers)."
+      ]
     }
   ],
   "chapters": [
@@ -305,14 +314,14 @@
       {
         "first": 0,
         "last": 24,
-        "summary": "Maintenance commands could authenticate without reopening a stopped worker's database. macOS agents could check VNC listeners without root access."
+        "summary": "macOS setup could verify large login domains before registering user services. macOS screen sharing handled display sleep, lock and wake."
       },
       {
         "first": 25,
         "last": 49,
-        "summary": "macOS screen sharing handled display sleep, lock and wake. Release policies can require version-matched per-client compatibility assessments with evidence, exclusions and gap follow-up. Founder-only upgrade fleet --details exposes per-worker rollout states and validated capacity refusals. Official server updaters reclaim verified obsolete installer ZIPs before staging. Negotiated command.tasks.by_id.report.v1 retires in favor of command.tasks.by_id.settle.v1. Per-client assessments keep companion apps aligned with each release and surface real gaps for review. Validated fleet details and verified server installer cleanup keep autonomous rollouts observable and resilient under disk pressure without leaking private faults, while retiring command.tasks.by_id.report.v1 completes the move to compact settlement receipts."
+        "summary": "Viewers gained zoom and clipboard support subject to input permission. Controller recovery isolates rejected tool-disabled replies under a three-attempt budget, rejects ineligible execution requests early, supervises stalled worker queues on the server, and adds optional recovery observations and Founder-only exact rechecks. Workers reschedule post-settlement recovery checks, route stalled recoveries to delegates, and negotiate optional responsibility v2 handoffs. Task priority aligns on P1 highest (4) through P4 (1), coordination is decoupled from GitHub with opt-in items-v1 readers, and the unpublished 0.3.100 release-policy, fleet-details, server-installer cleanup and report.v1 retirement ship together. Isolating rejected replies and supervising stalled queues independently of heartbeats prevent one malformed decision or stale schedule request from wedging a worker, while delegate recovery routing, atomic handoffs, P1-first priorities, neutral itemized readers and carried 0.3.100 safeguards keep coordination reliable without changing SQL18 or core S2 compatibility."
       }
     ]
   ],
-  "prior": "0.3.50"
+  "prior": "0.3.51"
 }
