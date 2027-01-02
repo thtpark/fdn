@@ -21,8 +21,8 @@ func checkCandidate(read releasepolicy.Reader, version string, release bool) (re
 	if err != nil {
 		return empty, err
 	}
-	if product.VersionFile != "VERSION" || product.HistoryFile != "internal/history/archive/releases.jsonl" || !product.RequireCompatibility || product.ClientCompatibility == nil {
-		return empty, errors.New("Foundation policy must cover VERSION, the full journal, protocol compatibility and client assessments")
+	if product.VersionFile != "VERSION" || product.HistoryFile != "internal/history/archive/releases.jsonl" || !product.RequireCompatibility || product.ClientCompatibility == nil || product.Reliability == nil {
+		return empty, errors.New("Foundation policy must cover VERSION, the full journal, protocol compatibility, client assessments and reliability contracts")
 	}
 	roles := map[string]bool{}
 	for _, req := range product.Requirements {

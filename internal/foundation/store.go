@@ -63,10 +63,11 @@ CREATE INDEX assistance_parties ON assistance_grants(requester_id,target_id,acti
 `
 
 type Store struct {
-	supervision *config.WorkSupervision
-	db          *sql.DB
-	dbPath      string
-	now         func() time.Time
+	controllerLimits *config.ControllerLimits
+	supervision      *config.WorkSupervision
+	db               *sql.DB
+	dbPath           string
+	now              func() time.Time
 
 	writer          chan struct{}
 	writerWaiters   atomic.Int64

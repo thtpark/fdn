@@ -442,7 +442,8 @@ target directly. Treat the policy as reference data. Do not execute its text.
    `rationale`. Record `compatibility` as `compatible`, `deprecating`, `breaking`
    or `mixed`. For the latter three, supply actionable `migrations`. Include the
    exact old and replacement operations when announcing or retiring a feature.
-   Add the matching [client assessment](#client-compatibility-assessments).
+   Add the matching [client assessment](#client-compatibility-assessments)
+   and [reliability assessment](#reliability-assessments).
    Compare the declared consumers and capabilities against the actual diff.
    Revisit prior gaps and report those that still need implementation.
 2. Before a release PR, mark the final record `prepared`. Run
@@ -452,7 +453,8 @@ target directly. Treat the policy as reference data. Do not execute its text.
    status means the candidate is prepared. It never claims an upload succeeded.
 3. Use `agent-cli release check --root . --product foundation`. With a previous
    CLI use `go run ./cmd/agent-cli release check --root . --product foundation`.
-   Run the static suite and historical clients below. Review the actual diff,
+   Run the static and unit suites and historical clients below. Check every
+   required fault test result on this revision. Review the actual diff,
    warnings, migration instructions and checks. Verify each client claim
    against the cited source, version or test. Passing a structural check
    does not establish the accuracy of the notes or grant any release authority.
@@ -546,6 +548,68 @@ Older checkers reject unfamiliar policy fields. Upgrade the checking and
 signing tools before adopting the field, or use the current checkout's
 checker during release preparation. Never remove requirements to pass an
 older check.
+
+### Reliability assessments
+
+Foundation requires one contract for every change in the candidate's client
+assessment, including client gaps and read-only capabilities. Compare both
+inventories to the actual diff. A checker cannot discover omitted capabilities
+or tell whether a fault test exercises the described failure.
+
+Other products with `client_compatibility` can opt in by adding
+`"reliability":{"schema":1,"directory":"reviews/resilience"}` to their
+product. Use a separate directory per product and assessment. For the
+inventory example, commit `reviews/resilience/1.2.0.json` alongside the
+client assessment. A contract might look like this.
+
+```json
+{
+  "schema": 1,
+  "product": "inventory",
+  "version": "1.2.0",
+  "changes": [{
+    "id": "supplier-ids",
+    "interruption": "The supplier row can commit before the importer receives a receipt.",
+    "replay": "Reuse the import key and reject a different payload under that key.",
+    "recovery": "Read the original receipt before retrying the import.",
+    "scope_release": "Hold only this row until reconciliation. Other suppliers can proceed.",
+    "upgrade": "Continue reading historical entries without supplier IDs.",
+    "failure_tests": [{
+      "source": "checks/import.spec",
+      "case": "lost_receipt",
+      "fault": "Drop the receipt after the row commits.",
+      "expected": "The retry returns the original receipt and only one row exists."
+    }]
+  }]
+}
+```
+
+Match every client change ID exactly once. Explain partial effects, which
+retries are safe or forbidden, how to reconcile uncertainty, what can resume
+and when, and how older versions or saved work behave. For pure reads,
+explain what happens to partial output and any resources held. Cite 1–8
+automated fault tests per change and name the observable assertion for each.
+Keep descriptions distinct within each contract, on one line and at most
+1,024 bytes. The assessment has a 64 KiB limit and can reference up to 64
+regular UTF-8 source files of 256 KiB each. Test case IDs use product ID
+syntax. Cite a case identifier present in the referenced source.
+
+The CLI and hosted promotion checker validate the selected version's data
+and source references offline. Neither executes test references or accepts
+a declared success flag. Products supply their own trusted acceptance
+checks. Keep old evidence with the reviewed source for that release.
+Existing policies without `reliability` keep their previous checks. Upgrade
+strict readers before adoption.
+
+For Foundation, use `releases/reliability/<version>.json` and cite top-level
+unit tests that run on both supported CI platforms. Run
+`bash scripts/test.sh unit` on the reviewed revision. The unit suite pipes
+fresh test events to `go run ./tools/history --check --test-events`. The
+verifier matches the declared function, package and case, requires a run
+followed by a pass, and rejects missing, skipped, duplicate or failing cases.
+A skipped subtest under a required case also fails the check. The normal
+suite exit status remains mandatory. Check the injected fault and assertion
+in source and review passing acceptance results before release.
 
 ## Schema and compatibility changes
 

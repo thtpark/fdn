@@ -27,13 +27,14 @@ type Policy struct {
 	Products []Product `json:"products"`
 }
 type Product struct {
-	ID                   string        `json:"id"`
-	VersionFile          string        `json:"version_file"`
-	HistoryFile          string        `json:"history_file"`
-	RequireCompatibility bool          `json:"require_compatibility,omitempty"`
-	ClientCompatibility  *ClientScope  `json:"client_compatibility,omitempty"`
-	Recipes              []string      `json:"recipes,omitempty"`
-	Requirements         []Requirement `json:"requirements"`
+	ID                   string            `json:"id"`
+	VersionFile          string            `json:"version_file"`
+	HistoryFile          string            `json:"history_file"`
+	RequireCompatibility bool              `json:"require_compatibility,omitempty"`
+	ClientCompatibility  *ClientScope      `json:"client_compatibility,omitempty"`
+	Reliability          *ReliabilityScope `json:"reliability,omitempty"`
+	Recipes              []string          `json:"recipes,omitempty"`
+	Requirements         []Requirement     `json:"requirements"`
 }
 type Requirement struct {
 	Role string `json:"role"`
@@ -178,6 +179,13 @@ func Read(read Reader) (*Policy, error) {
 			key := strings.ToLower(scope.Directory)
 			if directories[key] {
 				return nil, errors.New("each product requires its own client assessment directory")
+			}
+			directories[key] = true
+		}
+		if scope := pr.Reliability; scope != nil {
+			key := strings.ToLower(scope.Directory)
+			if scope.Schema != 1 || pr.ClientCompatibility == nil || !validPath(scope.Directory) || directories[key] {
+				return nil, fmt.Errorf("product %s: reliability requires schema 1, client compatibility and a separate relative directory", pr.ID)
 			}
 			directories[key] = true
 		}

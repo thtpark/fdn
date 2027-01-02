@@ -31,6 +31,12 @@ Report every `gap` and its `next_step` even if automated checks passed.
 The [assessment format](DEVELOPMENT.md#client-compatibility-assessments)
 is repository-defined in scope and independent of the protocol verdict.
 
+When a product also declares `reliability`, `release check` returns a
+[`reliability.changes` contract](DEVELOPMENT.md#reliability-assessments) for
+every client assessment change. It checks that the named fault tests exist
+in the selected source. Verify the test results separately in the acceptance
+suite before approving the candidate. No policy field can run tests.
+
 ## Foundation history
 
 `agent-cli history` and `agent-service history` show the newest 50 embedded

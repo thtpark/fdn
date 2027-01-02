@@ -100,6 +100,7 @@ type Blocker struct {
 }
 
 type Status struct {
+	ControllerRecovery     *ControllerRecovery     `json:"controller_recovery,omitempty"`
 	ProtocolNotices        []domain.ProtocolNotice `json:"protocol_notices,omitempty"`
 	State                  string                  `json:"state"`
 	Mode                   string                  `json:"mode"`
@@ -231,6 +232,20 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 		return status, err
 	}
 	status.Mode = c.Mode
+	record, err := e.controllerRecord(ctx)
+	if err != nil {
+		return status, err
+	}
+	if record.Scope != "" {
+		_, scope, err := e.controllerScope(ctx)
+		if err != nil {
+			return status, err
+		}
+		if record.Scope != scope {
+			record = controllerRecord{}
+		}
+	}
+	status.ControllerRecovery = record.summary()
 	var control ModeControl
 	if found, err := e.State.Get(ctx, "automation-control", &control); err != nil {
 		return status, err
@@ -353,6 +368,19 @@ func (e *Engine) Step(ctx context.Context, manual bool) (status Status, err erro
 		return status, err
 	}
 	defer func() { err = errors.Join(err, slot.Close()) }()
+	// A wake during backoff is not another attempt. Preserve the original
+	// step timestamps so independent observers cannot count it twice.
+	if held, gateErr := e.controllerGate(ctx, c, manual); gateErr != nil {
+		status.ControllerRecovery = held
+		return status, gateErr
+	}
+	defer func() {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var trackErr error
+		status.ControllerRecovery, trackErr = e.trackController(saveCtx, c, err)
+		err = errors.Join(err, trackErr)
+	}()
 	defer func() {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

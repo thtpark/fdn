@@ -295,6 +295,40 @@
           "next_step": "Add authorized standing responsibility viewing and tools-trigger display and editing to fdn-ui-webapp."
         }
       ]
+    },
+    {
+      "id": "controller-reliability",
+      "summary": "Settle incomplete execution replies, bound replays and distinguish stalled controllers from task-specific holds using the existing diagnostics envelope.",
+      "clients": [
+        {
+          "client": "cli",
+          "status": "supported",
+          "evidence": "Candidate internal/work/engine.go includes controller_recovery in local work status. Existing agent diagnostics carry the server reason and next action."
+        },
+        {
+          "client": "worker",
+          "status": "supported",
+          "evidence": "Candidate internal/work/controller.go and controller_reliability_test.go cover exact settlement, partial effects, backoff and restart. Older workers retain their existing behavior until upgraded."
+        },
+        {
+          "client": "macos",
+          "status": "gap",
+          "evidence": "Companion thtpark/fdn-ui-macos#45 at a71daa0 adds the shared diagnostic and task views. A released build with these views has not been verified.",
+          "next_step": "Validate and publish the shared Apple client after review. Check both stale and live observations."
+        },
+        {
+          "client": "ios",
+          "status": "gap",
+          "evidence": "Companion thtpark/fdn-ui-ios#13 at b62fa96 uses the matching shared package and adds authorized navigation on phones and tablets.",
+          "next_step": "Build with the reviewed shared Apple package, verify on device and publish."
+        },
+        {
+          "client": "web",
+          "status": "gap",
+          "evidence": "Companion thtpark/fdn-ui-webapp#58 at 2fe4b08 adds the same diagnostics to web and Linux desktop. Release availability is unverified.",
+          "next_step": "Validate the packaged client and publish the web and desktop updates after review."
+        }
+      ]
     }
   ]
 }

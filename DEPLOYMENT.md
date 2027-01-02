@@ -1709,6 +1709,48 @@ observations use `state:"blocked"`, `stage:"recipient"`. Neither field proves an
 authoritative receipt or AI completion. A handled receipt alone does not establish
 an AI reply; inspect the private conversation and actual receipt when authorized.
 
+### Repeated controller failures
+
+An execution pause can omit private resume notes. The worker checkpoints
+against the durable journal and keeps a pause without a question or usable
+checkpoint unsafe to retry. A malformed unapplied result settles as a
+fenced failure. The worker preserves any partial writes and keeps ownership
+until the matching accepted or stale receipt arrives. Check whether the
+task alone is paused before intervening on the agent.
+
+The worker and server each accept optional `controller_limits` in their
+own configuration. Defaults are shown below. Omitted or zero fields select
+the corresponding default. Set an override from 1 through 32. Install a
+reader supporting this option before adding it to a strict configuration.
+
+```json
+{"controller_limits":{"deterministic":3,"transient":5,"prerequisite":3,"infrastructure":2}}
+```
+
+The worker shares an attempt count across errors on one unchanged operation.
+A second failed attempt starts a five-second delay, doubling to 160 seconds.
+At the limit, deterministic replays stop. Transient outages, missing
+prerequisites and infrastructure faults move to five-minute checks. An
+uncertain provider process always requires evidence of shutdown. Retry
+limits cannot grant permission to run it again. A new version can recheck
+saved work under the same claim and receipt rules.
+
+The server counts only distinct observed failed steps. It can also report
+`controller-stalled` if the same deterministic hold persists across fresh
+observations for `work_supervision.investigate_after_seconds` (default 300).
+This catches workers that already stopped replaying. The server does not
+dispatch work or infer missing attempts. Older workers can report the same
+existing health fields, but require an upgrade for local retry limits.
+
+Inspect `work status` and the matching task, pending reports and run history.
+Restore missing prerequisites or service health before rechecking. If a
+receipt is missing, verify delivery of the original operation. Explicit
+`work run` can recheck retained work and can also start eligible work when
+nothing remains pending. Use it only with authorization. Keep the original
+journal and outbox. Verify uncertain effects before any new attempt.
+
+### Health notifications
+
 Protected health alerts/recovery notices are ordinary server-created private
 messages with `response_requested:false`. They route to active Founder/current
 task delegates only where scoped, dedupe by incident/cause/action, survive
