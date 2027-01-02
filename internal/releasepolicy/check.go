@@ -19,7 +19,8 @@ type Record struct {
 	Rationale     string   `json:"rationale,omitempty"`
 	// This evidence is bound to the version beside the immutable journal.
 	// Never accept it from a history row or change the history wire format.
-	ClientCompatibility *ClientAssessment `json:"-"`
+	ClientCompatibility *ClientAssessment      `json:"-"`
+	Reliability         *ReliabilityAssessment `json:"-"`
 }
 
 func (p Product) Check(read Reader, expectedVersion string) (Record, error) {
@@ -76,6 +77,12 @@ func (p Product) Validate(read Reader, expectedVersion string, allowPending bool
 	}
 	if scope := p.ClientCompatibility; scope != nil {
 		r.ClientCompatibility, err = scope.assess(read, p.ID, version)
+		if err != nil {
+			return r, err
+		}
+	}
+	if scope := p.Reliability; scope != nil {
+		r.Reliability, err = scope.assess(read, r.ClientCompatibility)
 		if err != nil {
 			return r, err
 		}

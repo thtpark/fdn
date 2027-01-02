@@ -21,16 +21,17 @@ import (
 )
 
 type Server struct {
-	WorkSupervision     *WorkSupervision `json:"work_supervision,omitempty"`
-	DistributionKeyFile string           `json:"distribution_key_file,omitempty"`
-	StateDir            string           `json:"state_dir"`
-	FileDir             string           `json:"file_dir,omitempty"`
-	CertFile            string           `json:"cert_file"`
-	KeyFile             string           `json:"key_file"`
-	IngressSocket       string           `json:"ingress_socket,omitempty"`
-	JoinSocket          string           `json:"join_socket,omitempty"`
-	IngressGroup        int              `json:"ingress_group,omitempty"`
-	AccountSocket       string           `json:"account_socket,omitempty"`
+	ControllerLimits    *ControllerLimits `json:"controller_limits,omitempty"`
+	WorkSupervision     *WorkSupervision  `json:"work_supervision,omitempty"`
+	DistributionKeyFile string            `json:"distribution_key_file,omitempty"`
+	StateDir            string            `json:"state_dir"`
+	FileDir             string            `json:"file_dir,omitempty"`
+	CertFile            string            `json:"cert_file"`
+	KeyFile             string            `json:"key_file"`
+	IngressSocket       string            `json:"ingress_socket,omitempty"`
+	JoinSocket          string            `json:"join_socket,omitempty"`
+	IngressGroup        int               `json:"ingress_group,omitempty"`
+	AccountSocket       string            `json:"account_socket,omitempty"`
 }
 
 // WorkSupervision uses the server clock, independently of worker poll rates.
@@ -66,6 +67,7 @@ type SSH struct {
 }
 
 type Worker struct {
+	ControllerLimits         *ControllerLimits `json:"controller_limits,omitempty"`
 	StateDir                 string            `json:"state_dir"`
 	URL                      string            `json:"url"`
 	CAFile                   string            `json:"ca_file"`
@@ -165,6 +167,9 @@ func URL(raw string) error {
 }
 
 func (c Server) Validate() error {
+	if err := c.ControllerLimits.Validate(); err != nil {
+		return err
+	}
 	w := c.WorkSupervision.Effective()
 	if w.InvestigateAfterSeconds <= 0 || w.NotifyAfterSeconds <= w.InvestigateAfterSeconds ||
 		w.EscalateAfterSeconds <= w.NotifyAfterSeconds {
@@ -200,6 +205,9 @@ func (c Worker) Validate() error {
 // ValidateForOwner lets a native inspector check an already-bound runner UID.
 // Worker execution must use Validate, which always requires its actual EUID.
 func (c Worker) ValidateForOwner(ownerUID uint32) error {
+	if err := c.ControllerLimits.Validate(); err != nil {
+		return err
+	}
 	if !filepath.IsAbs(c.StateDir) || !filepath.IsAbs(c.CredentialFile) || !filepath.IsAbs(c.CAFile) || !filepath.IsAbs(c.WorkspaceRoot) {
 		return domain.Fail(domain.Invalid, "worker paths must be absolute")
 	}

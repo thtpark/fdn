@@ -161,10 +161,6 @@ func (e *Engine) queueConversationAction(ctx context.Context, journal *local.Jou
 			}
 		}
 	}
-	// Validate the action before publishing any preference from this reply.
-	if err := e.applyPreferredModel(ctx, journal, reply.Preferences); err != nil {
-		return err
-	}
 	if journal.State == "reply-prepared" {
 		journal.State = "applying"
 		if err := e.State.SaveJournal(ctx, *journal); err != nil {
@@ -452,7 +448,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 	if journal.Kind == domain.RecoveryRun {
 		if launch.Task != nil && launch.Task.ProjectID == domain.AdhocProjectID {
 			var reply provider.Reply
-			if len(journal.Reply) != 0 {
+			if len(journal.Reply) != 0 && journal.Problem == "" {
 				if err := json.Unmarshal(journal.Reply, &reply); err != nil {
 					return err
 				}
@@ -475,7 +471,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 		return domain.Fail(domain.Prerequisite, "conversation action's exact task/report record is unavailable")
 	}
 	result := provider.Reply{Outcome: journal.Report.Outcome, Summary: journal.Report.Summary, Evidence: journal.Report.Evidence}
-	if len(journal.Reply) != 0 {
+	if len(journal.Reply) != 0 && journal.Problem == "" {
 		if err := json.Unmarshal(journal.Reply, &result); err != nil {
 			return err
 		}

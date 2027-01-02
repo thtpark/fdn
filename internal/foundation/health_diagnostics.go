@@ -271,6 +271,17 @@ func (s *Store) assessHealth(ctx context.Context, q queryer, a domain.Agent, now
 	}
 	assessment.fresh = true
 	h := d.Health
+	if r := report.Controller; r != nil && a.Mode == "ai" && a.Revision == r.Revision && h.Phase == "blocked" && s.controllerStalled(r, report.ReceivedAt) {
+		active, err := s.healthSessionActive(ctx, q, a.ID, now)
+		if err != nil {
+			return assessment, err
+		}
+		if !active {
+			result, _ := set("blocked", "controller-stalled", r.action(s.controllerLimits.Limit(r.Class), h.PendingReports > 0), true, r.Since)
+			result.cause += ":" + r.Signature
+			return result, nil
+		}
+	}
 	problems := append([]domain.HealthProblem{}, h.Problems...)
 	sort.Slice(problems, func(i, j int) bool { return problems[i].Component < problems[j].Component })
 	for _, problem := range problems {

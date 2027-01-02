@@ -137,6 +137,16 @@ func healthConditionPresent(episode healthEpisode, assessment healthAssessment) 
 	if h == nil {
 		return false
 	}
+	if episode.Incident.Kind == "controller-stalled" {
+		if assessment.cause == episode.Cause {
+			return true
+		}
+		return h.StepFinishedAt == 0 && h.LastActionAt <= episode.LastActionAt &&
+			(h.Phase == "checking" || h.Phase == "reconciling" || (episode.ActionKey == assessment.actionKey && (h.Phase == "applying" || h.Phase == "reporting")))
+	}
+	if d.Reason == "controller-stalled" {
+		return false
+	}
 	// A worker starts a scan by clearing its action references, while retaining
 	// its last blocker. That intermediate report is not a distinct action.
 	scanning := h.Phase == "checking" && h.ActionKind == "" && h.JournalID == ""
@@ -232,7 +242,7 @@ func (s *Store) reconcileOverdueReply(ctx context.Context, tx *sql.Tx, agent dom
 	// A controller retry may prevent the worker from reaching idle even
 	// once. Keep the reply decision independent of the controller episode.
 	d := assessment.diagnostics
-	if (d.Reason == "work-prerequisite" || d.Reason == "controller-error") &&
+	if (d.Reason == "work-prerequisite" || d.Reason == "controller-error" || d.Reason == "controller-stalled") &&
 		d.PendingReplies > 0 && now-d.OldestReplyAt > domain.HealthReplyWaitSeconds && watchingWork(agent, assessment) {
 		var err error
 		assessment, err = assessment.overdueReply(ctx, tx)

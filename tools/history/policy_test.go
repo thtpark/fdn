@@ -52,6 +52,18 @@ func TestFoundationRequiresClientAssessment(t *testing.T) {
 		t.Fatal("Foundation omitted the version-specific assessment")
 	}
 	files["proof/1.2.3.json"] = `{"product":"foundation","version":"1.2.3","changes":[{"id":"workflow","summary":"A new workflow.","clients":[{"client":"console","status":"gap","evidence":"Console workflow unavailable.","next_step":"Add an editor."}]}]}`
+	if _, err := checkCandidate(read, "1.2.3", true); err == nil {
+		t.Fatal("Foundation dropped the reliability scope")
+	}
+	files[releasepolicy.Path] = strings.Replace(files[releasepolicy.Path], `"requirements":`, `"reliability":{"schema":1,"directory":"safety"},"requirements":`, 1)
+	if _, err := checkCandidate(read, "1.2.3", false); err == nil {
+		t.Fatal("development checks ignored missing reliability evidence")
+	}
+	files["safety/1.2.3.json"] = `{"schema":1,"product":"foundation","version":"1.2.3","changes":[{"id":"workflow",
+		"interruption":"The local draft survives a disconnect.","replay":"Keep the same draft key.","recovery":"Resume from the last saved edit.",
+		"scope_release":"Only the interrupted draft remains locked.","upgrade":"Read the previous draft format.",
+		"failure_tests":[{"source":"draft_test.go","case":"TestRestoreDraft","fault":"Disconnect during submission.","expected":"The saved draft is accessible."}]}]}`
+	files["draft_test.go"] = "package draft\nfunc TestRestoreDraft() {}"
 	r, err := checkCandidate(read, "1.2.3", true)
 	if err != nil {
 		t.Fatal(err)
