@@ -49,12 +49,15 @@ func roundTrip(t *testing.T, original any) {
 }
 
 func TestPayloadContractReproducible(t *testing.T) {
-	contract, err := payloadschema.Contract()
+	contract, rollout, err := payloadschema.Contracts()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if contract != payloadContract {
 		t.Fatal("payload.proto is stale; run go run ./tools/protocol")
+	}
+	if rollout != rolloutContract || RolloutSchemaSHA256() != domain.Hash(rollout) {
+		t.Fatal("rollout.proto or its operation fingerprint is stale; run go run ./tools/protocol")
 	}
 }
 
@@ -374,4 +377,122 @@ func TestPayloadUnsupportedAndLimits(t *testing.T) {
 	requireCode(t, UnmarshalPayload(list, &bools), domain.Invalid)
 	type unknownMapKey string
 	roundTrip(t, map[unknownMapKey]bool{"key": true})
+}
+
+func TestTaskPolicyContract(t *testing.T) {
+	s, err := payloadschema.TaskContract()
+	if err != nil || s != taskContract || domain.Hash(s) != TaskSchemaSHA256() {
+		t.Fatal("stale task policy extension", err)
+	}
+	if !strings.Contains(taskContract, "message Policy_Go_ProviderCatalogBinding {") ||
+		!strings.Contains(taskContract, "Policy_Go_ProviderCatalogBinding catalog = 27;") {
+		t.Fatal("task policy extension missing versioned catalog binding")
+	}
+	for _, v := range []*bool{nil, new(bool), new(true)} {
+		task := domain.Task{SkipVerification: v}
+		roundTrip(t, task)
+		roundTrip(t, domain.TaskRequest{SkipVerification: v})
+		roundTrip(t, domain.TaskChange{SkipVerification: v})
+		roundTrip(t, domain.ReportOutcome{Task: task})
+	}
+}
+
+func TestProviderCatalogContract(t *testing.T) {
+	s, err := payloadschema.CatalogContract()
+	if err != nil || s != catalogContract || domain.Hash(s) != CatalogSchemaSHA256() {
+		t.Fatal("stale provider catalog extension", err)
+	}
+	if !strings.Contains(catalogContract, `import "internal/message/payload.proto";`) ||
+		strings.Contains(catalogContract, "message Go_ProviderModelCatalog {") ||
+		strings.Contains(catalogContract, "message Go_ProviderCatalogBinding {") ||
+		!strings.Contains(catalogContract, "List_String suggested_models = 8;") ||
+		!strings.Contains(catalogContract, "Bool allow_unverified_codex = 3;") {
+		t.Fatal("provider catalog extension must import base types and declare saved-Codex fields")
+	}
+	for _, suggested := range [][]string{nil, {}, {"codex-suggested", "codex-alt"}} {
+		entry := domain.ProviderModelCatalog{
+			Provider: "codex", Authentication: "credentials-present-unverified",
+			ObservedAt: 1800000000, Models: []string{}, SuggestedModels: suggested,
+		}
+		obs := domain.ProviderCatalogObservation{
+			Version: domain.ProviderCatalogVersion, ObservedAt: 1800000000,
+			Providers: []domain.ProviderModelCatalog{entry},
+		}
+		comp := domain.ComputerModelOptions{
+			BindingID: "agent_worker", DeviceName: "worker", Generation: 3,
+			ReceivedAt: 1800000005, Observation: obs,
+		}
+		roundTrip(t, entry)
+		roundTrip(t, obs)
+		roundTrip(t, domain.ProviderCatalogRequest{Command: domain.Command{OperationID: "op-catalog"}, Observation: obs})
+		roundTrip(t, comp)
+		roundTrip(t, domain.AgentModelOptions{AgentID: "agent_worker", ServerObservedAt: 1800000010, Computers: []domain.ComputerModelOptions{comp}})
+	}
+	providerName, modelName := "codex", "codex-suggested"
+	for _, allow := range []bool{false, true} {
+		binding := domain.ProviderCatalogBinding{BindingID: "agent_worker", Generation: 3, AllowUnverifiedCodex: allow}
+		roundTrip(t, binding)
+		roundTrip(t, domain.AgentPreferencesRequest{
+			Command:  domain.Command{OperationID: "op-pref", ExpectedRevision: 1},
+			Provider: &providerName, Model: &modelName, Reason: "Explicit Founder choice", Catalog: &binding,
+		})
+		roundTrip(t, domain.TaskChange{
+			Command: domain.Command{OperationID: "op-task", ExpectedRevision: 2},
+			Kind:    "assign", AgentID: "agent_worker", Provider: providerName, Model: modelName,
+			Reason: "Explicit Founder choice", Catalog: &binding,
+		})
+	}
+}
+
+func TestTaskCoordinationContract(t *testing.T) {
+	for _, field := range []string{
+		"Policy_Go_TaskCoordination coordination = 53;",
+		"List_String pending_dependencies = 54;",
+		"Signed coordination_since = 55;",
+		"Signed escalated_at = 56;",
+		"Signed dependency_revision = 57;",
+		"Policy_Go_TaskCoordination coordination = 36;",
+		"Policy_Go_TaskCoordination coordination = 23;",
+		"message Policy_Go_TaskCoordination {",
+		"message Policy_Go_ListQuery {",
+	} {
+		if !strings.Contains(taskContract, field) {
+			t.Fatal("missing task operation field", field)
+		}
+	}
+	if strings.Contains(payloadContract, "Go_TaskCoordination") || strings.Contains(payloadContract, "pending_dependencies =") {
+		t.Fatal("coordination leaked into the base session contract")
+	}
+
+	// A missing policy and an explicit empty policy represent distinct edits.
+	// A dependency may already be satisfied, so the pending set is independent.
+	for _, policy := range []*domain.TaskCoordination{
+		nil, {}, {DependsOn: []string{}},
+		{OwnerID: "agent_owner", DependsOn: []string{"task_order", "task_pack"}, EscalateAfterMinutes: 30, EscalateTo: "agent_lead"},
+	} {
+		roundTrip(t, domain.TaskRequest{Coordination: policy})
+		roundTrip(t, domain.TaskChange{Kind: "coordinate", Coordination: policy})
+		task := domain.Task{Coordination: policy, AssigneeID: "agent_worker", PendingDependencies: []string{"task_pack"}, CoordinationSince: 1800000000, EscalatedAt: 1800001800, DependencyRevision: 3}
+		roundTrip(t, domain.ReportOutcome{Task: task})
+		roundTrip(t, domain.Page[domain.Task]{Items: []domain.Task{task}})
+	}
+	roundTrip(t, domain.ListQuery{OwnerID: "agent_owner", DependsOn: "task_order"})
+}
+
+func TestTaskCoordinationFitsFullTaskPage(t *testing.T) {
+	// Each waiting task carries both the configured and the pending IDs.
+	// Check the full task page against the unchanged S2 decode limits.
+	policy := &domain.TaskCoordination{OwnerID: "agent_owner", EscalateAfterMinutes: 60, EscalateTo: "agent_lead"}
+	for range domain.MaxTaskDependencies {
+		policy.DependsOn = append(policy.DependsOn, domain.NewID("task"))
+	}
+	page := domain.Page[domain.Task]{NextCursor: "next"}
+	for range 200 {
+		page.Items = append(page.Items, domain.Task{
+			ID: domain.NewID("task"), ProjectID: "project_delivery", Status: domain.Todo,
+			AssigneeID: "agent_assignee", Coordination: policy, PendingDependencies: policy.DependsOn,
+			CoordinationSince: 1800000000, DependencyRevision: 3,
+		})
+	}
+	roundTrip(t, page)
 }

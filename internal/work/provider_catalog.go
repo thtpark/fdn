@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/domain"
@@ -33,9 +34,27 @@ func (e *Engine) refreshModelContext(ctx context.Context, launch *Launch) error 
 	}
 	if found && catalog.ObservedAt > 0 && e.Now().Unix() >= catalog.ObservedAt &&
 		e.Now().Unix()-catalog.ObservedAt <= domain.ProviderCatalogFreshSeconds {
+		// Only the Founder can opt into a saved Codex login. These suggestions
+		// must not appear in an agent's authenticated_model_options prompt.
+		for i := range catalog.Providers {
+			catalog.Providers[i].SuggestedModels = nil
+		}
 		launch.ModelOptions = &catalog
 	}
 	return nil
+}
+
+// Only try an optional preference after mandatory work has settled. An
+// unavailable catalog or an ambiguous preference receipt never reopens it.
+func (e *Engine) tryPreferredModel(ctx context.Context, j *local.Journal, choice *provider.PreferenceChoice) {
+	if choice == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := e.applyPreferredModel(ctx, j, choice); err != nil {
+		e.Log.Warn("optional model preference unconfirmed after settlement", "code", domain.AsFault(err).Code)
+	}
 }
 
 func (e *Engine) applyPreferredModel(ctx context.Context, journal *local.Journal, choice *provider.PreferenceChoice) error {

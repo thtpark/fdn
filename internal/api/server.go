@@ -51,6 +51,7 @@ func New(store *foundation.Store, log *slog.Logger) (*Server, error) {
 	s.identity = newIdentityServer(s)
 	s.relayOwners = newOwnerRelayRegistry()
 	s.routes()
+	s.responsibilityRoutes()
 	s.publicationRoutes()
 	s.deliveryRoutes()
 	s.identityRoutes()
@@ -230,6 +231,7 @@ func queryLimit(r *operationRequest) (int, error) {
 }
 
 func (s *Server) routes() {
+	s.evolutionRoutes()
 	read(s, "GET /v1/notes", func(r *operationRequest, a domain.Agent) (domain.Note, error) {
 		return s.Store.Note(r.Context(), a.ID, r.URL.Query().Get("scope"), r.URL.Query().Get("target"))
 	})
@@ -419,7 +421,7 @@ func (s *Server) routes() {
 			}
 		}
 		q := r.URL.Query()
-		return s.Store.Tasks(r.Context(), a.ID, domain.ListQuery{ProjectID: q.Get("project"), AssigneeID: q.Get("assignee"), Status: domain.Status(q.Get("status")), IncludeArchived: archived, Limit: limit, Cursor: q.Get("cursor")})
+		return s.Store.Tasks(r.Context(), a.ID, domain.ListQuery{ProjectID: q.Get("project"), AssigneeID: q.Get("assignee"), OwnerID: q.Get("owner"), DependsOn: q.Get("depends_on"), Status: domain.Status(q.Get("status")), IncludeArchived: archived, Limit: limit, Cursor: q.Get("cursor")})
 	})
 	read(s, "GET /v1/task-summary", func(r *operationRequest, a domain.Agent) (domain.TaskSummary, error) {
 		archived := false
@@ -469,7 +471,17 @@ func (s *Server) routes() {
 		if err != nil {
 			return domain.Page[domain.Entry]{}, err
 		}
-		return s.Store.Entries(r.Context(), a.ID, r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
+		q := r.URL.Query()
+		if raw := q.Get("compact"); raw != "" {
+			compact, err := strconv.ParseBool(raw)
+			if err != nil {
+				return domain.Page[domain.Entry]{}, domain.Fail(domain.Invalid, "invalid compact boolean")
+			}
+			if compact {
+				return s.Store.ContextEntries(r.Context(), a.ID, r.PathValue("id"), q.Get("cursor"), limit)
+			}
+		}
+		return s.Store.Entries(r.Context(), a.ID, r.PathValue("id"), q.Get("cursor"), limit)
 	})
 	body(s, "POST /v1/tasks/{id}/entries", false, func(r *operationRequest, a domain.Agent, q domain.EntryRequest) (domain.Entry, error) {
 		return s.Store.CreateEntry(r.Context(), a.ID, r.PathValue("id"), q)

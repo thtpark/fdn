@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
@@ -109,7 +110,27 @@ func (e *Engine) resolveConversationContinuation(ctx context.Context, action *co
 	if action.Plan.TaskID != "" || (action.Source.Message == nil && action.Source.RoomMessage == nil) {
 		return nil
 	}
+	// The room transcript is context for the model, not a list of jobs
+	// that every new request implicitly resumes. A typed plan can still
+	// select one eligible interrupted action through the normal checks.
+	var roomRefs []string
+	scoped := action.Source.RoomMessage != nil && action.Source.ScopedRoomReferences
+	if scoped {
+		source := action.Source.RoomMessage
+		roomRefs = conversationTaskID.FindAllString(source.Body, -1)
+		if source.ReplyToID != "" {
+			for _, quoted := range action.Source.RoomHistory {
+				if quoted.ID == source.ReplyToID && quoted.RoomID == source.RoomID {
+					roomRefs = append(roomRefs, conversationTaskID.FindAllString(quoted.Body, -1)...)
+					break
+				}
+			}
+		}
+	}
 	for _, task := range action.Source.ReferencedTasks {
+		if scoped && !slices.Contains(roomRefs, task.ID) {
+			continue
+		}
 		if task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
 			task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.LastRunID == "" {
 			continue
@@ -136,25 +157,31 @@ func (e *Engine) resolveConversationContinuation(ctx context.Context, action *co
 			continue
 		}
 		if action.Plan.TaskID != "" && action.Plan.TaskID != task.ID {
-			return domain.Fail(domain.Prerequisite, "multiple interrupted actions share this thread; the plan must identify the intended existing task")
+			return domain.Fail(domain.Provider, "multiple interrupted actions match this request. The plan must name the intended task")
 		}
 		action.Plan.TaskID = task.ID
 	}
 	return nil
 }
 
-func (e *Engine) bindConversationContinuation(ctx context.Context, action *conversationAction) error {
-	var task *domain.Task
-	for index := range action.Source.ReferencedTasks {
-		if action.Source.ReferencedTasks[index].ID == action.Plan.TaskID {
-			task = &action.Source.ReferencedTasks[index]
-			break
+// continuationTask only checks the immutable context supplied to the provider.
+// Missing local history and later source changes are separate binding errors.
+func (e *Engine) continuationTask(action *conversationAction) *domain.Task {
+	for i := range action.Source.ReferencedTasks {
+		task := &action.Source.ReferencedTasks[i]
+		if task.ID != action.Plan.TaskID {
+			continue
 		}
+		if task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
+			task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.ActiveRun != nil {
+			return nil
+		}
+		return task
 	}
-	if task == nil || task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
-		task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.ActiveRun != nil {
-		return domain.Fail(domain.Prerequisite, "a continuation must name the current stopped owned Adhoc task from its actual thread")
-	}
+	return nil
+}
+
+func (e *Engine) bindConversationContinuation(ctx context.Context, action *conversationAction, task *domain.Task) error {
 	var parentID string
 	found, err := e.State.Get(ctx, "conversation-task:"+task.ID, &parentID)
 	if err != nil {
@@ -217,6 +244,9 @@ func (e *Engine) refreshActionContext(ctx context.Context, launch *Launch, sourc
 	if err := e.conversationContext(ctx, &source); err != nil {
 		return err
 	}
+	if source.Attention != nil {
+		launch.Discussion = source.Discussion
+	}
 	launch.Thread, launch.ThreadCursor, launch.ContextIncomplete = source.Thread, source.ThreadCursor, source.ContextIncomplete
 	launch.Room, launch.RoomHistory, launch.RoomHistoryCursor, launch.RoomMembers = source.Room, source.RoomHistory, source.RoomHistoryCursor, source.RoomMembers
 	launch.Requester, launch.ReferencedTasks, launch.ReferencedProjects = source.Requester, source.ReferencedTasks, source.ReferencedProjects
@@ -233,6 +263,19 @@ func (e *Engine) prepareConversationContinuation(ctx context.Context, c config.W
 	task, err := api.Call[domain.Task](ctx, e.Client, "GET", api.Path("tasks", action.TaskID), nil)
 	if err != nil {
 		return task, err
+	}
+	if action.AnsweredRevision != 0 {
+		// A new comment or edit invalidates the reviewed decision. Restore the
+		// original stopped action so the next scan can assess fresh evidence.
+		if task.Revision != action.AnsweredRevision || task.LastRunID != action.ResumeFrom ||
+			task.SpecGeneration != action.ScopeGeneration || !e.reviewedConversationTask(task) {
+			action.State, action.AnsweredRevision = "done", 0
+			if err := e.State.Put(ctx, "conversation-action:"+action.ID, *action); err != nil {
+				return task, err
+			}
+			return task, domain.Fail(domain.Conflict, "the reviewed conversation continuation changed")
+		}
+		return task, nil
 	}
 	if task.ProjectID != domain.AdhocProjectID || task.CreatedBy != e.Client.Credential.AgentID ||
 		task.AssigneeID != e.Client.Credential.AgentID || task.Status != domain.Paused || task.ActiveRun != nil ||
@@ -346,8 +389,62 @@ func (e *Engine) retainContinuationFailure(ctx context.Context, action *conversa
 	return errors.Join(cause, domain.Fail(domain.Prerequisite, "the original stopped run is unavailable; no result was manufactured"))
 }
 
+func (e *Engine) reviewedConversationTask(t domain.Task) bool {
+	actor := e.Client.Credential.AgentID
+	return t.ProjectID == domain.AdhocProjectID && t.CreatedBy == actor && t.AssigneeID == actor &&
+		t.Status == domain.Todo && t.ActiveRun == nil && t.ArchivedAt == 0 && t.Waiting == nil &&
+		t.Result == nil && t.ResultGeneration == 0 && t.LastRunID != "" && t.WorkspaceRef != "" &&
+		!t.UnsafeRetry && t.RetryApproval == nil && t.Failures <= t.RetryPolicy.MaxRetries && t.NextAttemptAt == 0 &&
+		t.Readiness != nil && t.Readiness.ActorID == actor && t.Readiness.SpecGeneration == t.SpecGeneration &&
+		t.Clarity != nil && t.Clarity.ActorID == actor && t.Clarity.SpecGeneration == t.SpecGeneration &&
+		t.Clarity.DiscussionGeneration == t.DiscussionGeneration && t.Clarity.ProjectEpoch == t.Readiness.ProjectEpoch &&
+		len(t.Clarity.AnswerIDs) != 0
+}
+
+// Only a formal clarification carries the original question IDs. A private
+// reply, a status change or a new comment alone cannot release an action.
+func (e *Engine) checkConversationAnswers(ctx context.Context, task domain.Task, action conversationAction) error {
+	report := action.Report
+	if !action.AwaitingReply || action.Result == nil || report.Outcome != "paused" || report.Checkpoint == "" ||
+		report.Waiting == nil || report.Waiting.Kind != "clarification" || len(report.Waiting.QuestionIDs) == 0 ||
+		len(report.Waiting.QuestionIDs) != len(action.Result.Questions) || action.Source.Message != nil {
+		return domain.Fail(domain.Prerequisite, "the stopped action lacks a published clarification")
+	}
+	prior, err := e.State.Journal(ctx, report.Checkpoint)
+	if err != nil {
+		return err
+	}
+	if prior.State != "done" || prior.Kind != domain.ExecutionRun || prior.TaskID != task.ID ||
+		prior.RunID != task.LastRunID || prior.SpecGeneration != task.SpecGeneration || prior.WorkspaceRef != task.WorkspaceRef ||
+		prior.Report == nil || prior.Report.Waiting == nil || !slices.Equal(prior.Report.Waiting.QuestionIDs, report.Waiting.QuestionIDs) {
+		return domain.Fail(domain.Prerequisite, "the original action workspace or clarification changed")
+	}
+	task.Waiting = report.Waiting
+	launch, err := e.launch(ctx, "preflight", &task)
+	if err != nil {
+		return err
+	}
+	if launch.Project.Archived || !currentReadiness(task, *launch.Project) || domain.HasOpenQuestions(launch.Discussion) ||
+		validatePreparationReply(launch, provider.Reply{Outcome: "clear", AnswerIDs: task.Clarity.AnswerIDs}) != nil {
+		return domain.Fail(domain.Prerequisite, "the task needs current reviewed answers for every original question")
+	}
+	runs, err := api.Call[[]domain.Run](ctx, e.Client, "GET", api.Path("tasks", task.ID, "runs"), nil)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if run.ID == task.LastRunID && run.Kind == domain.ExecutionRun && run.State == "paused" && run.TaskID == task.ID &&
+			run.AgentID == task.AssigneeID && run.SpecGeneration == task.SpecGeneration && run.ProjectEpoch == launch.Project.Epoch &&
+			run.Attempt == task.Attempts && run.Checkpoint == report.Checkpoint && run.FinishedAt != 0 {
+			return nil
+		}
+	}
+	return domain.Fail(domain.Prerequisite, "the prior paused execution does not match the retained action")
+}
+
 func (e *Engine) continueManagedTask(ctx context.Context, c config.Worker, task domain.Task, actionID string, manual bool) (bool, error) {
-	if task.Status != domain.Paused || task.ActiveRun != nil || task.LastRunID == "" ||
+	answered := e.reviewedConversationTask(task)
+	if (!answered && task.Status != domain.Paused) || task.ActiveRun != nil || task.LastRunID == "" ||
 		(task.Waiting != nil && task.Waiting.Kind != "retry") {
 		return false, nil
 	}
@@ -360,7 +457,15 @@ func (e *Engine) continueManagedTask(ctx context.Context, c config.Worker, task 
 		action.Report == nil || action.Report.RunID != task.LastRunID || action.Report.SpecGeneration != task.SpecGeneration {
 		return false, domain.Fail(domain.Prerequisite, "the exact stopped conversation action and scope are required")
 	}
-	if action.AwaitingReply || (action.Result != nil && len(action.Result.Questions) != 0) {
+	if answered {
+		if action.ID != actionID || action.ID != conversationActionID(action.Source) {
+			return false, domain.Fail(domain.Prerequisite, "the original action identity changed")
+		}
+		if err := e.checkConversationAnswers(ctx, task, action); err != nil {
+			return false, err
+		}
+		action.AnsweredRevision = task.Revision
+	} else if action.AwaitingReply || (action.Result != nil && len(action.Result.Questions) != 0) {
 		return false, domain.Fail(domain.Prerequisite, "the original action is awaiting the requested reply; recovery cannot invent that answer")
 	}
 	action.SourceHandled = action.Source.Message != nil || action.Source.RoomMessage != nil
@@ -405,7 +510,10 @@ func (e *Engine) continueManagedTask(ctx context.Context, c config.Worker, task 
 		return false, domain.Fail(domain.Prerequisite, "approved failure retry budget is exhausted; retain the same task and prior attempts")
 	}
 	action.ResumeFrom, action.ScopeGeneration = task.LastRunID, task.SpecGeneration
-	action.State, action.Report, action.Result = "queued", nil, nil
+	action.State = "queued"
+	if !answered {
+		action.Report, action.Result = nil, nil
+	}
 	if err := e.State.Put(ctx, "conversation-action:"+action.ID, action); err != nil {
 		return false, fmt.Errorf("persist exact conversation continuation: %w", err)
 	}

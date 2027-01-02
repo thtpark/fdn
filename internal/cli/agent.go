@@ -67,6 +67,8 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 	}
 	defer func() { err = errors.Join(err, r.close()) }()
 	switch group {
+	case "migration":
+		return a.migrationRegistry(ctx, r, tail)
 	case "repository", "software", "build", "release":
 		return a.deliveryCommand(ctx, r, group, tail)
 	case "observe":
@@ -118,6 +120,8 @@ func (a *app) agent(ctx context.Context, args []string) (value any, err error) {
 		return a.deviceCommand(ctx, r, tail)
 	case "project":
 		return a.projectCommand(ctx, r, tail)
+	case "responsibility":
+		return a.responsibilityCommand(ctx, r, tail)
 	case "note":
 		return a.noteCommand(ctx, r, tail)
 	case "file":
@@ -158,7 +162,7 @@ func requireArgs(args []string, count int) error {
 
 func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
+		return nil, domain.Fail(domain.Invalid, "agent requires list, show, status, diagnose, recovery, recheck, reset, repair, operation, environment, environment-report, model-options, model-options-report, usage, usage-report, usage-query, usage-reset, add, add-status, register, recover, identity, revoke, mode, preferences or request-sign-in")
 	}
 	if args[0] == "usage" {
 		if err := requireArgs(args, 2); err != nil {
@@ -262,6 +266,42 @@ func (a *app) agentCommand(ctx context.Context, r *resources, args []string) (an
 			return nil, err
 		}
 		return api.Call[domain.Agent](ctx, r.client, "GET", api.Path("agents", args[1]), nil)
+	}
+	if args[0] == "recovery" || args[0] == "recheck" {
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		var req domain.OperationRecheck
+		if args[0] == "recovery" {
+			if err := requireArgs(args, 2); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := a.input(tail, &req); err != nil {
+				return nil, err
+			}
+			if err := a.metadata(&req.Command); err != nil {
+				return nil, err
+			}
+			if !domain.ValidHash(req.RecoveryID) || req.ExpectedRevision != 0 {
+				return nil, domain.Fail(domain.Invalid, "use the exact recovery ID without a revision override")
+			}
+			if err := domain.CheckText(req.Reason, "nonsecret recheck reason", 512, true); err != nil {
+				return nil, err
+			}
+		}
+		supported, err := r.client.RecoverySupported(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !supported {
+			return nil, domain.Fail(domain.Prerequisite, "the connected Foundation release does not support operation recovery")
+		}
+		if args[0] == "recovery" {
+			return api.Call[domain.OperationRecoverySnapshot](ctx, r.client, "GET", api.Path("agents", id, "recovery"), nil)
+		}
+		return a.write(ctx, r, api.Path("agents", id, "recheck"), req, "")
 	}
 	if args[0] == "diagnose" {
 		id, tail, err := idArgs(args[1:])
@@ -489,8 +529,11 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 	switch args[0] {
 	case "list":
 		fs := flag.NewFlagSet("task list", flag.ContinueOnError)
+		labels := fs.Bool("priority-labels", false, "show P1 (highest) through P4")
 		project := fs.String("project", "", "project filter")
 		assignee := fs.String("assignee", "", "assignee filter")
+		owner := fs.String("owner", "", "outcome owner filter")
+		dependsOn := fs.String("depends-on", "", "direct prerequisite task filter")
 		status := fs.String("status", "", "status filter")
 		limit := fs.Int("limit", 50, "page size")
 		cursor := fs.String("cursor", "", "opaque cursor")
@@ -499,7 +542,21 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 			return nil, err
 		}
 		query := url.Values{"project": {*project}, "assignee": {*assignee}, "status": {*status}, "limit": {strconv.Itoa(*limit)}, "cursor": {*cursor}, "include_archived": {strconv.FormatBool(*archived)}}
-		return api.Call[domain.Page[domain.Task]](ctx, r.client, "GET", "/v1/tasks?"+query.Encode(), nil)
+		if *owner != "" {
+			query.Set("owner", *owner)
+		}
+		if *dependsOn != "" {
+			query.Set("depends_on", *dependsOn)
+		}
+		page, err := api.Call[domain.Page[domain.Task]](ctx, r.client, "GET", "/v1/tasks?"+query.Encode(), nil)
+		if err != nil || !*labels {
+			return page, err
+		}
+		out := domain.Page[labeledTask]{Items: make([]labeledTask, len(page.Items)), NextCursor: page.NextCursor}
+		for i, task := range page.Items {
+			out.Items[i] = withPriorityLabel(task)
+		}
+		return out, nil
 	case "summary":
 		fs := flag.NewFlagSet("task summary", flag.ContinueOnError)
 		project := fs.String("project", "", "project filter")
@@ -523,7 +580,19 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 			path += "?" + encoded
 		}
 		return api.Call[domain.TaskSummary](ctx, r.client, "GET", path, nil)
-	case "show", "history", "runs", "run", "recurrence":
+	case "show":
+		id, tail, err := idArgs(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		fs := flag.NewFlagSet("task show", flag.ContinueOnError)
+		labels := fs.Bool("priority-labels", false, "show P1 (highest) through P4")
+		if err := parse(fs, tail); err != nil {
+			return nil, err
+		}
+		raw, err := api.Call[json.RawMessage](ctx, r.client, "GET", api.Path("tasks", id), nil)
+		return taskResult(raw, *labels, err)
+	case "history", "runs", "run", "recurrence":
 		if err := requireArgs(args, 2); err != nil {
 			return nil, err
 		}
@@ -575,7 +644,8 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		return a.write(ctx, r, api.Path("tasks", id, "occurrences"), req, "")
 	case "create":
 		var req domain.TaskRequest
-		if err := a.input(args[1:], &req); err != nil {
+		labels, err := a.taskInput(args[1:], &req)
+		if err != nil {
 			return nil, err
 		}
 		if err := a.metadata(&req.Command); err != nil {
@@ -585,24 +655,28 @@ func (a *app) taskCommand(ctx context.Context, r *resources, args []string) (any
 		if err == nil {
 			a.warnTaskAssigneeState(ctx, r, raw)
 		}
-		return raw, err
+		return taskResult(raw, labels, err)
 	case "change":
 		id, tail, err := idArgs(args[1:])
 		if err != nil {
 			return nil, err
 		}
 		var req domain.TaskChange
-		if err := a.input(tail, &req); err != nil {
+		labels, err := a.taskInput(tail, &req)
+		if err != nil {
 			return nil, err
 		}
 		if err := a.metadata(&req.Command); err != nil {
 			return nil, err
 		}
+		if req.Kind == "requeue-verification" && req.ExpectedRevision < 1 {
+			return nil, domain.Fail(domain.Invalid, "requeue-verification requires the inspected task's explicit expected_revision or --expected-rev")
+		}
 		raw, err := a.write(ctx, r, api.Path("tasks", id, "change"), req, api.Path("tasks", id))
 		if err == nil && (req.Kind == "assign" || req.Kind == "approve") {
 			a.warnTaskAssigneeState(ctx, r, raw)
 		}
-		return raw, err
+		return taskResult(raw, labels, err)
 	default:
 		return nil, domain.Fail(domain.Invalid, "unknown task command")
 	}

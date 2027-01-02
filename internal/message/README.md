@@ -1,17 +1,90 @@
 # S2 typed message sessions
 
-`message.NewSession(ctx, conn, handler)` takes ownership of an **already admitted**
-`net.Conn`. Both ends initialize concurrently, including with `net.Pipe`. Two
-simultaneous send/read handshake phases require exact protocol version **2** and
-the SHA-256 of `payload.proto`; there is no legacy fallback. Protocol/API/SQL
-versions are separate. Wire changes require a new protocol version. Payload
-contract changes require both peers to upgrade together.
+Clients call `message.NewSession` on an already admitted connection.
+Foundation calls `message.AcceptSession` for join and ordinary traffic.
+Both require protocol 2. The server reads the offered Hello, selects an
+exact reviewed base (0.3.84/85, 0.3.86, or 0.3.87 onward) and returns its
+fingerprint before the Ready exchange. Arbitrary fingerprints are rejected.
+The client verifies the exact expected reply. Local IPC and operator-only
+maintenance keep the strict simultaneous exchange.
+
+## Discovery and continuity
+
+The independent `history.proto` contract serves bounded pages via
+`query.version-history.v1`. Earlier `query.history.v1` requests keep their
+ascending, complete range response or fail explicitly if the range is too large.
+The frozen bootstrap and receipt types in `evolution.proto` import the base.
+`query.protocol` accepts a named profile or explicit list of versioned
+operations. A selection is valid only for the offered operation. An unknown
+operation remains unavailable. A pre-discovery implementation can reject
+the discovery read and continue using its original registered operation IDs.
+No mutation is retried or redirected after a denial or uncertain delivery.
+
+Registered v1 operations have independent names and bounded request and
+reply fields. Older readers receive a projection of server results. Each
+known legacy decoder rejects newer inputs recursively. A new required field
+or changed meaning needs a new operation revision and lifecycle entry.
+The server keeps lifecycle entries and the original report settlement path
+for offline agents. A warning is not an installation or execution grant.
 
 The session has no identity, authentication, operation authorization, discovery
 timer, business poller, HTTP path, HTTP server, gRPC or net/rpc implementation.
 An adapter must allowlist each `Operation`, bind its exact input/output types,
 validate its narrow `Target`/`Query`, and apply current application authority.
 Correlation IDs are connection-local and unrelated to durable operation IDs.
+
+## Recovery observations
+
+`recovery.proto` defines a separate offer for
+`query.agents.by_id.recovery.v1`, `command.agents.by_id.recovery.v1` and
+`command.agents.by_id.recheck.v1`. A client must negotiate all three before
+using this extension. Reports carry bounded summaries and optional wake
+acknowledgements. A recheck names an exact observation and returns a queued
+receipt. No provider replies, credentials, executable instructions or
+authorization to repeat effects cross this boundary. Existing heartbeat,
+diagnostic and named profile contracts are unchanged.
+
+## Upgrade rollout compatibility
+
+The v0.3.90 base contract stays byte-identical so an existing receiver can
+reconnect after a Foundation upgrade. The new rollout operations use
+`rollout.proto`, which imports the base contract and adds only the rollout
+request, status, step and their collection types. The CLI, Founder identity
+service and Foundation server must agree on this extension to submit or read a
+rollout. The binary operation names are `command.upgrades.rollouts.<sha256>`,
+`query.upgrades.rollouts.by_id.<sha256>` and, from 0.3.92,
+`command.upgrades.rollouts.by_id.recover.<sha256>`. The suffix is the full lowercase
+SHA-256 hex digest of the generated `rollout.proto` file.
+
+The identity proxy and server each require an exact registered operation name
+before decoding. A missing or different digest is rejected without changing
+the session or attempting an older operation. Workers continue to receive
+existing preflight, request, lease and result messages. Those operations keep
+their original names, fields and handshake checks.
+
+## Task, provider and responsibility compatibility
+
+Task and project methods also accept the reviewed unsuffixed base profile
+and the exact 0.3.95/96 task policy digest. Scoped fields, provider choices,
+dependencies and delegation rules remain enforced by the current handlers.
+`command.tasks.by_id.settle.v1` uses the original report command and
+returns only a receipt. The transaction identity is shared with earlier
+report commands, including when a reply was lost before an upgrade.
+
+Pre-discovery catalog calls without a suffix cannot request unverified
+Codex choices or read the later model suggestions. Project responsibility
+reads and existing result reports have bounded legacy aliases. Definition
+writes require a contract that includes scoped tools. All extension digests
+from 0.3.98 remain registered. Unrecognized suffixes are denied.
+
+Responsibility handoffs use a separate offer of the four responsibility
+operations at revision 2. The original `foundation-1` profile and base
+descriptor stay unchanged. Version 1 caps definitions at field 19 and
+requests at field 13. Version 2 appends the receipt at field 20 and the
+transfer plan at field 14. A client with an older server can still use
+ordinary responsibility operations. It rejects a handoff before sending
+an unsupported write. A failed write never triggers another attempt
+through a different profile.
 
 ## API and lifetime
 
@@ -56,9 +129,10 @@ call is harmless and idempotent.
 
 `MarshalPayload` / `UnmarshalPayload` use standard protobuf descriptors,
 `dynamicpb` and the standard deterministic protobuf binary marshaler. Neither
-function JSON-marshals application data. `payload.proto` is directly compilable;
-`payloadschema/fields.json` is its explicit field-number ledger. No hash, map
-iteration order, or current Go declaration order assigns runtime field numbers.
+function JSON-marshals application data. Both generated schemas compile together
+and use `payloadschema/fields.json` as their explicit field-number ledger. No
+hash, map iteration order, or current Go declaration order assigns runtime
+field numbers.
 
 All current domain DTOs and `domain.Page[T]` are supported, including embedded
 `Command`, string aliases, nested DTOs, exact signed/unsigned 64-bit integers,
@@ -96,8 +170,8 @@ field uses the child's node directly: missing means nil; a present zero child
 means an explicit zero edit. Container/byte nodes preserve nil versus non-nil
 empty values, including root `[]domain.Task{}` and an empty `Page.Items`.
 Container-node `present=false` forbids items. Map keys are unique and sorted on
-encode. Root/nested container instantiations follow the same named templates;
-the checked-in contract materializes all current domain types and their common
+encode. Root/nested container instantiations follow the same named templates.
+The checked-in contracts materialize all current domain types and their common
 root list/map/page forms.
 
 Raw JSON requests/proposals must be strict-decoded into the operation's exact
@@ -156,13 +230,15 @@ go test -race -count=1 ./internal/message
 ```
 
 To deliberately add domain fields, run `go run ./tools/protocol --update-fields`
-and then `go run ./tools/protocol`. Existing IDs are retained; removed fields are
+and then `go run ./tools/protocol`. Existing IDs are retained. Removed fields are
 reserved and IDs are never recycled. Review the generated contract as a clean
 version change. Normal generation/check builds the pinned Go plugin locally in
-`tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`;
-it installs nothing globally and removes its work directory. When the environment
-requires project-local scratch space, set `TMPDIR`/`GOTMPDIR` to an existing,
-separate project-owned directory before invoking Go.
+`tools/protocol/.work`, verifies generated wire code and compiles `payload.proto`,
+`rollout.proto`, `task_policy.proto`, `provider_catalog.proto`, `responsibility_tools.proto`,
+`evolution.proto` and `history.proto` together. It installs nothing globally and removes its work
+directory. When the environment requires project-local scratch space, set
+`TMPDIR`/`GOTMPDIR` to an existing, separate project-owned directory before
+invoking Go.
 
 The package tests cover every current domain DTO, deterministic schema output,
 integer extremes, empty collections, edit presence/shadowing, malformed/protected

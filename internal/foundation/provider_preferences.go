@@ -53,7 +53,7 @@ func (s *Store) SetAgentPreferences(ctx context.Context, actor, id string, req d
 			return preferences, err
 		}
 		if req.Catalog != nil {
-			if err := s.validateModelChoice(ctx, tx, id, *req.Catalog, preferences.Provider, preferences.Model); err != nil {
+			if err := s.validateModelChoice(ctx, tx, a, id, *req.Catalog, preferences.Provider, preferences.Model); err != nil {
 				return preferences, err
 			}
 		}

@@ -38,7 +38,9 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 		e.feedRunning = false
 		e.authorityMu.Unlock()
 	}()
-	wake := make(chan struct{}, 1)
+	wake := e.workWake
+	monitorDone := make(chan struct{})
+	go func() { defer close(monitorDone); e.monitorRecovery(ctx) }()
 	ready := make(chan struct{})
 	watchDone, heartbeatDone, environmentDone, localDone := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() { defer close(watchDone); e.watch(ctx, wake, ready, sessions) }()
@@ -64,6 +66,7 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 		<-heartbeatDone
 		<-environmentDone
 		<-localDone
+		<-monitorDone
 		if operationDone != nil {
 			<-operationDone
 		}
@@ -109,10 +112,12 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 		nextProviderUpdate := time.Time{}
 		if manager, ok := e.Executor.(*provider.Manager); ok {
 			c, configErr := e.currentConfig()
-			if configErr == nil && c.Mode == "ai" && c.AutomaticProviderUpdates {
+			if configErr == nil && c.StateDir == manager.Config.StateDir && c.Mode == "ai" && c.AutomaticProviderUpdates {
 				if lastUpdate.IsZero() || !e.Now().Before(lastUpdate.Add(time.Hour)) {
 					lastUpdate = e.Now()
-					if updateErr := manager.MaybeUpdate(ctx); updateErr != nil {
+					updater := *manager
+					updater.Config = c
+					if updateErr := updater.UpdateManaged(ctx, func(ctx context.Context) bool { return e.providerRetentionReady(ctx, c) }); updateErr != nil {
 						if domain.AsFault(updateErr).Code != domain.Unavailable {
 							e.recordProblem(context.WithoutCancel(ctx), "provider-update-problem", updateErr)
 						}
@@ -199,6 +204,16 @@ func (e *Engine) Serve(ctx context.Context, sessions SessionRunner) (err error) 
 		if pending {
 			deferWorkUntil(stepCtx, e.Now().Add(time.Duration(c.PollSeconds)*time.Second))
 		}
+		if guard := status.ControllerRecovery; guard != nil {
+			// Polling must not shorten a controller hold. A changed input
+			// can still wake the worker through the normal update feed.
+			schedule.at = time.Time{}
+			if guard.NextCheck > 0 {
+				schedule.at = time.Unix(guard.NextCheck, 0)
+			} else if !guard.Intervention {
+				schedule.at = e.Now().Add(time.Duration(c.PollSeconds) * time.Second)
+			}
+		}
 		if err := e.finishUpdateWork(ctx, checkpoint, status, stepErr, schedule.at); err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -219,7 +234,7 @@ func (e *Engine) finishUpdateWork(ctx context.Context, observed updateCheckpoint
 		}
 		if stepErr == nil {
 			switch status.State {
-			case "onboarding", "task", "verification", "urgent-message", "attention", "message", "research", "reconciled", "authentication-refreshed", "recurrence-generated":
+			case "onboarding", "task", "verification", "urgent-message", "attention", "message", "research", "responsibility", "reconciled", "authentication-refreshed", "recurrence-generated":
 				p.request(updateWork)
 			}
 		}
@@ -294,6 +309,52 @@ func (e *Engine) heartbeatLoop(ctx context.Context) {
 		}
 		timer.Reset(30 * time.Second)
 	}
+}
+
+// Called under the shared worker slot. Catalog refreshes and actor changes
+// must not authorize cleanup of a pending invocation or an explicit pin.
+func (e *Engine) providerRetentionReady(ctx context.Context, before config.Worker) bool {
+	c, err := e.currentConfig()
+	if err != nil || ctx.Err() != nil || c.StateDir != before.StateDir || c.WorkspaceRoot != before.WorkspaceRoot || c.Mode != "ai" || !c.AutomaticProviderUpdates || len(c.ProviderPaths) != 0 {
+		return false
+	}
+	snapshot, err := e.State.WorkSnapshot(ctx, []string{"maintenance", "session-fence"})
+	if err != nil || len(snapshot.Journals) != 0 || snapshot.PendingReports != 0 {
+		return false
+	}
+	for _, data := range snapshot.Values {
+		var fence struct {
+			Active *bool `json:"active"`
+		}
+		if json.Unmarshal(data, &fence) != nil || fence.Active == nil || *fence.Active {
+			return false
+		}
+	}
+	// The provider link scan only covers HOME and WorkspaceRoot for user
+	// projects. Even a disabled binding elsewhere can pin an old executable.
+	// Do not expand a background cleanup's access to unrelated directories.
+	bindings, err := e.State.Bindings(ctx)
+	if err != nil {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	covered := func(root, path string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err == nil && filepath.IsAbs(root) && filepath.Clean(root) == root && root != "/" && filepath.IsLocal(rel)
+	}
+	for _, binding := range bindings {
+		if !covered(home, binding.Path) && !covered(c.WorkspaceRoot, binding.Path) {
+			return false
+		}
+		// WalkDir skips symlinked directories, including replaced parents.
+		if real, err := filepath.EvalSymlinks(binding.Path); err != nil || real != binding.Path {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) environmentLoop(ctx context.Context) {

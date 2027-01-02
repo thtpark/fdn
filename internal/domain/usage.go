@@ -211,7 +211,7 @@ func ValidUsageProvider(name string) bool {
 
 func ValidUsagePhase(phase string) bool {
 	return slices.Contains([]string{
-		"onboarding", "scope", "acceptance", "preflight", "task-readiness", "task-triage",
+		"onboarding", "scope", "acceptance", "preflight", "task-readiness", "task-triage", "responsibility",
 		"message", "attention", "request", "research", "execution", "verification", "recovery", "chat",
 	}, phase)
 }

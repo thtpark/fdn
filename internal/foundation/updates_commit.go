@@ -235,6 +235,9 @@ func projectParties(p domain.Project, parties updateParties) {
 
 func (r *updateRouter) taskParties(t domain.Task, parties updateParties) error {
 	parties.add(t.CreatedBy, t.AssigneeID)
+	if t.Coordination != nil {
+		parties.add(t.Coordination.OwnerID)
+	}
 	if t.ActiveRun != nil {
 		parties.add(t.ActiveRun.AgentID)
 	}
@@ -394,6 +397,17 @@ func (r *updateRouter) route(change updateChange) error {
 			if err := r.taskParties(task, parties); err != nil {
 				return err
 			}
+			if task.Status == domain.Completed {
+				parties.add(r.projects[task.ProjectID].Verifiers...)
+			}
+			if task.Repetitive {
+				if err := r.partyRows(`SELECT t.assignee_id, t.assignee_id FROM task_occurrences o JOIN tasks t ON t.id=o.child_task_id
+WHERE o.parent_id=? AND t.archived=0 AND t.status NOT IN (?,?,?) AND t.assignee_id<>''
+AND COALESCE(json_extract(t.data,'$.readiness.inherited'),0)=1`,
+					parties, task.ID, domain.Done, domain.WontDo, domain.CancelledStatus); err != nil {
+					return err
+				}
+			}
 		}
 	case "projects":
 		values, err := changeValues[domain.Project](change)
@@ -406,6 +420,7 @@ func (r *updateRouter) route(change updateChange) error {
 		}
 		for _, project := range values {
 			projectParties(project, parties)
+			parties.add(project.Verifiers...)
 		}
 		if err := r.projectDependents(change.id, parties); err != nil {
 			return err
@@ -595,6 +610,19 @@ WHERE target_id=? AND active=1 AND json_extract(data,'$.purpose')='sharing'`, pa
 			} else if err := r.agentParties(identity.AgentID, parties); err != nil {
 				return err
 			}
+		}
+	case "responsibilities":
+		values, err := changeValues[domain.Responsibility](change)
+		if err != nil {
+			return err
+		}
+		u.Topic = "responsibility"
+		if err := r.includeFounders(parties); err != nil {
+			return err
+		}
+		for _, assignment := range values {
+			u.ProjectID = assignment.ProjectID
+			parties.add(assignment.OwnerID)
 		}
 	case "notes":
 		values, err := changeValues[domain.Note](change)

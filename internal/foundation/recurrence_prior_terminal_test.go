@@ -20,6 +20,7 @@ func prepareRecurringParentForAssignee(t *testing.T, f *fixture, project domain.
 		AcceptanceCriteria: "Record reproducible checks and verification evidence.",
 		Repetitive:         true,
 		Recurrence:         &rule,
+		SkipVerification:   new(false),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -255,12 +256,13 @@ func TestRecurrenceRequirePriorTerminalLifecycleAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.Report(ctx, f.other.ID, unrelatedCompleted.ID, domain.ReportRequest{
+	unrelatedCompOut, err := f.s.Report(ctx, f.other.ID, unrelatedCompleted.ID, domain.ReportRequest{
 		Command: op(), RunID: unrelatedCompRun.ID, Token: unrelatedCompTok,
 		SpecGeneration: unrelatedCompleted.SpecGeneration, Outcome: "completed",
 		Summary: "Completed unrelated task", Evidence: []string{"checked"},
-	}); err != nil {
-		t.Fatal(err)
+	})
+	if err != nil || unrelatedCompOut.Task.Status != domain.Completed {
+		t.Fatalf("expected unrelated task completed awaiting acceptance, got %+v err=%v", unrelatedCompOut, err)
 	}
 
 	// 1. First occurrence succeeds on the actual schema with require_prior_terminal=true.
@@ -560,12 +562,13 @@ func TestRecurrenceRequirePriorTerminalDisabledAllowsOverlapAndPreservesDeduplic
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.Report(ctx, f.worker.ID, child3.ID, domain.ReportRequest{
+	compOut3, err := f.s.Report(ctx, f.worker.ID, child3.ID, domain.ReportRequest{
 		Command: op(), RunID: run3.ID, Token: tok3,
 		SpecGeneration: child3.SpecGeneration, Outcome: "completed",
 		Summary: "Completed without verification", Evidence: []string{"logs"},
-	}); err != nil {
-		t.Fatal(err)
+	})
+	if err != nil || compOut3.Task.Status != domain.Completed {
+		t.Fatalf("expected child3 completed awaiting acceptance, got %+v err=%v", compOut3, err)
 	}
 
 	// Day 4 succeeds despite pending + paused + completed-unaccepted prior children; run child4 under f.other.

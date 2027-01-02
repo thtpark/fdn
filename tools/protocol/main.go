@@ -156,18 +156,49 @@ func run(update, check bool) error {
 		fmt.Println("Field ledger updated; rerun go run ./tools/protocol to compile the new mapping.")
 		return nil
 	}
-	contract, err := payloadschema.Contract()
+	base, rollout, err := payloadschema.Contracts()
 	if err != nil {
 		return err
 	}
-	path := "internal/message/payload.proto"
-	if check {
-		existing, err := os.ReadFile(path)
-		if err != nil || string(existing) != contract {
-			return fmt.Errorf("%s is stale", path)
-		}
-	} else {
-		if err := os.WriteFile(path, []byte(contract), 0644); err != nil {
+	tasks, err := payloadschema.TaskContract()
+	if err != nil {
+		return err
+	}
+	catalog, err := payloadschema.CatalogContract()
+	if err != nil {
+		return err
+	}
+	responsibilities, err := payloadschema.ResponsibilityContract()
+	if err != nil {
+		return err
+	}
+	evolution, err := payloadschema.EvolutionContract()
+	if err != nil {
+		return err
+	}
+	history, err := payloadschema.HistoryContract()
+	if err != nil {
+		return err
+	}
+	recovery, err := payloadschema.RecoveryContract()
+	if err != nil {
+		return err
+	}
+	const recoveryPath = "internal/message/recovery.proto"
+	const historyPath = "internal/message/history.proto"
+	const evolutionPath = "internal/message/evolution.proto"
+	const responsibilityPath = "internal/message/responsibility_tools.proto"
+	const taskPath = "internal/message/task_policy.proto"
+	const catalogPath = "internal/message/provider_catalog.proto"
+	const basePath = "internal/message/payload.proto"
+	const rolloutPath = "internal/message/rollout.proto"
+	for path, contract := range map[string]string{basePath: base, rolloutPath: rollout, taskPath: tasks, catalogPath: catalog, responsibilityPath: responsibilities, evolutionPath: evolution, historyPath: history, recoveryPath: recovery} {
+		if check {
+			existing, err := os.ReadFile(path)
+			if err != nil || string(existing) != contract {
+				return fmt.Errorf("%s is stale", path)
+			}
+		} else if err := os.WriteFile(path, []byte(contract), 0644); err != nil {
 			return err
 		}
 	}
@@ -199,7 +230,7 @@ func run(update, check bool) error {
 	if err := command.Run(); err != nil {
 		return err
 	}
-	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), path)
+	command = exec.Command("protoc", "--descriptor_set_out="+filepath.Join(work, "payload.pb"), basePath, rolloutPath, taskPath, catalogPath, responsibilityPath, evolutionPath, historyPath)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if err := command.Run(); err != nil {
 		return err

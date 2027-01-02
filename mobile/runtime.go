@@ -473,7 +473,7 @@ func (r *Runtime) execute(ctx context.Context, q Request) (any, error) {
 		err := r.Stop()
 		return r.status(), err
 	case "query":
-		if slices.Contains([]string{"version", "help", "guides", "guide"}, q.Query.Kind) {
+		if slices.Contains([]string{"version", "help", "guides", "guide", "foundationHistory"}, q.Query.Kind) {
 			return cli.EmbeddedOffline(ctx, q.Query)
 		}
 		f, err := r.active()

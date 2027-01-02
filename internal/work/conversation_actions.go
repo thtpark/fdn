@@ -31,6 +31,7 @@ type conversationAction struct {
 	SourceHandled     bool                        `json:"source_handled,omitempty"`
 	ScopeInstructions string                      `json:"scope_instructions,omitempty"`
 	ScopeGeneration   int64                       `json:"scope_generation,omitempty"`
+	AnsweredRevision  int64                       `json:"answered_revision,omitempty"`
 	AwaitingReply     bool                        `json:"awaiting_reply,omitempty"`
 	OriginalSource    *Launch                     `json:"original_source,omitempty"`
 }
@@ -141,10 +142,21 @@ func (e *Engine) queueConversationAction(ctx context.Context, journal *local.Jou
 	} else {
 		retained = conversationAction{Version: 1, ID: id, State: "queued", Source: launch, Plan: plan, Read: reply.MessageRead, ResponseRequested: reply.ResponseRequested}
 		if err := e.resolveConversationContinuation(ctx, &retained); err != nil {
+			if domain.AsFault(err).Code == domain.Provider && journal.State == "reply-prepared" {
+				return e.rejectTextResponse(ctx, journal, launch, err)
+			}
 			return err
 		}
 		if retained.Plan.TaskID != "" {
-			if err := e.bindConversationContinuation(ctx, &retained); err != nil {
+			task := e.continuationTask(&retained)
+			if task == nil {
+				const reason = "a continuation must name the current stopped owned Adhoc task from its actual thread"
+				if journal.State == "reply-prepared" && reply.Action.TaskID != "" {
+					return e.rejectTextResponse(ctx, journal, launch, domain.Fail(domain.Provider, reason))
+				}
+				return domain.Fail(domain.Prerequisite, reason)
+			}
+			if err := e.bindConversationContinuation(ctx, &retained, task); err != nil {
 				return err
 			}
 		}
@@ -229,16 +241,9 @@ func (e *Engine) validateConversationSource(ctx context.Context, launch Launch) 
 		return nil
 	}
 	if item := launch.Attention; item != nil {
-		entry, err := api.Call[domain.Entry](ctx, e.Client, "GET", api.Path("entries", item.EntryID), nil)
+		_, task, err := e.currentAttention(ctx, *item)
 		if err != nil {
 			return err
-		}
-		task, err := api.Call[domain.Task](ctx, e.Client, "GET", api.Path("tasks", entry.TaskID), nil)
-		if err != nil {
-			return err
-		}
-		if entry.Generation != item.Generation || !domain.RelevantComment(entry, task, actor) {
-			return domain.Fail(domain.Conflict, "source comment generation, assignment or mention changed")
 		}
 		project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", task.ProjectID), nil)
 		if err != nil {
@@ -328,20 +333,26 @@ func (e *Engine) continueConversationActions(ctx context.Context, c config.Worke
 		}
 		launch.ConversationID, launch.ActionInstructions = action.ID, conversationInstructions(action)
 		launch.ActionKey = requestedAction(ctx, action.Source)
+		taskDiscussion := launch.Discussion
 		launch.Discussion = action.Source.Discussion
 		if err := e.refreshActionContext(ctx, &launch, action.Source); err != nil {
 			return true, err
+		}
+		if action.AnsweredRevision != 0 {
+			// The source thread predates the reviewed answers on the action task.
+			launch.Discussion = taskDiscussion
 		}
 		action.State = "working"
 		if err := e.State.Put(ctx, "conversation-action:"+action.ID, action); err != nil {
 			return true, err
 		}
 		runErr := e.execute(ctx, c, task, launch, manual)
-		if _, err := e.State.Get(ctx, "conversation-action:"+action.ID, &action); err != nil {
+		var reported conversationAction
+		if _, err := e.State.Get(ctx, "conversation-action:"+action.ID, &reported); err != nil {
 			return true, errors.Join(runErr, err)
 		}
-		if action.State == "reporting" {
-			runErr = errors.Join(runErr, e.deliverConversationAction(ctx, &action))
+		if reported.State == "reporting" {
+			runErr = errors.Join(runErr, e.deliverConversationAction(ctx, &reported))
 		}
 		return true, runErr
 	}
@@ -437,7 +448,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 	if journal.Kind == domain.RecoveryRun {
 		if launch.Task != nil && launch.Task.ProjectID == domain.AdhocProjectID {
 			var reply provider.Reply
-			if len(journal.Reply) != 0 {
+			if len(journal.Reply) != 0 && journal.Problem == "" {
 				if err := json.Unmarshal(journal.Reply, &reply); err != nil {
 					return err
 				}
@@ -460,7 +471,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 		return domain.Fail(domain.Prerequisite, "conversation action's exact task/report record is unavailable")
 	}
 	result := provider.Reply{Outcome: journal.Report.Outcome, Summary: journal.Report.Summary, Evidence: journal.Report.Evidence}
-	if len(journal.Reply) != 0 {
+	if len(journal.Reply) != 0 && journal.Problem == "" {
 		if err := json.Unmarshal(journal.Reply, &result); err != nil {
 			return err
 		}
@@ -484,6 +495,7 @@ func (e *Engine) retainConversationReport(ctx context.Context, journal *local.Jo
 		}
 	}
 	action.Result, action.Report, action.State = &result, journal.Report, "reporting"
+	action.AnsweredRevision = 0
 	action.AwaitingReply = len(result.Questions) != 0
 	if err := e.State.Put(ctx, "conversation-action:"+action.ID, action); err != nil {
 		return err
@@ -593,7 +605,7 @@ func (e *Engine) deliverConversationAction(ctx context.Context, action *conversa
 	return e.State.Put(ctx, "conversation-action:"+action.ID, action)
 }
 
-func (e *Engine) guardConversationAction(ctx context.Context, cancel context.CancelCauseFunc, launch Launch) error {
+func (e *Engine) guardConversationAction(ctx context.Context, cancel context.CancelCauseFunc, launch Launch, execution *executionAuthority) error {
 	if launch.ConversationID == "" {
 		return nil
 	}
@@ -610,7 +622,7 @@ func (e *Engine) guardConversationAction(ctx context.Context, cancel context.Can
 		sources = append(sources, *action.OriginalSource)
 	}
 	for _, source := range sources {
-		subscription := &authoritySubscription{}
+		subscription := &authoritySubscription{execution: execution}
 		if source.RoomMessage != nil {
 			subscription.roomID = source.RoomMessage.RoomID
 			subscription.messageID = source.RoomMessage.ID

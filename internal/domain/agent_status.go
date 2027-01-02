@@ -119,6 +119,8 @@ func SummarizeActivity(h WorkerHealth) ActivitySummary {
 			status.Text = "Reviewing acceptance criteria"
 		case "preflight":
 			status.Text = "Checking task readiness"
+		case "responsibility":
+			status.Text = "Checking a standing responsibility"
 		case "task-triage":
 			status.Text = "Triaging a proposed task"
 		case "task-readiness":
@@ -149,6 +151,8 @@ func SummarizeActivity(h WorkerHealth) ActivitySummary {
 				status.Text = "Working on an assigned task"
 			}
 		}
+	case h.Phase == "idle" && h.Activity == "task-readiness":
+		status.Text, status.State = "Idle with tasks on hold", "idle"
 	case h.Phase == "idle":
 		status.Text, status.State = "Idle; no eligible work", "idle"
 	case h.Phase == "blocked":

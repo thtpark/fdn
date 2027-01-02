@@ -110,7 +110,7 @@ func (s *Store) ValidateCertificate(ctx context.Context, uid int64, ci domain.Ce
 	var identityData, agentData []byte
 	var instance string
 	err := s.db.QueryRowContext(ctx, `SELECT i.data,a.data,settings.value FROM agent_identities i
-JOIN agents a ON a.id=i.agent_id JOIN settings ON settings.key='instance_id' WHERE i.uid=?`, uid).Scan(&identityData, &agentData, &instance)
+JOIN agents a ON a.id=i.agent_id JOIN settings ON settings.key='instance_id' WHERE i.uid=? AND i.uid>=0`, uid).Scan(&identityData, &agentData, &instance)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Agent{}, domain.Fail(domain.Denied, "certificate account is not enrolled")
 	}

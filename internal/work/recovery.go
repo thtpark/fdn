@@ -21,11 +21,10 @@ func (e *Engine) flushReports(ctx context.Context) error {
 		if err := e.phaseHealth(ctx, "reporting", nil, "", 120, false); err != nil {
 			return err
 		}
-		var outcome domain.ReportOutcome
-		if err := e.Client.Request(ctx, item.Method, item.Path, item.Body, &outcome); err != nil {
+		receipt, err := e.settle(ctx, item)
+		if err != nil {
 			return errors.Join(err, e.blockHealth(ctx, "report-pending"))
 		}
-		receipt := ReportReceipt{TaskID: outcome.Task.ID, RunID: outcome.Run.ID, Accepted: outcome.Accepted, Stale: outcome.Stale, State: outcome.Run.State}
 		if err := e.State.Put(ctx, "last-report", receipt); err != nil {
 			return err
 		}
@@ -35,7 +34,7 @@ func (e *Engine) flushReports(ctx context.Context) error {
 		}
 		for _, j := range journals {
 			if j.Report != nil && j.Report.OperationID == item.OperationID {
-				if outcome.Stale {
+				if receipt.Stale {
 					j.Problem = "stale run evidence retained; newer task generation was not completed"
 				}
 				j.State = "done"
@@ -44,31 +43,39 @@ func (e *Engine) flushReports(ctx context.Context) error {
 				}
 			}
 		}
-		if outcome.Stale {
-			e.Log.Warn("stale report reconciled without completing task", "task", outcome.Task.ID, "run", outcome.Run.ID)
+		if receipt.Stale {
+			e.Log.Warn("stale report reconciled without completing task", "task", receipt.TaskID, "run", receipt.RunID)
 		}
 		if err := e.State.Acknowledge(ctx, item.OperationID); err != nil {
 			return err
+		}
+		// A failed provider step can return an error even after successful
+		// settlement. Its own update may already have been consumed. Wake one
+		// fresh scan to read current backoff and inspection eligibility. This
+		// also works when the outbox drains on a later connection.
+		if receipt.Accepted && !receipt.Stale && (receipt.State == "failed" || receipt.State == "stopped") {
+			deferWorkUntil(ctx, e.Now())
 		}
 		if err := e.completedHealth(ctx); err != nil {
 			return err
 		}
 	}
+	e.flushUsageReports(ctx)
 	return nil
 }
 
 func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
-	e.flushUsageReports(ctx)
-	if reconciled, _, recErr := e.reconcileRecurrenceProposal(ctx); recErr != nil {
-		return false, recErr
-	} else if reconciled {
-		return true, nil
-	}
+	// An execution that finished while offline still owns its server run.
+	// Settle that exact report before accounting, schedules or new work.
 	journals, err := e.State.Journals(ctx, true)
 	if err != nil {
 		return false, err
 	}
+	var pendingCodingReply bool
 	for _, j := range journals {
+		if domain.CodingRun(j.Kind) && (j.State == "reply-prepared" || j.State == "applying") {
+			pendingCodingReply = true
+		}
 		if j.State == "report-prepared" {
 			if err := e.queueReport(ctx, &j); err != nil {
 				return false, err
@@ -84,6 +91,16 @@ func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 			return false, err
 		}
 		return true, e.flushReports(ctx)
+	}
+	// Some reports still need a live integration or recovery check. Treat
+	// the saved reply with the same priority as a queued report.
+	if !pendingCodingReply {
+		e.flushUsageReports(ctx)
+		if reconciled, _, recErr := e.reconcileRecurrenceProposal(ctx); recErr != nil {
+			return false, recErr
+		} else if reconciled {
+			return true, nil
+		}
 	}
 	for _, j := range journals {
 		switch j.State {
@@ -125,7 +142,14 @@ func (e *Engine) reconcile(ctx context.Context, manual bool) (bool, error) {
 				return false, err
 			}
 			if err := json.Unmarshal(j.Reply, &reply); err != nil {
-				return false, err
+				cause := domain.Fail(domain.Provider, "saved reply does not match its phase contract")
+				if domain.CodingRun(j.Kind) {
+					if launch.Task == nil || launch.Task.ID != j.TaskID || launch.Phase != j.Kind {
+						return false, cause
+					}
+					return true, e.rejectUnappliedCoding(ctx, &j, cause)
+				}
+				return true, e.rejectTextResponse(ctx, &j, launch, cause)
 			}
 			if domain.CodingRun(j.Kind) {
 				return true, e.finishExecution(ctx, &j, launch, reply)

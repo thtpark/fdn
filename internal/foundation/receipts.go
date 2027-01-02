@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/domain"
 )
@@ -39,6 +40,8 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "agent-status", ID: v.Receipt.AgentID, Value: data}
 	case domain.Project:
 		ref = storedResult{Kind: "projects", ID: v.ID}
+	case domain.Responsibility:
+		ref = storedResult{Kind: "responsibilities", ID: v.ID}
 	case domain.Note:
 		ref = storedResult{Kind: "notes", ID: v.ID}
 	case domain.SharedFile:
@@ -75,6 +78,8 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "agent-operation", ID: v.ID}
 	case domain.UpgradePermit:
 		ref = storedResult{Kind: "upgrade-permit", ID: domain.Hash(v.Signature)}
+	case domain.UpgradeRollout:
+		ref = storedResult{Kind: "upgrade-rollout", ID: v.ID}
 	case domain.UpgradePreflight:
 		ref = storedResult{Kind: "upgrade-preflight", ID: v.ID}
 	case domain.Session:
@@ -93,7 +98,7 @@ func resultReceipt(value any) ([]byte, error) {
 		ref = storedResult{Kind: "assistance-help", ID: v.ID, Value: data}
 	case domain.ReportOutcome:
 		ref = storedResult{Kind: "report", ID: v.Run.ID, TaskID: v.Task.ID, Accepted: v.Accepted, Stale: v.Stale}
-	case domain.Attention, map[string]bool, []domain.Screen, domain.Sharing, domain.ComputerEnvironment, domain.ComputerModelOptions, domain.AnnouncementReceipt, domain.FileProgress, domain.FileDownloadReceipt, domain.UpgradeMaintenance, domain.ProviderPreferences, domain.UpgradeLease, domain.SoftwareInventory, domain.SoftwareConsumer, domain.SoftwareMaintenance, domain.RoomDelivery, domain.RoomReadResult, domain.UsageReportOutcome, domain.AgentCreditUsage, domain.RetentionPruneOutcome:
+	case domain.OperationRecheckReceipt, domain.ProtocolAck, domain.Attention, map[string]bool, []domain.Screen, domain.Sharing, domain.ComputerEnvironment, domain.ComputerModelOptions, domain.AnnouncementReceipt, domain.FileProgress, domain.FileDownloadReceipt, domain.UpgradeMaintenance, domain.ProviderPreferences, domain.UpgradeLease, domain.SoftwareInventory, domain.SoftwareConsumer, domain.SoftwareMaintenance, domain.RoomDelivery, domain.RoomReadResult, domain.UsageReportOutcome, domain.AgentCreditUsage, domain.RetentionPruneOutcome:
 		data, err := json.Marshal(v)
 		if err != nil {
 			return nil, err
@@ -105,7 +110,7 @@ func resultReceipt(value any) ([]byte, error) {
 	return json.Marshal(ref)
 }
 
-func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []byte) (T, error) {
+func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []byte, now int64) (T, error) {
 	var zero T
 	var ref storedResult
 	if err := json.Unmarshal(data, &ref); err != nil {
@@ -127,6 +132,8 @@ func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []b
 		value, err = replayAgentStatus(ctx, tx, actor, ref)
 	case "projects":
 		value, err = get[domain.Project](ctx, tx, ref.Kind, ref.ID)
+	case "responsibilities":
+		value, err = readResponsibility(ctx, tx, actor, ref.ID)
 	case "notes":
 		value, err = get[domain.Note](ctx, tx, ref.Kind, ref.ID)
 	case "files":
@@ -192,11 +199,25 @@ func replayResult[T any](ctx context.Context, tx *sql.Tx, actor string, data []b
 		if err == nil {
 			var permit domain.UpgradePermit
 			err = json.Unmarshal([]byte(data), &permit)
-			if err == nil && (permit.ActorID != actor || domain.Hash(permit.Signature) != ref.ID) {
+			if err == nil && permit.ActorID != actor {
+				// A worker can replay only its own claim, never another target's authorization.
+				c := permit.Proposal.Challenge
+				id, ok := strings.CutSuffix(c.ID, ".0")
+				r, loadErr := loadRollout(ctx, tx, id)
+				if loadErr != nil {
+					return zero, loadErr
+				}
+				if !ok || c.Role != "agent" || c.TargetID != actor || r == nil || r.ChannelID == "" || len(r.Request.Proposals) != 1 || r.Request.Proposals[0] != permit.Proposal {
+					err = domain.Fail(domain.Denied, "upgrade receipt does not match this worker claim")
+				}
+			}
+			if err == nil && domain.Hash(permit.Signature) != ref.ID {
 				err = domain.Fail(domain.Denied, "upgrade receipt does not belong to this exact actor and signed proposal")
 			}
 			value = permit
 		}
+	case "upgrade-rollout":
+		value, err = rolloutView(ctx, tx, actor, ref.ID, now)
 	case "upgrade-preflight":
 		var record domain.UpgradePreflight
 		record, err = readUpgradePreflight(ctx, tx, ref.ID)

@@ -19,8 +19,9 @@ var (
 
 // ProxyOptions is trusted, root-owned gateway configuration, not SSH input.
 // ServerUID must identify the service account owning both local endpoints.
-// Zero limits select finite defaults: 5s dial, 1m idle, 1h lifetime, and 64 MiB
-// in each direction. No caller-supplied dialer, network, command or port is used.
+// Zero limits select finite defaults: 5s dial, 1m idle, 1h API or 24h join
+// lifetime, and 64 MiB in each direction. No caller-supplied dialer, network,
+// command or port is used.
 type ProxyOptions struct {
 	APISocket   string        `json:"api_socket"`
 	JoinSocket  string        `json:"join_socket"`
@@ -51,7 +52,7 @@ func Proxy(ctx context.Context, originalCommand string, input io.ReadCloser, out
 	default:
 		return ErrSelector
 	}
-	if err := options.validate(); err != nil {
+	if err := options.validate(originalCommand); err != nil {
 		return err
 	}
 	before, err := checkedSocket(path, options.ServerUID)
@@ -150,7 +151,7 @@ func Proxy(ctx context.Context, originalCommand string, input io.ReadCloser, out
 	}
 }
 
-func (o *ProxyOptions) validate() error {
+func (o *ProxyOptions) validate(selector string) error {
 	if err := socketPath(o.APISocket); err != nil {
 		return err
 	}
@@ -168,6 +169,12 @@ func (o *ProxyOptions) validate() error {
 	}
 	if o.MaxDuration == 0 {
 		o.MaxDuration = time.Hour
+		if selector == "fdn-join" {
+			// An owner renews its short-lived credentials on this same stream.
+			// Closing it hourly invalidates active work. Let the identity
+			// service rotate the device before the 24h transport limit.
+			o.MaxDuration = 24 * time.Hour
+		}
 	}
 	if o.MaxBytes == 0 {
 		o.MaxBytes = 64 << 20

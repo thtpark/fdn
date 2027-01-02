@@ -53,7 +53,7 @@ func archiveRecoveryFixture(t *testing.T) (*SoftwareBridge, *archiveRecoveryRunn
 		t.Fatal(err)
 	}
 	var err error
-	job.Backup, err = n.backup(context.Background(), filepath.Dir(path), job.Permit.Proposal.BackupRecipient)
+	job.Backup, err = n.backup(context.Background(), filepath.Dir(path), job.Permit.Proposal.BackupRecipient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func archiveRecoveryFixture(t *testing.T) (*SoftwareBridge, *archiveRecoveryRunn
 		next := fixtureExecutable(recorder.release.Version, recorder.release.Commit, name)
 		oldPlatform.Payloads = append(oldPlatform.Payloads, domain.SoftwarePayload{Path: "bin/" + name, Mode: 0755, Size: int64(len(old)), SHA256: domain.Hash(string(old))})
 		platform.Payloads = append(platform.Payloads, domain.SoftwarePayload{Path: "bin/" + name, Mode: 0755, Size: int64(len(next)), SHA256: domain.Hash(string(next))})
-		if err := os.WriteFile(filepath.Join(job.Payload, "bin", name), next, 0755); err != nil {
+		if err := writeFixtureExecutable(filepath.Join(job.Payload, "bin", name), next, 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -291,10 +291,10 @@ func TestInternalSoftwareArchiveRecoveryDeniesChangedProofWithoutSettlement(t *t
 				current, readErr := os.Readlink(filepath.Join(archiveRoot(b.Native.Policy.Prefix), "current"))
 				err = readErr
 				if err == nil {
-					err = os.WriteFile(filepath.Join(current, "bin", "fdn-service"), []byte("changed"), 0755)
+					err = writeFixtureExecutable(filepath.Join(current, "bin", "fdn-service"), []byte("changed"), 0755)
 				}
 			case "new-bytes":
-				err = os.WriteFile(filepath.Join(job.Payload, "bin", "agent-identity"), []byte("changed"), 0755)
+				err = writeFixtureExecutable(filepath.Join(job.Payload, "bin", "agent-identity"), []byte("changed"), 0755)
 			case "backup":
 				err = os.WriteFile(filepath.Join(filepath.Dir(path), "before-upgrade.tar.age"), []byte("changed"), 0600)
 			case "baseline":

@@ -21,10 +21,19 @@ type dependencyModule struct {
 	Main    bool
 }
 
-func thirdPartyNotices() ([]byte, error) {
+// packageNotices keeps the existing archive and installer file lists intact.
+// Native packages use THIRD_PARTY_NOTICES and Debian uses the copyright file.
+func packageNotices() ([]byte, error) {
 	modFile, err := command("go", "env", "GOMOD")
 	if err != nil {
 		return nil, err
+	}
+	license, err := os.ReadFile(filepath.Join(filepath.Dir(modFile), "LICENSE"))
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(license)) == 0 {
+		return nil, domain.Fail(domain.Invalid, "empty Foundation license")
 	}
 	cmd := exec.Command("go", "list", "-deps", "-json", "./cmd/...")
 	cmd.Dir = filepath.Dir(modFile)
@@ -67,7 +76,8 @@ func thirdPartyNotices() ([]byte, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
-	out.WriteString("Third-party license notices\n\nGo runtime and standard library\n")
+	out.Write(license)
+	out.WriteString("\n\nThird-party license notices\n\nGo runtime and standard library\n")
 	out.Write(goLicense)
 	names := make([]string, 0, len(modules))
 	for name := range modules {

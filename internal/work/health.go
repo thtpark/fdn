@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"sync"
@@ -200,7 +201,7 @@ func (e *Engine) extendInvocationDeadline(ctx context.Context, journalID string,
 
 func (e *Engine) blockHealth(ctx context.Context, blocker string) error {
 	return e.changeHealth(ctx, func(state *workerHealthState) {
-		if blocker == "work-prerequisite" && concreteStepBlocker(state.StepBlocker) {
+		if (blocker == "work-prerequisite" || blocker == "approval-required") && concreteStepBlocker(state.StepBlocker) {
 			return
 		}
 		h := &state.Health
@@ -271,6 +272,12 @@ func (e *Engine) finishHealth(ctx context.Context, status Status, stepErr error)
 			h.Phase, h.Activity, blocker = "paused", "paused", "founder-paused"
 		case status.State == "session-pending":
 			h.Phase, h.Activity, blocker = "session", "session", "session-active"
+		// The local status lists each task that could not run. A clean scan
+		// with only task holds leaves the worker available. Drop the last
+		// inspected task's references instead of attributing all waits to it.
+		case status.State == "blocked" && blocker == "" && len(status.Blockers) > 0 &&
+			!slices.ContainsFunc(status.Blockers, func(b Blocker) bool { return b.TaskID == "" }):
+			h.Phase, h.Activity, blocker = "idle", "task-readiness", ""
 		case status.State == "blocked" || (status.State == "idle" && concreteStepBlocker(blocker)):
 			h.Phase = "blocked"
 			if blocker == "" {
@@ -409,9 +416,42 @@ func (e *Engine) health(ctx context.Context) (*domain.WorkerHealth, error) {
 	return &h, nil
 }
 
-func (e *Engine) activityText(ctx context.Context, health *domain.WorkerHealth) (string, error) {
+// Match the local blocker list to the completed scan. A newer health
+// observation can arrive before its work status is saved. Never send the
+// count or task references through the public activity or heartbeat.
+func (s *Status) heldTaskText(health *domain.WorkerHealth, fallback string) string {
+	if s.Mode != "ai" || s.State != "blocked" || s.PendingReports != 0 || s.Health == nil ||
+		s.Health.Sequence != health.Sequence || health.StepFinishedAt == 0 || health.StepFinishedAt < health.StepStartedAt {
+		return fallback
+	}
+	const limit = 10000
+	held := make(map[string]struct{}, min(len(s.Blockers), limit))
+	for _, b := range s.Blockers {
+		if b.TaskID == "" {
+			return fallback
+		}
+		if len(held) < limit {
+			held[b.TaskID] = struct{}{}
+		}
+	}
+	switch len(held) {
+	case 0:
+		return fallback
+	case 1:
+		return "Idle with 1 task on hold"
+	case limit:
+		return fmt.Sprintf("Idle with %d+ tasks on hold", limit)
+	default:
+		return fmt.Sprintf("Idle with %d tasks on hold", len(held))
+	}
+}
+
+func (e *Engine) activityText(ctx context.Context, health *domain.WorkerHealth, status *Status) (string, error) {
 	if health != nil {
 		if summary := domain.SummarizeActivity(*health); summary.Text != "" {
+			if summary.State == "idle" && health.Activity == "task-readiness" {
+				return status.heldTaskText(health, summary.Text), nil
+			}
 			return summary.Text, nil
 		}
 	}

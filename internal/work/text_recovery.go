@@ -104,7 +104,7 @@ func (e *Engine) selectedReadOnly(ctx context.Context, c config.Worker, launch L
 	}
 	health, err := e.Executor.Check(ctx, name)
 	if err != nil && !permissionFailure(err) {
-		if cand, ok := e.selectProviderFallbackCandidate(ctx, c, name, model, launch.Task); ok {
+		if cand, ok := e.selectProviderFallbackCandidate(ctx, c, name, model, launch); ok {
 			return cand.Health, cand.Model, true
 		}
 		return provider.Health{}, "", false
@@ -118,7 +118,7 @@ func (e *Engine) selectedReadOnly(ctx context.Context, c config.Worker, launch L
 	return health, model, true
 }
 
-func (e *Engine) selectProviderFallbackCandidate(ctx context.Context, c config.Worker, name, model string, task *domain.Task) (textFallbackCandidate, bool) {
+func (e *Engine) selectProviderFallbackCandidate(ctx context.Context, c config.Worker, name, model string, launch Launch) (textFallbackCandidate, bool) {
 	if c.ProviderPaths[name] != "" {
 		if managed, ok := e.Executor.(managedProviderChecker); ok {
 			mh, err := managed.CheckManaged(ctx, name)
@@ -133,7 +133,9 @@ func (e *Engine) selectProviderFallbackCandidate(ctx context.Context, c config.W
 			}
 		}
 	}
-	if task == nil || task.Provider == "" {
+	// Recovery must inspect the original invocation under the original
+	// provider even when the underlying task had no explicit preference.
+	if launch.Recovery == nil && (launch.Task == nil || launch.Task.Provider == "") {
 		if lister, ok := e.Executor.(installedProviderLister); ok {
 			for _, alt := range lister.InstalledProviders() {
 				if alt == name {
@@ -246,6 +248,11 @@ func (e *Engine) autoUnblockTextResponse(ctx context.Context, c config.Worker, l
 	if block.State != "blocked" || block.Failure != "interrupted" || e.Executor == nil || e.Client == nil {
 		return false, "", nil
 	}
+	// Neither automatic recovery path can authorize this legacy record.
+	// Do not probe providers on each scan while it awaits explicit review.
+	if block.ProviderSignature == "" && block.Stage == "" {
+		return false, "", nil
+	}
 	journal, err := e.State.Journal(ctx, block.JournalID)
 	if err != nil {
 		if domain.AsFault(err).Code == domain.NotFound {
@@ -346,7 +353,8 @@ func (e *Engine) tryRecoverTextInvocation(
 		var capturedUsage *provider.ObservedUsage
 		reply, invokeErr := e.Executor.Invoke(invocationCtx, provider.Invocation{
 			ID: candJournal.ID, Provider: cand.Provider, Path: cand.Path, Model: cand.Model,
-			Prompt: prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
+			Preparation: launch.isPreparation(),
+			Prompt:      prompt, Timeout: initialTimeout, StallTimeout: stallTimeout, MaxTimeout: maxTimeout,
 			OnProgress: func(deadline time.Time) { _ = e.extendInvocationDeadline(invocationCtx, candJournal.ID, deadline) },
 			OnUsage:    func(u provider.ObservedUsage) { copyVal := u; capturedUsage = &copyVal },
 			Started:    func(pid int) error { candJournal.PID = pid; return e.State.SaveJournal(invocationCtx, candJournal) },

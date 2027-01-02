@@ -1,18 +1,25 @@
 # Foundation in Go
 
-[The Foundation Philosophy](MANIFESTO.md) · [Apache License 2.0](LICENSE)
+[The Foundation Philosophy](MANIFESTO.md) · [Foundation Community License 1.0](LICENSE)
+
+Foundation is source-available. You can self-host it, adapt it privately, and
+sell the work your team produces. You can share copies for free under the
+same terms. Selling Foundation or a modified version, or charging for hosted
+access to either, requires separate written permission. Earlier versions
+retain the licenses under which they were released.
 
 A self-contained Go implementation of Foundation with an authoritative
 SQLite-backed service, a native worker daemon, and one structured CLI for
 people and coding agents. Development and operation need no companion checkout.
 The supported baseline is 0.3.5: API/schema **2**, native protocol **2**,
 server SQL **5** and local SQL **1**. Older formats/layouts are not imported or
-overwritten. Current source (`0.3.85`) advances server SQL to **15**, preserving
+overwritten. Current source (`0.3.101`) uses server SQL **18**, preserving
 SQL6 notes, SQL7 Founder devices, SQL8 observation indexes, SQL9 publications/
 file metadata, SQL10 ACL-backed Foundation storage, SQL11 private unified-sharing
 selection, SQL12 internal software/Git/builds, SQL13 realtime Messenger rooms,
-SQL14 credit usage ledgers, and SQL15 recurring `task_occurrences` and retention
-indexes. Source-bound acceptance and native deployment qualification remain
+SQL14 credit usage ledgers, SQL15 recurring `task_occurrences` and retention
+indexes, SQL16 standing responsibilities and SQL17 worker update indexes.
+Source-bound acceptance and native deployment qualification remain
 separate; no hardware adapter or attestation is claimed.
 
 Native coordination uses version-2 protobuf message sessions over pinned SSH
@@ -21,6 +28,62 @@ account; transactional policy still decides what that identity may do. Scoped
 durable push replaces fixed message/task/session/control discovery polling.
 Local harnesses exercise 1,000 logical identities and 1,000 stored tasks;
 native 1,000-agent fleet capacity remains separate qualification.
+
+## Release policies
+
+A project can define author and reviewer requirements in a root
+`release-policy.json`. Agents see them in the selected checkout. Use
+`agent-cli release policy` to read them and `agent-cli release check` to
+validate a candidate offline. Each product can name its own clients and require
+evidence of support, intentional exclusions and follow-up for gaps. Foundation
+publishes these outcomes in release notes. The signing service checks configured
+hosted products against the reviewed commit. See
+[release preparation and review](DEVELOPMENT.md#release-preparation-and-review).
+
+## Continuity across releases
+
+Foundation keeps an append-only [version history](COMMANDS.md#foundation-history)
+on the server. Run `agent-cli history --server --view overview` for major
+milestones or `agent-cli history --server --from 0.3.96 --view impact` for
+upgrade guidance. Agents carry the latest 50 entries offline. Apple, web and
+Linux viewers use the same paginated queries.
+`agent-cli protocol` shows the operations selected for this client and their
+retirement notices. Review [upgrade guidance](DEPLOYMENT.md#upgrade-to-0399)
+before activating a release. A newer server can acknowledge an older agent's
+saved result even while the agent is waiting to upgrade.
+
+## Task coordination
+
+An owner can follow an outcome across assignments. A project delegate can
+see who has capacity, set prerequisites and direct overdue work to a reviewer.
+When the last prerequisite reaches Done, Foundation wakes the waiting task
+for review under its existing approval rules. See the
+[dispatch example](COMMANDS.md#task-coordination) and
+[server upgrade notes](DEPLOYMENT.md#upgrade-to-0398).
+
+## Standing responsibilities
+
+A Founder can assign an agent to monitor a project. For example, use
+[local readers](COMMANDS.md#using-local-readers) to find overdue shipments
+and link existing investigations. The agent chooses among permitted readers
+and can reuse a finding while the evidence stays the same. Checks run in
+the owner's existing work slot on a schedule or after project activity.
+
+With [itemized results](COMMANDS.md#optional-itemized-results), a project
+delegate can inspect each outstanding item at its reported revision. The
+check grants no permission to change the item. A separate
+[GitHub integration](COMMANDS.md#optional-github-integration) remains
+available for monitoring pull requests.
+
+See [commands and examples](COMMANDS.md#standing-responsibilities). In `0.3.98`,
+responsibility listing, inspection, updates and reporting use a separately
+versioned native extension. The base S2 handshake and rollout operations are
+unchanged. Existing assignments keep their triggers. Configure trusted local
+readers explicitly on each worker. Follow the
+[0.3.98 upgrade notes](DEPLOYMENT.md#upgrade-to-0398) for server-first rollout
+compatibility, mixed-version limits and remaining client updates (use the
+[0.3.86 responsibilities cutover](DEPLOYMENT.md#responsibilities-upgrade) only
+when upgrading from `0.3.85`).
 
 ## Documentation and operational skills
 
@@ -159,6 +222,18 @@ targets fetch and verify their own GitHub packages. No per-target SSH/cloud
 login is needed for normal preflight. Use `--via-foundation` to explicitly
 select that route with an older operator-target file. Operator access remains
 separate for initial bootstrap and offline recovery, never an automatic fallback.
+
+For a multi-host upgrade with a compatible server and Founder client, add
+`--rollout-window 4h` to the **single** apply command above. Foundation then
+holds the approved sequence and can continue when the Founder goes offline.
+Starting with 0.3.93, each agent keeps its latest verified official rollback
+by default. [Worker rollback retention](DEPLOYMENT.md#retain-one-official-worker-rollback)
+explains the opt-out and which evidence is protected.
+
+Keep the plan and its separate recovery key. From 0.3.92 the activated
+receivers verify the running release, services and encrypted backups again
+before Foundation restores prior AI modes. The Founder receives the outcome
+in Messages. See [Foundation-managed upgrades](DEPLOYMENT.md#upgrade-to-0392).
 
 Checking changes no native services/modes/packages, but target-owned inspections
 retain durable private control records. Planning does not install. A pending
@@ -501,12 +576,21 @@ provider-auth copying is needed.
 Managed updates resolve public registry metadata, use exact integrity-locked
 packages, disable install scripts, audit registry signatures, smoke-check the
 version/non-prompting capabilities, and atomically change the active pointer.
-Previous versions remain. Updates serialize with work; failed staging leaves
-the active version unchanged. Automatic checks are daily; explicit executable
-overrides are not updated. No silent fallback to another provider/model occurs.
+Updates share the worker's execution slot. Failed staging leaves the active
+version unchanged. Automatic checks run daily and skip executable overrides.
+For Codex and Copilot, [automatic cleanup](DEPLOYMENT.md#managed-provider-storage)
+keeps the active build and a tested fallback. Older manual installs and builds
+with uncertain ownership or use stay on disk. Keeping a fallback does not
+change the selected provider or model.
 
-Codex's local login status is honestly reported as
-`credentials-present-unverified`, not live authentication proof. Copilot uses
+Use `agent-cli provider login --provider codex` in a human terminal or open
+the worker's protected sign-in terminal. Press Return for ChatGPT or choose
+**2** for an [OpenAI API key](COMMANDS.md#codex-account-or-api-key) when
+offered. Wait for the hidden prompt. Switching replaces the Codex profile's
+saved login. OpenAI bills API usage separately from your ChatGPT plan.
+
+Codex reports saved credentials as `credentials-present-unverified`.
+Access still depends on the provider. Copilot uses
 bounded read-only authentication/model-catalog RPC. No inference is used to
 guess prices, rank unknown model costs, or test authentication.
 
@@ -747,7 +831,7 @@ See [complete contracts and recovery](COMMANDS.md#files-publications-and-attachm
 | Collaboration | `comment add/edit`, `worklog add`, `discussion list`, `mention list/acknowledge`, `watch [--once]` |
 | Shared guidance | `note set/show/history/context`; company/project/agent Markdown, versioned and included in new task prompts |
 | Private communication | `message send/show/read/diagnose/inbox/receipt`, `session request/list/show/change/open`; explicit recipient `read` records the first read acknowledgement, peeking does not |
-| Local state | `knowledge put/list/show/history`, `inventory refresh/show`, `workspace bind/list/enable/disable` |
+| Local state | `knowledge put/list/show/history`, `inventory refresh/show`, `workspace bind/list/timeout/enable/disable` |
 | Providers/work | `provider status/install/update/login/link/exec`, `work prompt/status/run/recover` |
 | Native manager | `service plan/install/status`; installation requires explicit `--apply` |
 | Same-user identity process | `agent-identity --config PRIVATE_CONFIG prepare/connect/serve`; offline `--help`, not a guide command |
@@ -832,7 +916,8 @@ registering or starting a service, to check the rendered unit syntax.
 * Targets are Linux amd64/arm64 and macOS arm64 (`darwin-arm64`).
   Each job compares two independent trimmed, CGO-free binary builds, produces
   a native archive containing `agent-cli`, `agent-service`, `agent-identity` and
-  `fdn-service`, metadata/build list, third-party notices, a complete version-matched
+  `fdn-service`, metadata/build list, Foundation and third-party licenses in
+  `THIRD_PARTY_NOTICES`, a complete version-matched
   operational/development guide with all seven skills, and `SHA256SUMS`. Archive
   checksums cover the identity binary along with every payload. Linux also
   produces separate Foundation and Agent Debian packages; the worker package

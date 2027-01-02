@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/thtpark/fdn/internal/domain"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -378,26 +379,132 @@ func Descriptor(t reflect.Type) (protoreflect.MessageDescriptor, error) {
 	return descriptor.Messages().ByName(protoreflect.Name(name)), nil
 }
 
-// Contract renders deterministic, directly compilable protobuf source. The
-// field-number ledger, rather than Go declaration order, is the compatibility lock.
-func Contract() (string, error) {
-	types := slices.Clone(Types)
-	types = append(types, reflect.TypeFor[string](), reflect.TypeFor[bool](), reflect.TypeFor[int64](),
-		reflect.TypeFor[uint64](), reflect.TypeFor[[]byte]())
-	for _, t := range slices.Clone(types) {
+// The three rollout DTOs are used only by two separately fingerprinted
+// operations. Every other DTO remains in the session-wide S2 contract.
+func rolloutRoot(t reflect.Type) bool {
+	switch t {
+	case reflect.TypeFor[domain.UpgradeRollout](), reflect.TypeFor[domain.Page[domain.UpgradeRollout]](),
+		reflect.TypeFor[domain.UpgradeRolloutStep](), reflect.TypeFor[domain.Page[domain.UpgradeRolloutStep]](),
+		reflect.TypeFor[domain.UpgradeRolloutRequest](), reflect.TypeFor[domain.Page[domain.UpgradeRolloutRequest]]():
+		return true
+	}
+	return false
+}
+
+func contractFile(types []reflect.Type) (*descriptorpb.FileDescriptorProto, error) {
+	for _, t := range types {
 		types = append(types, reflect.SliceOf(t), reflect.MapOf(reflect.TypeFor[string](), t))
 	}
 	file, err := build(types)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if _, err := protodesc.NewFile(file, nil); err != nil {
-		return "", err
+		return nil, err
 	}
+	return file, nil
+}
+
+// Contracts renders the base handshake schema and its rollout-only extension.
+// Dependencies shared with existing operations must be imported, never copied.
+func Contracts() (base, rollout string, err error) {
+	common := []reflect.Type{reflect.TypeFor[string](), reflect.TypeFor[bool](), reflect.TypeFor[int64](),
+		reflect.TypeFor[uint64](), reflect.TypeFor[[]byte]()}
+	var extra []reflect.Type
+	for _, t := range Types {
+		switch t {
+		case reflect.TypeFor[domain.OperationRecovery](), reflect.TypeFor[domain.Page[domain.OperationRecovery]](),
+			reflect.TypeFor[domain.OperationRecoverySnapshot](), reflect.TypeFor[domain.Page[domain.OperationRecoverySnapshot]](),
+			reflect.TypeFor[domain.OperationRecoveryReport](), reflect.TypeFor[domain.Page[domain.OperationRecoveryReport]](),
+			reflect.TypeFor[domain.OperationRecheck](), reflect.TypeFor[domain.Page[domain.OperationRecheck]](),
+			reflect.TypeFor[domain.OperationRecheckReceipt](), reflect.TypeFor[domain.Page[domain.OperationRecheckReceipt]]():
+			continue
+		case reflect.TypeFor[domain.HistoryPage](), reflect.TypeFor[domain.Page[domain.HistoryPage]](),
+			reflect.TypeFor[domain.ProtocolManifest](), reflect.TypeFor[domain.Page[domain.ProtocolManifest]](),
+			reflect.TypeFor[domain.ProtocolNotice](), reflect.TypeFor[domain.Page[domain.ProtocolNotice]](),
+			reflect.TypeFor[domain.ProtocolAck](), reflect.TypeFor[domain.Page[domain.ProtocolAck]](),
+			reflect.TypeFor[domain.Settlement](), reflect.TypeFor[domain.Page[domain.Settlement]](),
+			reflect.TypeFor[domain.VersionHistory](), reflect.TypeFor[domain.Page[domain.VersionHistory]](),
+			reflect.TypeFor[domain.VersionEntry](), reflect.TypeFor[domain.Page[domain.VersionEntry]]():
+			continue
+		case reflect.TypeFor[domain.ResponsibilityHandoff](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoff]](),
+			reflect.TypeFor[domain.ResponsibilityHandoffItem](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffItem]](),
+			reflect.TypeFor[domain.ResponsibilityHandoffRequest](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffRequest]](),
+			reflect.TypeFor[domain.ResponsibilityHandoffTask](), reflect.TypeFor[domain.Page[domain.ResponsibilityHandoffTask]]():
+			// These nested messages belong only to the responsibility extension.
+			continue
+		case reflect.TypeFor[domain.TaskCoordination](), reflect.TypeFor[domain.Page[domain.TaskCoordination]]():
+			// Task coordination is nested exclusively in the task extension.
+			// Do not register its standalone page, map and list in the base.
+			continue
+		}
+		if rolloutRoot(t) {
+			extra = append(extra, t)
+		} else {
+			common = append(common, t)
+		}
+	}
+	core, err := contractFile(common)
+	if err != nil {
+		return "", "", err
+	}
+	extension, err := contractFile(extra)
+	if err != nil {
+		return "", "", err
+	}
+	shared := make(map[string]bool, len(core.MessageType))
+	for _, m := range core.MessageType {
+		shared[m.GetName()] = true
+	}
+	extension.MessageType = slices.DeleteFunc(extension.MessageType, func(m *descriptorpb.DescriptorProto) bool {
+		return shared[m.GetName()]
+	})
+	// These fields are versioned with their respective operations. Keep the
+	// base descriptor byte-identical so installed maintenance receivers can join.
+	core.MessageType = slices.DeleteFunc(core.MessageType, func(m *descriptorpb.DescriptorProto) bool {
+		return m.GetName() == "Go_TaskCoordination" || handoffMessages[m.GetName()]
+	})
+	for _, m := range core.MessageType {
+		switch m.GetName() {
+		case "Go_Task", "Go_TaskChange", "Go_TaskRequest", "Go_Project", "Go_GrantRequest":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				switch f.GetName() {
+				case "skip_verification", "management_key", "management_subject", "management_evidence", "verification_only", "verifiers",
+					"coordination", "pending_dependencies", "coordination_since", "escalated_at", "dependency_revision":
+					return true
+				}
+				return false
+			})
+		case "Go_ListQuery":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "owner_id" || f.GetName() == "depends_on"
+			})
+		case "Go_Responsibility", "Go_ResponsibilityRequest":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "tools" || f.GetName() == "handoff"
+			})
+		case "Go_ProviderCatalogBinding":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "allow_unverified_codex"
+			})
+		case "Go_ProviderModelCatalog":
+			m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+				return f.GetName() == "suggested_models"
+			})
+		}
+	}
+	// The base contract's trailing blank line is part of the deployed handshake.
+	return renderContract(core, ""), strings.TrimSuffix(renderContract(extension, "internal/message/payload.proto"), "\n"), nil
+}
+
+func renderContract(file *descriptorpb.FileDescriptorProto, dependency string) string {
 	var text strings.Builder
 	text.WriteString("// Code generated by tools/protocol; DO NOT EDIT.\n")
 	text.WriteString("// Explicit IDs are locked in payloadschema/fields.json. See README.md.\n")
 	text.WriteString("syntax = \"proto3\";\n\npackage " + Package + ";\n\n")
+	if dependency != "" {
+		text.WriteString("import " + strconv.Quote(dependency) + ";\n\n")
+	}
 	for _, m := range file.MessageType {
 		text.WriteString("message " + m.GetName() + " {\n")
 		for _, r := range m.ReservedRange {
@@ -421,5 +528,141 @@ func Contract() (string, error) {
 		}
 		text.WriteString("}\n\n")
 	}
-	return text.String(), nil
+	return text.String()
+}
+
+// TaskContract describes the exact task payloads, including containers
+// returned by ownership, listing and report. The extension imports common
+// message types. Old peers cannot send these calls under a legacy name.
+func TaskContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.Project](), reflect.TypeFor[domain.GrantRequest](),
+		reflect.TypeFor[domain.TaskRequest](), reflect.TypeFor[domain.TaskChange](),
+		reflect.TypeFor[domain.ListQuery](), reflect.TypeFor[domain.Page[domain.Task]](),
+		reflect.TypeFor[domain.ReportOutcome](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_Project": true, "Go_GrantRequest": true, "List_Go_Project": true,
+		"Go_ProviderCatalogBinding": true, "Go_ReportOutcome": true, "Go_ListQuery": true,
+		"Go_TaskRequest": true, "Go_TaskChange": true, "Go_TaskCoordination": true,
+		"Go_Task": true, "List_Go_Task": true, "Page_Go_Task": true,
+	}
+	return operationContract(file, names, "Policy_"), nil
+}
+
+// CatalogContract describes the provider-catalog and preference payloads
+// carrying saved Codex suggestions and explicit Founder catalog bindings.
+// The extension imports common message types from the frozen base contract.
+func CatalogContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.ProviderCatalogRequest](),
+		reflect.TypeFor[domain.ComputerModelOptions](),
+		reflect.TypeFor[domain.AgentModelOptions](),
+		reflect.TypeFor[domain.AgentPreferencesRequest](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_ProviderCatalogBinding":     true,
+		"Go_ProviderModelCatalog":       true,
+		"List_Go_ProviderModelCatalog":  true,
+		"Go_ProviderCatalogObservation": true,
+		"Go_ProviderCatalogRequest":     true,
+		"Go_ComputerModelOptions":       true,
+		"List_Go_ComputerModelOptions":  true,
+		"Go_AgentModelOptions":          true,
+		"Go_AgentPreferencesRequest":    true,
+	}
+	return operationContract(file, names, "Catalog_"), nil
+}
+
+var handoffMessages = map[string]bool{
+	"Go_ResponsibilityHandoff": true, "Go_ResponsibilityHandoffRequest": true,
+	"Go_ResponsibilityHandoffItem": true, "List_Go_ResponsibilityHandoffItem": true,
+	"Go_ResponsibilityHandoffTask": true, "List_Go_ResponsibilityHandoffTask": true,
+}
+
+// ResponsibilityContract binds the tool names and ownership handoffs.
+// Every operation returns the definition, either directly or in a page.
+func ResponsibilityContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.ResponsibilityRequest](),
+		reflect.TypeFor[domain.Page[domain.Responsibility]](),
+	})
+	if err != nil {
+		return "", err
+	}
+	names := map[string]bool{
+		"Go_Responsibility":        true,
+		"Go_ResponsibilityRequest": true,
+		"List_Go_Responsibility":   true,
+		"Page_Go_Responsibility":   true,
+	}
+	for name := range handoffMessages {
+		names[name] = true
+	}
+	return operationContract(file, names, "Tools_"), nil
+}
+
+// Rename the operation-specific messages and their references together.
+// Everything else comes from the frozen base contract via import.
+func operationContract(file *descriptorpb.FileDescriptorProto, names map[string]bool, prefix string) string {
+	file.MessageType = slices.DeleteFunc(file.MessageType, func(m *descriptorpb.DescriptorProto) bool { return !names[m.GetName()] })
+	for _, m := range file.MessageType {
+		m.Name = proto.String(prefix + m.GetName())
+		for _, f := range m.Field {
+			name := strings.TrimPrefix(f.GetTypeName(), "."+Package+".")
+			if names[name] {
+				f.TypeName = proto.String("." + Package + "." + prefix + name)
+			}
+		}
+	}
+	return strings.TrimSuffix(renderContract(file, "internal/message/payload.proto"), "\n")
+}
+
+// EvolutionContract freezes the small bootstrap independently of ordinary
+// task, catalog, and rollout descriptors.
+func EvolutionContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.ProtocolManifest](), reflect.TypeFor[domain.ProtocolNotice](), reflect.TypeFor[domain.ProtocolAck](), reflect.TypeFor[domain.Settlement](), reflect.TypeFor[domain.VersionHistory](), reflect.TypeFor[domain.VersionEntry](),
+	})
+	if err != nil {
+		return "", err
+	}
+	return operationContract(file, map[string]bool{
+		"Go_ProtocolManifest": true, "Go_ProtocolNotice": true, "Go_ProtocolAck": true, "Go_Settlement": true, "Go_VersionHistory": true, "Go_VersionEntry": true,
+		"List_Go_ProtocolNotice": true, "List_Go_VersionEntry": true,
+	}, "Evolution_"), nil
+}
+
+// RecoveryContract is negotiated independently of the heartbeat and base.
+func RecoveryContract() (string, error) {
+	file, err := contractFile([]reflect.Type{
+		reflect.TypeFor[domain.OperationRecoverySnapshot](), reflect.TypeFor[domain.OperationRecoveryReport](),
+		reflect.TypeFor[domain.OperationRecheck](), reflect.TypeFor[domain.OperationRecheckReceipt](),
+	})
+	if err != nil {
+		return "", err
+	}
+	return operationContract(file, map[string]bool{
+		"Go_OperationRecovery": true, "List_Go_OperationRecovery": true,
+		"Go_OperationRecoverySnapshot": true, "Go_OperationRecoveryReport": true,
+		"Go_OperationRecheck": true, "Go_OperationRecheckReceipt": true,
+	}, "Recovery_"), nil
+}
+
+// HistoryContract keeps the paged read separate from the frozen bootstrap.
+// The entry projection is pinned alongside the page for independent evolution.
+func HistoryContract() (string, error) {
+	file, err := contractFile([]reflect.Type{reflect.TypeFor[domain.HistoryPage]()})
+	if err != nil {
+		return "", err
+	}
+	return operationContract(file, map[string]bool{
+		"Go_HistoryPage": true, "Go_VersionEntry": true, "List_Go_VersionEntry": true,
+	}, "History_"), nil
 }

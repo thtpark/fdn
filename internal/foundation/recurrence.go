@@ -374,9 +374,8 @@ OR (json_extract(data,'$.purpose')='sharing' AND COALESCE(json_extract(data,'$.i
 	if parent.Recurrence.RequirePriorTerminal {
 		var nonTerminalID string
 		err := q.QueryRowContext(ctx, `SELECT id FROM tasks WHERE project_id = ? AND archived = 0
-AND json_extract(data, '$.parent_id') = ?
-AND status NOT IN (?, ?, ?) ORDER BY id LIMIT 1`,
-			parent.ProjectID, parent.ID, domain.Done, domain.WontDo, domain.CancelledStatus).Scan(&nonTerminalID)
+AND json_extract(data, '$.parent_id') = ? AND status NOT IN ('done','wont-do','cancelled')
+ORDER BY id LIMIT 1`, parent.ProjectID, parent.ID).Scan(&nonTerminalID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return status, err
 		}
@@ -397,6 +396,15 @@ AND status NOT IN (?, ?, ?) ORDER BY id LIMIT 1`,
 		return status, nil
 	}
 
+	// Older templates may have recorded clarity before comment questions
+	// were checked. Inspect only a due, otherwise eligible parent's own thread.
+	if open, err := hasOpenQuestions(ctx, q, parent); err != nil {
+		return status, err
+	} else if open {
+		status.BlockedCode = "waiting"
+		status.BlockedReason = "the recurring task has unanswered questions in its discussion"
+		return status, nil
+	}
 	status.Eligible = true
 	return status, nil
 }
@@ -580,6 +588,7 @@ func (s *Store) GenerateTaskOccurrence(ctx context.Context, actor, parentID stri
 			WorkspaceRef:        parent.WorkspaceRef,
 			ParentID:            parent.ID,
 			Repetitive:          false,
+			SkipVerification:    new(parent.SkipsVerification()),
 			SpecGeneration:      1,
 			CreatedBy:           a.ID,
 			CreatedAt:           now,

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/upgrade"
@@ -103,6 +104,9 @@ func (s *Store) RequestUpgradePreflight(ctx context.Context, actor string, reque
 		if !founder.Founder {
 			return result, domain.Fail(domain.Denied, "only authenticated Founder may request native upgrade preflight")
 		}
+		if strings.HasPrefix(request.OperationID, upgrade.RolloutVerifyPrefix) {
+			return result, domain.Fail(domain.Invalid, "final verification belongs to a server-managed rollout")
+		}
 		if err := upgrade.ValidatePreflight(request); err != nil {
 			return result, err
 		}
@@ -110,32 +114,43 @@ func (s *Store) RequestUpgradePreflight(ctx context.Context, actor string, reque
 		if certificate, ok := ctx.Value(identityFenceKey{}).(domain.CertificateIdentity); ok {
 			bindingID = certificate.BindingID()
 		}
-		identity, err := get[domain.AgentIdentity](ctx, tx, "agent_identities", bindingID)
-		if err != nil {
-			return result, err
-		}
-		if identity.AgentID != founder.ID || identity.State != "active" || identity.Generation <= 0 {
-			return result, domain.Fail(domain.Denied, "native preflight requires a current Founder key generation")
-		}
-		targetGeneration, err := s.preflightTarget(ctx, tx, request)
-		if err != nil {
-			return result, err
-		}
+		return s.queueUpgradePreflight(ctx, tx, founder, bindingID, request, s.timestamp(), false)
+	})
+}
+
+func (s *Store) queueUpgradePreflight(ctx context.Context, tx *sql.Tx, founder domain.Agent, bindingID string, request domain.UpgradePreflightRequest, now int64, automaticProof bool) (domain.UpgradePreflight, error) {
+	var result domain.UpgradePreflight
+	identity, err := get[domain.AgentIdentity](ctx, tx, "agent_identities", bindingID)
+	if err != nil {
+		return result, err
+	}
+	if identity.AgentID != founder.ID || identity.State != "active" || identity.Generation <= 0 {
+		return result, domain.Fail(domain.Denied, "native preflight requires a current Founder key generation")
+	}
+	targetGeneration, err := s.preflightTarget(ctx, tx, request)
+	if err != nil {
+		return result, err
+	}
+	// Only an automatically approved installation has a dedicated proof slot.
+	// All explicit and legacy requests retain the original shared budget.
+	prefix := "preflight"
+	if automaticProof && strings.HasPrefix(request.OperationID, upgrade.RolloutVerifyPrefix) {
+		prefix = "preflight_auto"
+	} else {
 		var pending int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM settings WHERE key LIKE 'upgrade-preflight:%'
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM settings WHERE key GLOB 'upgrade-preflight:*' AND key NOT GLOB 'upgrade-preflight:preflight_auto_*'
 AND json_extract(value,'$.founder_id')=? AND json_extract(value,'$.state')='queued'
-AND json_extract(value,'$.expires_at')>?`, founder.ID, s.timestamp()).Scan(&pending); err != nil {
+AND json_extract(value,'$.expires_at')>?`, founder.ID, now).Scan(&pending); err != nil {
 			return result, err
 		}
 		if pending >= 32 {
 			return result, domain.Fail(domain.Prerequisite, "Founder already has 32 pending native preflight requests")
 		}
-		now := s.timestamp()
-		result = domain.UpgradePreflight{ID: domain.NewID("preflight"), Request: request, FounderID: founder.ID,
-			FounderBindingID: bindingID, FounderGeneration: identity.Generation, TargetGeneration: targetGeneration, State: "queued", Revision: 1,
-			CreatedAt: now, ExpiresAt: now + domain.UpgradePreflightTTL}
-		return result, saveUpgradePreflight(ctx, tx, result)
-	})
+	}
+	result = domain.UpgradePreflight{ID: domain.NewID(prefix), Request: request, FounderID: founder.ID,
+		FounderBindingID: bindingID, FounderGeneration: identity.Generation, TargetGeneration: targetGeneration, State: "queued", Revision: 1,
+		CreatedAt: now, ExpiresAt: now + domain.UpgradePreflightTTL}
+	return result, saveUpgradePreflight(ctx, tx, result)
 }
 
 func (s *Store) UpgradePreflight(ctx context.Context, actor, id string) (domain.UpgradePreflight, error) {
@@ -189,7 +204,7 @@ func (s *Store) nativeUpgradePreflights(ctx context.Context, target, role string
 		return nil, err
 	}
 	defer tx.Close()
-	rows, err := tx.QueryContext(ctx, `SELECT value FROM settings WHERE key LIKE 'upgrade-preflight:%'
+	rows, err := tx.QueryContext(ctx, `SELECT value FROM settings WHERE key GLOB 'upgrade-preflight:*'
 AND json_extract(value,'$.request.target_id')=? AND json_extract(value,'$.request.role')=?
 AND json_extract(value,'$.state')='queued' ORDER BY key LIMIT 32`, target, role)
 	if err != nil {
@@ -222,11 +237,19 @@ AND json_extract(value,'$.state')='queued' ORDER BY key LIMIT 32`, target, role)
 }
 
 func (s *Store) ReportUpgradePreflight(ctx context.Context, actor string, request domain.UpgradePreflightReport) (domain.UpgradePreflight, error) {
+	return s.ReportUpgradePreflightWithSigner(ctx, actor, request, nil)
+}
+
+func (s *Store) ReportUpgradePreflightWithSigner(ctx context.Context, actor string, request domain.UpgradePreflightReport, sign func(domain.UpgradePermit) (string, error)) (domain.UpgradePreflight, error) {
 	return mutate(ctx, s, actor, "upgrade.preflight-result:"+request.ID, request.Command, request, func(tx *sql.Tx, target domain.Agent) (domain.UpgradePreflight, error) {
 		if certificate, ok := ctx.Value(identityFenceKey{}).(domain.CertificateIdentity); ok && certificate.DeviceID != "" {
 			return domain.UpgradePreflight{}, domain.Fail(domain.Denied, "additional Founder devices cannot report another computer's native preflight")
 		}
-		return s.reportUpgradePreflight(ctx, tx, target.ID, "agent", request)
+		record, err := s.reportUpgradePreflight(ctx, tx, target.ID, "agent", request)
+		if err != nil {
+			return record, err
+		}
+		return record, s.admitRolloutStep(ctx, tx, record, sign)
 	})
 }
 
@@ -273,5 +296,11 @@ func (s *Store) reportUpgradePreflight(ctx context.Context, tx *sql.Tx, target, 
 	}
 	record.Result, record.CompletedAt = &reply, s.timestamp()
 	record.Revision++
-	return record, saveUpgradePreflight(ctx, tx, record)
+	if err := saveUpgradePreflight(ctx, tx, record); err != nil {
+		return record, err
+	}
+	if strings.HasPrefix(record.Request.OperationID, upgrade.RolloutVerifyPrefix) {
+		return record, s.finishRolloutVerification(ctx, tx, record)
+	}
+	return record, nil
 }

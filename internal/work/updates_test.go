@@ -217,6 +217,8 @@ func (f *pushFixture) RoundTrip(request *http.Request) (*http.Response, error) {
 			return f.response(domain.Page[domain.Task]{Items: []domain.Task{}}, nil)
 		case "/v1/agent-operations":
 			return f.response(domain.Page[domain.AgentOperation]{Items: []domain.AgentOperation{}}, nil)
+		case "/v1/responsibilities":
+			return f.response(domain.Page[domain.Responsibility]{Items: []domain.Responsibility{}}, nil)
 		case "/v1/attention":
 			return f.response(domain.Page[domain.Attention]{Items: []domain.Attention{}}, nil)
 		case "/v1/messages":
@@ -414,6 +416,11 @@ func TestUpdateRoutingSeparatesControlAndSessionDiscovery(t *testing.T) {
 		{"agent-mode", "agent_push", updateWork | updateMode | updateSessions},
 		{"agent-mode", "agent_other", updateWork | updateSessions},
 		{"message", "message_one", updateWork | updateAuthentication},
+		{"message", "message_health_malformed", updateWork | updateAuthentication},
+		{"message", "message_supervision_malformed", updateWork | updateAuthentication},
+		{"message", domain.HealthMessageID("incident_a", "active", "agent_push"), 0},
+		{"message", domain.HealthMessageID("incident_a", "resolved", "agent_push"), 0},
+		{"message", domain.SupervisionMessageID("incident_a", "agent_push"), updateWork},
 		{"session", "session_one", updateWork | updateSessions},
 		{"assistance", "grant_one", updateWork | updateSessions},
 		{"project", "project_one", updateWork | updateSessions},

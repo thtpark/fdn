@@ -29,6 +29,7 @@ type operationRequest struct {
 	ContentLength    int64
 	TransferEncoding []string
 	target           string
+	fieldLimits      message.FieldLimits
 }
 
 func (r *operationRequest) Context() context.Context { return r.ctx }
@@ -50,10 +51,12 @@ type messageOperation struct {
 	pattern      string
 	encode       func(any) ([]byte, error)
 	resultJSON   func([]byte) (json.RawMessage, error)
-	fromJSON     func(json.RawMessage) ([]byte, error)
+	fromJSON     func(json.RawMessage, message.FieldLimits) ([]byte, error)
 	handle       func(*operationRequest, domain.Agent, []byte) ([]byte, error)
 	inputType    reflect.Type
 	queryAllowed map[string]bool
+	fieldLimits  message.FieldLimits
+	inboundOnly  bool
 	calls        atomic.Uint64
 }
 
@@ -71,13 +74,36 @@ func operationName(pattern string) string {
 	path = strings.TrimPrefix(path, "/v1/")
 	path = strings.TrimPrefix(path, "/")
 	path = strings.ReplaceAll(path, "{id}", "by_id")
-	return prefix + strings.ReplaceAll(path, "/", ".")
+	name := prefix + strings.ReplaceAll(path, "/", ".")
+	// Extensions have their own versioned operations. A peer with a different
+	// extension rejects the operation before parsing its payload.
+	switch pattern {
+	case "GET /v1/agents/{id}/recovery", "POST /v1/agents/{id}/recovery", "POST /v1/agents/{id}/recheck":
+		return name + ".v1"
+	case "GET /v1/projects", "GET /v1/projects/{id}", "POST /v1/projects", "POST /v1/projects/{id}/change",
+		"POST /v1/project-creation-grants", "POST /v1/projects/{id}/delegates",
+		"GET /v1/ownership", "GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/tasks", "POST /v1/tasks/{id}/change", "POST /v1/tasks/{id}/report":
+		return name + "." + message.TaskSchemaSHA256()
+	case "GET /v1/agents/{id}/model-options", "POST /v1/agents/{id}/model-options", "POST /v1/agents/{id}/preferences":
+		return name + "." + message.CatalogSchemaSHA256()
+	case "GET /v1/responsibilities", "GET /v1/responsibilities/{id}", "POST /v1/responsibilities", "POST /v1/responsibilities/{id}/report":
+		return name + "." + message.ResponsibilitySchemaSHA256()
+	case "POST /v1/upgrades/rollouts", "GET /v1/upgrades/rollouts/{id}", "POST /v1/upgrades/rollouts/{id}/recover":
+		return name + "." + message.RolloutSchemaSHA256()
+	}
+	return name
 }
 
 func operationQueries(pattern string) map[string]bool {
 	allowed := map[string]bool{}
 	var names []string
 	switch pattern {
+	case "GET /v1/version-history":
+		names = []string{"from", "to", "limit", "cursor", "view", "search"}
+	case "GET /v1/history":
+		names = []string{"from", "to"}
+	case "GET /v1/protocol":
+		names = []string{"profile"}
 	case "GET /v1/files":
 		names = []string{"cursor", "limit", "include_deleted"}
 	case "GET /v1/files/{id}/chunks":
@@ -96,12 +122,16 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"project"}
 	case "GET /v1/software-releases":
 		names = []string{"product", "cursor", "limit"}
+	case "GET /v1/responsibilities":
+		names = []string{"project", "owner", "cursor", "limit"}
 	case "GET /v1/notes":
 		names = []string{"scope", "target"}
 	case "GET /v1/note-context":
 		names = []string{"project"}
+	case "GET /v1/announcements/audience":
+		names = []string{"scope", "project"}
 	case "GET /v1/tasks":
-		names = []string{"project", "assignee", "status", "include_archived", "limit", "cursor"}
+		names = []string{"project", "assignee", "owner", "depends_on", "status", "include_archived", "limit", "cursor"}
 	case "GET /v1/task-summary":
 		names = []string{"project", "assignee", "include_archived"}
 	case "GET /v1/events":
@@ -120,7 +150,9 @@ func operationQueries(pattern string) map[string]bool {
 		names = []string{"cursor", "limit", "folder", "state", "peer"}
 	case "GET /v1/messages/{id}/thread-page":
 		names = []string{"cursor", "limit"}
-	case "GET /v1/attention", "GET /v1/tasks/{id}/entries", "GET /v1/tasks/{id}/occurrences", "GET /v1/agent-operations":
+	case "GET /v1/tasks/{id}/entries":
+		names = []string{"cursor", "limit", "compact"}
+	case "GET /v1/attention", "GET /v1/tasks/{id}/occurrences", "GET /v1/agent-operations":
 		names = []string{"cursor", "limit"}
 	case "GET /v1/usage":
 		names = []string{"start", "end", "agent", "cursor", "limit"}
@@ -170,12 +202,12 @@ func operationResultJSON[R any](data []byte) (json.RawMessage, error) {
 	return json.Marshal(result)
 }
 
-func operationResultFromJSON[R any](data json.RawMessage) ([]byte, error) {
+func operationResultFromJSON[R any](data json.RawMessage, limits message.FieldLimits) ([]byte, error) {
 	var result R
 	if err := json.Unmarshal(data, &result); err != nil {
 		return nil, err
 	}
-	return message.MarshalPayload(result)
+	return limits.MarshalPayload(result)
 }
 
 func registerQuery[R any](s *Server, pattern string, call func(*operationRequest, domain.Agent) (R, error)) {
@@ -195,7 +227,7 @@ func registerQuery[R any](s *Server, pattern string, call func(*operationRequest
 		if err != nil {
 			return nil, err
 		}
-		return message.MarshalPayload(result)
+		return r.fieldLimits.MarshalPayload(result)
 	}
 	s.addMessageOperation(spec)
 }
@@ -210,19 +242,25 @@ func registerCommand[Q any, R any](s *Server, pattern string, call func(*operati
 			return nil, domain.Fail(domain.Invalid, "command exceeds its input limit")
 		}
 		var input Q
-		if err := message.UnmarshalPayload(data, &input); err != nil {
+		if err := r.fieldLimits.UnmarshalPayload(data, &input); err != nil {
 			return nil, err
 		}
 		result, err := call(r, actor, input)
 		if err != nil {
 			return nil, err
 		}
-		return message.MarshalPayload(result)
+		return r.fieldLimits.MarshalPayload(result)
 	}
 	s.addMessageOperation(spec)
 }
 
 func (s *Server) addMessageOperation(spec *messageOperation) {
+	s.storeMessageOperation(spec)
+	registerLegacyTaskOperations(s, spec)
+	registerCompatibilityOperations(s, spec)
+}
+
+func (s *Server) storeMessageOperation(spec *messageOperation) {
 	if s.operations == nil {
 		s.operations = map[string]*messageOperation{}
 	}
@@ -236,6 +274,7 @@ func messageCatalog() map[string]*messageOperation {
 	catalogOnce.Do(func() {
 		s := &Server{mux: http.NewServeMux()}
 		s.routes()
+		s.responsibilityRoutes()
 		s.publicationRoutes()
 		s.deliveryRoutes()
 		s.identityRoutes()
@@ -273,7 +312,7 @@ func resolveOperation(method, path string) (*messageOperation, message.Request, 
 		return nil, message.Request{}, domain.Fail(domain.Invalid, "malformed query arguments")
 	}
 	for _, spec := range messageCatalog() {
-		if spec.method != method {
+		if spec.method != method || spec.inboundOnly {
 			continue
 		}
 		_, pattern, _ := strings.Cut(spec.pattern, " ")
@@ -312,6 +351,9 @@ func validateMessageRequest(request message.Request, spec *messageOperation) (*o
 		return nil, domain.Fail(domain.Invalid, "invalid operation target")
 	}
 	_, pattern, _ := strings.Cut(spec.pattern, " ")
+	if pattern == "/v1/upgrades/current/{id}" && !domain.ValidUpgradePlatform(request.Target) {
+		return nil, domain.Fail(domain.Invalid, "unsupported worker platform")
+	}
 	if strings.Contains(pattern, "{id}") != (request.Target != "") {
 		return nil, domain.Fail(domain.Invalid, "operation target does not match its contract")
 	}
@@ -322,7 +364,7 @@ func validateMessageRequest(request message.Request, spec *messageOperation) (*o
 		}
 		query.Set(name, value)
 	}
-	return &operationRequest{URL: &url.URL{RawQuery: query.Encode()}, target: request.Target}, nil
+	return &operationRequest{URL: &url.URL{RawQuery: query.Encode()}, target: request.Target, fieldLimits: spec.fieldLimits}, nil
 }
 
 func (s *Server) callMessage(ctx context.Context, actor domain.Agent, request message.Request) ([]byte, error) {
@@ -333,6 +375,11 @@ func (s *Server) callMessage(ctx context.Context, actor domain.Agent, request me
 	r, err := validateMessageRequest(request, spec)
 	if err != nil {
 		return nil, err
+	}
+	if base := message.LegacyBase(ctx); base != 0 {
+		if err := restrictLegacyBase(r, base, request.Operation); err != nil {
+			return nil, err
+		}
 	}
 	r.ctx, r.ContentLength = ctx, int64(len(request.Payload))
 	spec.calls.Add(1)
@@ -378,7 +425,7 @@ func (s *Server) ServeTrustedMessages(ctx context.Context, conn net.Conn, actorI
 	}
 	relays := newRelayPeer(s, ctx, actor)
 	defer relays.close()
-	session, err := message.NewSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
+	session, err := message.AcceptSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
 		if strings.HasPrefix(request.Operation, "relay.") {
 			return relays.call(call, request)
 		}
@@ -430,7 +477,7 @@ func (s *Server) ServeMessageConnection(ctx context.Context, conn net.Conn, purp
 	defer cancel()
 	relays := s.newOwnerBoundRelayPeer(ctx, foundation.WithIdentityFence(owner, identity), actor, identity)
 	defer relays.close()
-	session, err := message.NewSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
+	session, err := message.AcceptSession(ctx, conn, func(call context.Context, request message.Request) ([]byte, error) {
 		if strings.HasPrefix(request.Operation, "relay.") {
 			return relays.call(call, request)
 		}
@@ -786,5 +833,5 @@ func EncodeMessageResult(request message.Request, result json.RawMessage) ([]byt
 	if !ok {
 		return nil, domain.Fail(domain.NotFound, "unknown message operation")
 	}
-	return spec.fromJSON(result)
+	return spec.fromJSON(result, spec.fieldLimits)
 }

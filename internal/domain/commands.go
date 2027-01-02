@@ -47,11 +47,15 @@ type ProjectChange struct {
 
 type GrantRequest struct {
 	Command
-	AgentID string `json:"agent_id"`
-	Revoke  bool   `json:"revoke"`
+	AgentID          string `json:"agent_id"`
+	Revoke           bool   `json:"revoke"`
+	VerificationOnly bool   `json:"verification_only,omitempty"`
 }
 
 type TaskRequest struct {
+	ManagementEvidence []string `json:"management_evidence,omitempty"`
+	ManagementKey      string   `json:"management_key,omitempty"`
+	ManagementSubject  string   `json:"management_subject,omitempty"`
 	Command
 	Source                *TaskSource     `json:"source,omitempty"`
 	AttachmentIDs         []string        `json:"attachment_ids,omitempty"`
@@ -67,8 +71,11 @@ type TaskRequest struct {
 	ParentID              string          `json:"parent_id,omitempty"`
 	RelatedTaskID         string          `json:"related_task_id,omitempty"`
 	Repetitive            bool            `json:"repetitive"`
+	SkipVerification      *bool           `json:"skip_verification,omitempty"`
 	Priority              int             `json:"priority"`
 	Importance            int             `json:"importance"`
+
+	Coordination *TaskCoordination `json:"coordination,omitempty"`
 }
 
 type TaskChange struct {
@@ -93,9 +100,12 @@ type TaskChange struct {
 	Catalog               *ProviderCatalogBinding `json:"catalog,omitempty"`
 	WorkspaceRef          string                  `json:"workspace_ref,omitempty"`
 	Policy                *ApprovalPolicy         `json:"policy,omitempty"`
+	SkipVerification      *bool                   `json:"skip_verification,omitempty"`
 	RetryPolicy           *RetryPolicy            `json:"retry_policy,omitempty"`
 	SpecGeneration        int64                   `json:"spec_generation,omitempty"`
 	ResultGeneration      int64                   `json:"result_generation,omitempty"`
+	ProjectEpoch          int64                   `json:"project_epoch,omitempty"`
+	EffectsInspected      bool                    `json:"external_effects_inspected,omitempty"`
 	Decision              string                  `json:"decision,omitempty"`
 	RunID                 string                  `json:"run_id,omitempty"`
 	Attempt               int                     `json:"attempt,omitempty"`
@@ -103,6 +113,8 @@ type TaskChange struct {
 	AnswerIDs             []string                `json:"answer_ids,omitempty"`
 	Waiting               *Waiting                `json:"waiting,omitempty"`
 	StoppedAcknowledged   bool                    `json:"stopped_acknowledged,omitempty"`
+
+	Coordination *TaskCoordination `json:"coordination,omitempty"`
 }
 
 type EntryRequest struct {
@@ -111,6 +123,7 @@ type EntryRequest struct {
 	Kind          string    `json:"kind"`
 	Body          string    `json:"body"`
 	ParentID      string    `json:"parent_id,omitempty"`
+	Informational bool      `json:"informational,omitempty"`
 }
 
 type AttentionRequest struct {

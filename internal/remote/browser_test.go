@@ -213,6 +213,7 @@ type browserFixture struct {
 	denyRelay  int
 	waitRelay  bool
 	readFault  *domain.Fault
+	onAccess   func(context.Context) *domain.Fault
 	reads      atomic.Int32
 	dials      atomic.Int32
 	connected  chan *websocket.Conn
@@ -238,9 +239,13 @@ func browserNewFixture(t *testing.T, edit func(*browserFixture)) *browserFixture
 			f.reads.Add(1)
 			w.Header().Set("X-Fdn-API-Version", strconv.Itoa(domain.APIVersion))
 			w.Header().Set("Content-Type", "application/json")
-			if f.readFault != nil {
-				w.WriteHeader(domain.HTTPStatus(f.readFault))
-				_ = json.NewEncoder(w).Encode(api.Envelope{Error: f.readFault})
+			fault := f.readFault
+			if fault == nil && r.URL.Path == "/v1/sessions/session-browser/access" && f.onAccess != nil {
+				fault = f.onAccess(r.Context())
+			}
+			if fault != nil {
+				w.WriteHeader(domain.HTTPStatus(fault))
+				_ = json.NewEncoder(w).Encode(api.Envelope{Error: fault})
 				return
 			}
 			mu.Lock()
@@ -977,6 +982,219 @@ func TestBrowserPermanentFounderSharingUsesSessionCookieAndRejectsDelegateZeroEx
 		t.Fatalf("permanent Founder sharing did not exit cleanly on cancel: %v", err)
 	}
 	browserAssertListenerClosed(t, r.bootstrap.Host)
+}
+
+type browserRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f browserRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestBrowserSharingCancellationExpiryAndRevocation(t *testing.T) {
+	bootstrapPermanent := func(t *testing.T, r *browserRun) {
+		t.Helper()
+		response, err := r.http.Get(r.bootstrap.String())
+		browserMust(t, err)
+		response.Body.Close()
+		if response.StatusCode != http.StatusSeeOther || !strings.HasPrefix(response.Header.Get("Location"), "/viewer/") {
+			t.Fatal("permanent sharing bootstrap did not redirect")
+		}
+		r.prefix = response.Header.Get("Location")
+		cookies := response.Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("unexpected permanent sharing cookies: %+v", cookies)
+		}
+		r.cookie = cookies[0]
+	}
+
+	t.Run("cancel-permanent", func(t *testing.T) {
+		f := browserNewFixture(t, func(f *browserFixture) {
+			f.session.Purpose, f.session.ExpiresAt, f.session.ServerObservedAt = "sharing", 0, time.Now().Unix()
+		})
+		var accessAttempts atomic.Int32
+		baseTransport := f.client.HTTP.Transport
+		f.client.HTTP.Transport = browserRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/v1/sessions/session-browser/access" {
+				accessAttempts.Add(1)
+			}
+			return baseTransport.RoundTrip(req)
+		})
+		r := browserStart(t, f)
+		bootstrapPermanent(t, r)
+		socket := r.connect(t)
+		r.cancel()
+		if err := r.wait(t); !errors.Is(err, context.Canceled) {
+			t.Fatalf("permanent Founder sharing did not propagate cancellation: %v", err)
+		}
+		if got := accessAttempts.Load(); got != 0 {
+			t.Fatalf("cancelled sharing attachment still issued %d post-cancel access checks", got)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if _, _, err := socket.Read(ctx); err == nil {
+			t.Fatal("cancelled sharing attachment left the browser socket alive")
+		}
+		select {
+		case <-f.relayEnded:
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancelled sharing attachment retained an authenticated relay")
+		}
+		browserAssertListenerClosed(t, r.bootstrap.Host)
+	})
+
+	t.Run("expire-delegate", func(t *testing.T) {
+		f := browserNewFixture(t, func(f *browserFixture) {
+			now := time.Now().Unix()
+			f.session.Purpose, f.session.GrantID, f.session.ServerObservedAt, f.session.ExpiresAt = "sharing", "assistance_delegate", now, now+2
+		})
+		var accessAttempts atomic.Int32
+		baseTransport := f.client.HTTP.Transport
+		f.client.HTTP.Transport = browserRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/v1/sessions/session-browser/access" {
+				accessAttempts.Add(1)
+			}
+			return baseTransport.RoundTrip(req)
+		})
+		r := browserStart(t, f)
+		r.authorize(t)
+		socket := r.connect(t)
+		if err := r.wait(t); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expired delegate sharing attachment did not propagate deadline: %v", err)
+		}
+		if got := accessAttempts.Load(); got != 0 {
+			t.Fatalf("expired sharing attachment still issued %d post-expiry access checks", got)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if _, _, err := socket.Read(ctx); err == nil {
+			t.Fatal("expired sharing attachment left the browser socket alive")
+		}
+		select {
+		case <-f.relayEnded:
+		case <-time.After(3 * time.Second):
+			t.Fatal("expired sharing attachment retained an authenticated relay")
+		}
+		browserAssertListenerClosed(t, r.bootstrap.Host)
+	})
+
+	t.Run("cancel-inflight-access", func(t *testing.T) {
+		accessStarted := make(chan struct{}, 1)
+		f := browserNewFixture(t, func(f *browserFixture) {
+			f.session.Purpose, f.session.ExpiresAt, f.session.ServerObservedAt = "sharing", 0, time.Now().Unix()
+			f.onAccess = func(ctx context.Context) *domain.Fault {
+				select {
+				case accessStarted <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return nil
+			}
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		a := &browserAttachment{
+			ctx: ctx, client: f.client, sessionID: "session-browser",
+			sharing: true, permanent: true,
+			done: make(chan error, 1), activity: make(chan struct{}, 1),
+		}
+		srv := httptest.NewServer(http.HandlerFunc(a.relay))
+		defer srv.Close()
+		defer cancel()
+
+		dialCtx, dialCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer dialCancel()
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+		socket, resp, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+			Subprotocols: []string{"binary"}, CompressionMode: websocket.CompressionDisabled,
+		})
+		if resp != nil && resp.Body != nil {
+			resp.Body.Close()
+		}
+		browserMust(t, err)
+		defer socket.CloseNow()
+		kind, greeting, err := socket.Read(dialCtx)
+		if err != nil || kind != websocket.MessageBinary || string(greeting) != "RFB 003.008\n" {
+			t.Fatalf("sharing relay did not deliver RFB greeting: %v", err)
+		}
+		browserMust(t, socket.Close(websocket.StatusNormalClosure, "viewer disconnect"))
+		select {
+		case <-accessStarted:
+		case <-time.After(3 * time.Second):
+			t.Fatal("sharing disconnect did not check current session access")
+		}
+		cancel()
+		a.mu.Lock()
+		viewerDone := a.viewerDone
+		a.mu.Unlock()
+		if viewerDone == nil {
+			t.Fatal("relay did not register viewerDone")
+		}
+		select {
+		case <-viewerDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancelled in-flight sharing access check did not finish")
+		}
+		select {
+		case err := <-a.done:
+			t.Fatalf("cancelled in-flight access check queued an attachment error: %v", err)
+		default:
+		}
+		select {
+		case <-f.relayEnded:
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancelled sharing disconnect retained an authenticated relay")
+		}
+	})
+
+	t.Run("disconnect-reconnect-and-revocation", func(t *testing.T) {
+		var accessFault atomic.Pointer[domain.Fault]
+		f := browserNewFixture(t, func(f *browserFixture) {
+			f.session.Purpose, f.session.ExpiresAt, f.session.ServerObservedAt = "sharing", 0, time.Now().Unix()
+			f.onAccess = func(context.Context) *domain.Fault { return accessFault.Load() }
+		})
+		r := browserStart(t, f)
+		bootstrapPermanent(t, r)
+		first := r.connect(t)
+		browserMust(t, first.Close(websocket.StatusNormalClosure, "temporary viewer disconnect"))
+		select {
+		case <-f.relayEnded:
+		case <-time.After(3 * time.Second):
+			t.Fatal("first sharing viewer disconnect retained an authenticated relay")
+		}
+		var second *websocket.Conn
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			socket, resp, err := r.dial(t, true, r.base, "relay", "binary")
+			if resp != nil && resp.Body != nil {
+				resp.Body.Close()
+			}
+			if err == nil {
+				second = socket
+				break
+			}
+			if resp == nil || resp.StatusCode != http.StatusConflict || time.Now().After(deadline) {
+				t.Fatalf("active sharing session did not allow viewer reconnect: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		defer second.CloseNow()
+		readCtx, readCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer readCancel()
+		kind, greeting, err := second.Read(readCtx)
+		if err != nil || kind != websocket.MessageBinary || string(greeting) != "RFB 003.008\n" {
+			t.Fatalf("reconnected sharing viewer did not relay RFB greeting: %v", err)
+		}
+		accessFault.Store(domain.Fail(domain.Denied, "sharing access revoked"))
+		browserMust(t, second.Close(websocket.StatusNormalClosure, "disconnect after revocation"))
+		if err := r.wait(t); err == nil || domain.AsFault(err).Code != domain.Denied {
+			t.Fatalf("revoked sharing access check did not stop attachment with denied: %v", err)
+		}
+		select {
+		case <-f.relayEnded:
+		case <-time.After(3 * time.Second):
+			t.Fatal("revoked sharing viewer retained an authenticated relay")
+		}
+		browserAssertListenerClosed(t, r.bootstrap.Host)
+	})
 }
 
 func TestBrowserBoundsHTTPRequestsAndFailedHumanDiagnostics(t *testing.T) {

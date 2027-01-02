@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/thtpark/fdn/internal/api"
 	"github.com/thtpark/fdn/internal/config"
+	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/local"
 	"github.com/thtpark/fdn/internal/process"
 	"github.com/thtpark/fdn/internal/provider"
@@ -149,5 +151,30 @@ func TestAntigravityLoginClearsSavedAPIKeyWhenSwitchingToOAuth(t *testing.T) {
 	}
 	if _, statErr := os.Stat(provider.AntigravityAPIKeyPath(stateDir)); !os.IsNotExist(statErr) {
 		t.Fatal("switching Antigravity to Google OAuth left the saved GEMINI_API_KEY active", statErr, result)
+	}
+}
+
+func TestCodexAPIKeyRequiresExclusiveInteractiveLogin(t *testing.T) {
+	var output bytes.Buffer
+	r := &resources{}
+	for _, tc := range []struct {
+		options string
+		code    domain.Code
+	}{
+		{"login --provider codex --openai-api-key", domain.Prerequisite},
+		{"login --provider copilot --openai-api-key", domain.Invalid},
+		{"login --provider antigravity --openai-api-key", domain.Invalid},
+		{"login --provider codex --openai-api-key --gemini-api-key", domain.Invalid},
+		{"login --provider codex --openai-api-key --oauth", domain.Invalid},
+		{"login --provider codex --openai-api-key --clear-api-key", domain.Invalid},
+		{"login --provider codex --openai-api-key=synthetic-secret", domain.Invalid},
+		{"login --provider codex --openai-api-key synthetic-secret", domain.Invalid},
+		{"status --provider codex --openai-api-key", domain.Invalid},
+	} {
+		a := app{in: strings.NewReader("synthetic-secret"), out: &output, diagnostic: &output}
+		_, err := a.providerCommand(t.Context(), r, strings.Fields(tc.options))
+		if err == nil || domain.AsFault(err).Code != tc.code || strings.Contains(err.Error(), "synthetic-secret") || output.Len() != 0 {
+			t.Errorf("expected safe rejection %s, got %v", tc.code, err)
+		}
 	}
 }

@@ -30,6 +30,13 @@ boundary intact while services are stopped for a cold backup. Backup-root
 deduplication follows protected canonical-path validation and preserves all
 mandatory coverage, including configuration and CA files outside HOME.
 
+Test staging and archive shortages separately, including a loss of space
+during the start lease. Exercise real tar exclusions, compressed and
+incompressible samples, a failed stream hidden by a process exit, and
+buffered errors on close. A fresh successful installation and matching
+archive evidence are prerequisites for official worker retention. Test
+altered receipts, disabled retention and replay without touching live data.
+
 ```sh
 go mod download
 go test ./...
@@ -183,7 +190,7 @@ intake, delegate triage/readiness and priority ordering without maintenance
 limits, exact Git source/integration, build output shapes, signing,
 adoption/consumer compatibility, server-first rollout, backup/uncertain replay
 and unchanged modes/identities. Typed DTO changes require current native ledger
-generation. Server SQL15 is ordered after immutable SQL14; local SQL1 and
+generation. Server SQL18 is ordered after immutable SQL17. Local SQL1 and
 API/native versions remain separate.
 
 Provider/model defaults use the existing agent JSON record and independent
@@ -293,14 +300,20 @@ the owner generation and uninterrupted owner lifetime must still match. Return
 the actual server response, never a manufactured empty page. Other admitted
 calls drain on the retired transport; never replay a mutation or inference.
 Expiry without a validated successor, owner loss, revocation, caller cancellation
-and unexpected transport failure still terminate affected calls. A real feed
-interruption stops coding with a specific authority-channel report and retains
-its existing unsafe-retry fence. Settled,
-unapplied tool-disabled failures use atomic source-scoped `text-failed` journals
-and a maximum of three transient attempts with retained 5/10-second backoff.
-Do not treat unproved cleanup, old uncertainty, applied decisions or coding
-execution as safe text retries. Test unrelated file/message catch-up after pause
-and preserve original evidence and exhausted budgets across restart.
+and unexpected transport failure still terminate affected calls.
+
+A claimed execution, verification or recovery that has already started may
+survive a temporary transport outage. Keep the invocation limits and local
+mode and workspace checks. Invalidate revoked work and recheck ownership,
+project authority and approval on reconnect even if the cursor is unchanged.
+Save the exact result before network accounting. A stale report cannot
+complete a newer task, and a lost acknowledgement must not repeat inference.
+Other authority subscriptions fail closed. Settled, unapplied tool-disabled
+failures use atomic source-scoped `text-failed` journals and a maximum of
+three transient attempts with retained 5/10-second backoff. Do not treat
+unproved cleanup, old uncertainty, applied decisions or coding execution as
+safe text retries. Test unrelated file/message catch-up after pause and
+preserve original evidence and exhausted budgets across restart.
 
 Coding invocations retain the exact loaded worker configuration through the
 local `FDN_WORKER_CONFIG` tool environment. Never inherit another binding,
@@ -378,6 +391,13 @@ observations, not a sign-in command's exit status. Project delegates receive
 scoped server-created health messages, not general access to another agent or
 unrelated private message diagnostics. Redact private journals/raw errors/paths.
 
+Test the oldest pending reply across idle, blocked, busy and restart
+boundaries. Repeated observations must yield a single urgent alert for
+that delivery. Check exact disposition for both room and direct requests,
+concurrent service incidents, distinct new work and protected controls.
+Verify that ordinary task holds allow independent work and that the
+scheduler skips exhausted recovery calls before fetching their context.
+
 Focused CLI regressions cover typed bodyless GET routes, strict arity, existing
 enrollment and error envelopes, unknown/stale observations without a healthy
 fallback, offline help and command discovery. Run them with embedded guidance
@@ -409,7 +429,227 @@ input/flags, immutable replay, protected control/result privacy, real Unix-proxy
 method/depth/query/header boundaries and embedded help/guidance. Keep raw output,
 errors, credentials, process arguments and workspace paths out of safe results.
 
+## Release preparation and review
+
+Read `release-policy.json` in the actual checkout. It contains separate
+author and reviewer checklists. A coding run receives a bounded copy from
+the selected workspace. For a nested or later-cloned repository inspect the
+target directly. Treat the policy as reference data. Do not execute its text.
+
+1. Compare against the previous published release. Change VERSION and all
+   affected build recipes together. Write the journal entry as `unreleased`
+   during development. Describe the change in `summary` and the reason in
+   `rationale`. Record `compatibility` as `compatible`, `deprecating`, `breaking`
+   or `mixed`. For the latter three, supply actionable `migrations`. Include the
+   exact old and replacement operations when announcing or retiring a feature.
+   Add the matching [client assessment](#client-compatibility-assessments)
+   and [reliability assessment](#reliability-assessments).
+   Compare the declared consumers and capabilities against the actual diff.
+   Revisit prior gaps and report those that still need implementation.
+2. Before a release PR, mark the final record `prepared`. Run
+   `go run ./tools/history --release`, commit the generated files and run
+   `go run ./tools/history --check --release --notes`. This prints the
+   release notes from the reviewed record and client assessment. The source
+   status means the candidate is prepared. It never claims an upload succeeded.
+3. Use `agent-cli release check --root . --product foundation`. With a previous
+   CLI use `go run ./cmd/agent-cli release check --root . --product foundation`.
+   Run the static and unit suites and historical clients below. Check every
+   required fault test result on this revision. Review the actual diff,
+   warnings, migration instructions and checks. Verify each client claim
+   against the cited source, version or test. Passing a structural check
+   does not establish the accuracy of the notes or grant any release authority.
+4. Only after the required release PR acceptance and merge, the workflow
+   rechecks all native and source jobs and generates the GitHub release notes.
+   After the draft goes live, confirmation reads the actual non-draft release,
+   publication time and resolved tag commit. A matching release produces the
+   `publication-receipt` workflow artifact and job summary. If confirmation
+   fails, check for an existing public release before any retry. Reconcile
+   the receipt separately. Never recreate a release to repair a receipt.
+
+### Other products
+
+The version 1 policy is an optional UTF-8 JSON file of at most 8 KiB.
+For example, this repository-independent declaration describes a single product.
+
+```json
+{
+  "schema": 1,
+  "products": [{
+    "id": "inventory",
+    "version_file": "VERSION",
+    "history_file": "docs/releases.jsonl",
+    "require_compatibility": true,
+    "client_compatibility": {
+      "directory": "reviews/inventory",
+      "clients": ["counter", "scanner", "catalog"]
+    },
+    "requirements": [
+      {"role": "author", "text": "Explain any inventory import changes."},
+      {"role": "reviewer", "text": "Test an import from the preceding release."}
+    ]
+  }]
+}
+```
+
+The history file ends with a single JSON line for the matching build version,
+for example `{"version":"1.2.0","status":"prepared","summary":"Accept supplier IDs in imports.","rationale":"Warehouses can reconcile duplicated SKUs.","compatibility":"compatible"}`.
+Require explicit compatibility and rationale by setting
+`require_compatibility`. A policy can declare distinct `recipes` arrays of
+tracked build recipe paths for different products. Every platform submitted
+for one promotion must resolve to the same policy product. One product with
+no recipe list covers the repository. Use ordinary relative paths, regular
+files and unique product IDs. Keep private data out of checklists.
+
+### Client compatibility assessments
+
+Each product chooses the consumers that matter to it. Foundation requires this
+assessment in its own release policy. Other products can opt in by adding
+`client_compatibility` to the product as in the inventory example above.
+
+Commit one JSON file per candidate in that directory, named
+`<version>.json`. For this example, `reviews/inventory/1.2.0.json` contains
+the following evidence.
+
+```json
+{
+  "product": "inventory",
+  "version": "1.2.0",
+  "changes": [{
+    "id": "supplier-ids",
+    "summary": "Accept supplier identifiers when importing products.",
+    "clients": [
+      {"client": "counter", "status": "supported", "evidence": "Counter 4.0 passed the supplier import fixture."},
+      {"client": "scanner", "status": "excluded", "evidence": "The scanner only reads existing barcodes."},
+      {"client": "catalog", "status": "gap", "evidence": "Catalog 2.1 discards supplier identifiers.", "next_step": "Preserve supplier IDs in the catalog importer and rerun the fixture."}
+    ]
+  }]
+}
+```
+
+Each change must cover the declared list exactly once. `supported` cites
+evidence, including whether support was tested, published or only observed
+in source. `excluded` explains why this client is intentionally out of scope.
+`gap` records missing support and requires a concrete `next_step`. These
+outcomes are separate from protocol compatibility. A client may still
+connect successfully while missing a new capability. Documented gaps are
+visible to reviewers and do not automatically determine release approval.
+
+Use 1–32 client IDs and 1–64 changes. Client and change IDs use the product
+ID syntax and must be unique ignoring case. Client references match exact
+spelling. Keep the file within 64 KiB, each description on one line within
+1,024 bytes, and paths within 240 bytes with at most 80 bytes per component
+including the filename extension. Use separate directories per product.
+The checker reads only the current version's file alongside the history
+record, including when verifying the pinned repository bundle. The assessment
+stays outside the immutable history and the embedded client archive.
+
+Existing products without a client list retain their previous checks.
+Older checkers reject unfamiliar policy fields. Upgrade the checking and
+signing tools before adopting the field, or use the current checkout's
+checker during release preparation. Never remove requirements to pass an
+older check.
+
+### Reliability assessments
+
+Foundation requires one contract for every change in the candidate's client
+assessment, including client gaps and read-only capabilities. Compare both
+inventories to the actual diff. A checker cannot discover omitted capabilities
+or tell whether a fault test exercises the described failure.
+
+Other products with `client_compatibility` can opt in by adding
+`"reliability":{"schema":1,"directory":"reviews/resilience"}` to their
+product. Use a separate directory per product and assessment. For the
+inventory example, commit `reviews/resilience/1.2.0.json` alongside the
+client assessment. A contract might look like this.
+
+```json
+{
+  "schema": 1,
+  "product": "inventory",
+  "version": "1.2.0",
+  "changes": [{
+    "id": "supplier-ids",
+    "interruption": "The supplier row can commit before the importer receives a receipt.",
+    "replay": "Reuse the import key and reject a different payload under that key.",
+    "recovery": "Read the original receipt before retrying the import.",
+    "scope_release": "Hold only this row until reconciliation. Other suppliers can proceed.",
+    "upgrade": "Continue reading historical entries without supplier IDs.",
+    "failure_tests": [{
+      "source": "checks/import.spec",
+      "case": "lost_receipt",
+      "fault": "Drop the receipt after the row commits.",
+      "expected": "The retry returns the original receipt and only one row exists."
+    }]
+  }]
+}
+```
+
+Match every client change ID exactly once. Explain partial effects, which
+retries are safe or forbidden, how to reconcile uncertainty, what can resume
+and when, and how older versions or saved work behave. For pure reads,
+explain what happens to partial output and any resources held. Cite 1–8
+automated fault tests per change and name the observable assertion for each.
+Keep descriptions distinct within each contract, on one line and at most
+1,024 bytes. The assessment has a 64 KiB limit and can reference up to 64
+regular UTF-8 source files of 256 KiB each. Test case IDs use product ID
+syntax. Cite a case identifier present in the referenced source.
+
+The CLI and hosted promotion checker validate the selected version's data
+and source references offline. Neither executes test references or accepts
+a declared success flag. Products supply their own trusted acceptance
+checks. Keep old evidence with the reviewed source for that release.
+Existing policies without `reliability` keep their previous checks. Upgrade
+strict readers before adoption.
+
+For Foundation, use `releases/reliability/<version>.json` and cite top-level
+unit tests that run on both supported CI platforms. Run
+`bash scripts/test.sh unit` on the reviewed revision. The unit suite pipes
+fresh test events to `go run ./tools/history --check --test-events`. The
+verifier matches the declared function, package and case, requires a run
+followed by a pass, and rejects missing, skipped, duplicate or failing cases.
+A skipped subtest under a required case also fails the check. The normal
+suite exit status remains mandatory. Check the injected fault and assertion
+in source and review passing acceptance results before release.
+
 ## Schema and compatibility changes
+
+Every release appends a single JSON record to
+`internal/history/archive/releases.jsonl` in increasing version order. Include
+`version`, `status`, a concise `summary` of what changed and why, and
+`migrations` for any behavior that requires upgrade guidance. Record decisions,
+experiments and lessons in the release where they changed the product. Omit
+private instance data. Preserve gaps and unpublished milestones. A pending
+`unreleased` record can be finalized in place at the same version. Correct
+older records by appending an explanation to a subsequent release.
+
+Run `go run ./tools/history` after editing the journal, VERSION or deprecations.
+Commit the generated server chapters, recent client bundle and compact
+retirement index together. Larger timelines automatically generate multiple
+overview levels. Supply reviewed summaries in `tools/history/main.go` for
+important intervals. The generator uses representative release text for other
+spans. Run `go run ./tools/history --check` to verify the generated files.
+PR checks compare the journal with the target branch and packaging checks the
+exact release commit. Only `fdn-service` should link the full archive.
+
+The original source timeline is based on VERSION changes, v* tags, the
+0.3.24 investigation in e9ddc49 and the 0.3.48 through 0.3.52 pilot notes
+in debce54. No source identifies 0.3.37. Tags alone establish no artifact
+availability. Keep source milestones separate from published versions.
+
+New applications use the same timeline, the immutable discovery profile
+and independent operation versions. Document incompatible behavior, its successor and the migration
+in `internal/evolution` before removing it in the following release.
+Keep retired notices available to returning clients. Preserve the bootstrap,
+the authentication boundary and result settlement independently of task
+features. Add a new schema file and operation for incompatible payloads.
+
+Run `bash scripts/test-historical-clients.sh` after the static suite with
+complete Git history. This CI check runs pinned previous native clients
+against an authenticated in-memory server, including stale revisions,
+report rejection, exact replay and newer task metadata. Add the outgoing
+release to the matrix when its contract changes. Keep the old probes.
+A successful fixture does not certify a deployed network or an Apple device.
+
 
 Founder-only runtime reset reuses protected agent operations and the existing
 reason-only wire envelope. Keep current key generations/expiry, joined owned
@@ -430,7 +670,7 @@ resources untouched. An `operator-required` result is not a successful reset.
 Server, local-worker and guidance formats have separate responsibilities.
 `PRAGMA user_version` tracks each SQLite schema. The current API/schema contract
 version is **2**; native message protocol is **2**, server SQLite migration is
-**15**, local SQLite remains **1**, and the locked payload schema is verified
+**18**, local SQLite remains **1**, and the locked payload schema is verified
 with `go run ./tools/protocol --check`. Existing SQL5 is the server-state floor;
 SQL5 databases upgrade transactionally, while a SQL5 binary cannot open a SQL6
 database and a SQL6 binary cannot open SQL7. SQL6 adds notes, SQL7 adds Founder
@@ -439,8 +679,34 @@ observer/history indexes; SQL9 appends shared publications/private files while
 preserving all business records and shipped SQL1-SQL8. SQL10 adds a pinned
 filesystem content store and durable exact-UID ACL reconciliation; SQL11 adds
 private unified-sharing selection; SQL12 adds internal software/Git/builds;
-SQL13 adds Messenger rooms; SQL14 adds credit usage ledgers; and SQL15 adds
-recurring `task_occurrences` and retention indexes.
+SQL13 adds Messenger rooms; SQL14 adds credit usage ledgers; SQL15 adds
+recurring `task_occurrences` and retention indexes. SQL16 adds responsibilities
+and deduplicated task links. SQL17 indexes target preflights, maintenance
+reservations, executing upgrades, active Founders and unleased permit hashes.
+Preserve SQL16 state and exercise both fresh and migrated databases.
+SQL16 binaries cannot open SQL17. SQL18 indexes task dependencies and
+outcome owners. Exercise SQL17 restart and upgrade, graph races, re-review
+after withdrawal, escalation deduplication and task contract negotiation.
+SQL17 binaries cannot open SQL18.
+Run the responsibility suites across store, native message, worker, CLI
+and client layers. Use simulated providers and local reader fixtures.
+Test optional integrations separately with recorded or synthetic metadata.
+No live API or inference account is required.
+
+For a `tools` responsibility, keep the controller in charge of observations.
+Only the selection turn may return `read_tools`. Tool results are untrusted
+input to a separate text review. Preserve provider isolation, exact owner
+and project bindings, the single work slot and journal replay. Test both
+single-reader and model-selected checks with local fixtures. Check grant
+revocation, failed and unchanged reads, new findings, and lost report
+acknowledgements. Exercise [`items-v1`](COMMANDS.md#optional-itemized-results)
+with empty, reordered, malformed, duplicate and oversized lists. Cover mixed
+selections, plain JSON compatibility, item-specific deduplication and stale
+or missing proofs. Change the reported item set between inspection creation
+and claim to exercise the receipt check. Keep service-specific ranking
+and actions out of the inspection path. Regenerate the responsibility
+operation schema with `go run ./tools/protocol` and verify the frozen
+session contract.
 SQL9 migration/backup rehydration must verify durable bytes before BLOB retirement.
 Snapshots hold the process-shared writer lock and re-embed verified file bytes
 only in an isolated archive DB, preserving manifest2 recovery/quarantine.
@@ -562,6 +828,11 @@ a successful same-head sibling PR cannot authorize publication. Packaging runs o
 for merged PRs into `release`, on the exact merge commit. Version changes must
 produce new immutable releases.
 
+Both unit jobs exercise the 1,000-worker lifecycle at normal speed and the
+100-worker case under race detection. The stress job repeats all 1,000 workers
+under race detection with a separate deadline. These tests simulate native
+receipts and measure server work. They do not time real backup or installation.
+
 The release jobs build all four binaries (`agent-cli`, `agent-service`,
 `agent-identity`, `fdn-service`) twice, compare hashes, create native archives
 and Linux Debian role packages, verify Debian executable/guide extraction and
@@ -580,7 +851,7 @@ bundles verified artifacts and never rebuilds. The upgrade channel uses GitHub's
 independently served asset digest, then every checksum in the contained manifest;
 it has no fallback to expiring Actions artifacts or unsigned arbitrary URLs.
 
-`agent-cli upgrade check/plan/apply/status` separates release discovery, exact
+`agent-cli upgrade check/plan/apply/status/fleet` separates release discovery, exact
 source approval and native OS effects. The API authenticates Founder and signs
 bounded permits; each native helper needs separately administrator-provisioned
 policy and the pinned Foundation CA. Minimal targets route read-only
@@ -613,6 +884,48 @@ because a release asset exists.
 Preserve current authority/generation/project epochs, task approval/spending/
 pause/session fences, exact prepared decisions and non-forcing insistence.
 Keep immediate central safety/authority state and narrow auth/diagnostic controls.
+
+Test delegated upgrade approval as one transaction, including a failed
+signature and a lost POST response. Exercise server restarts, an offline
+Founder, a sequence longer than 15 minutes, stale approvals, expired or
+overlapping steps and exact read-only replay. Advance only on native evidence.
+Check that certificate renewal preserves the mode decision while a new
+same-mode request supersedes it. Keep the common receiver payload contract
+stable and verify the operation-specific rollout schema separately.
+Exercise a restart during final verification, lost replies, stale sources,
+changed encrypted bytes, missing receivers and independent session fences.
+Verify a single blocked notice and preservation of every install receipt.
+Test recovery with a fresh approval before the first lease and reject it
+after a lease, mode change or overlapping approval. Check both supervised
+receivers between steps with an intact outbox and a staged newer process.
+
+For follow-server approvals, check that no worker receives a fresh challenge
+before the activated server verifies. Exercise simultaneous installations,
+out-of-order completion, one blocked worker alongside a successful peer,
+expiry, restart and single-worker recovery using the parent plan. Exercise
+storage pressure with isolated fixtures. Assert changes in measured free
+space, preservation of the current rollback and rejection of active work,
+ambiguous archives, stale permits, symlinks and changed cache markers.
+Check both the shared archive read and the fresh read after a lost reply.
+
+For `--automatic-workers`, test one server plan and a distinct official
+package for each platform at the exact same version and commit. Ensure a
+lost approval response leaves the original key, ID, manifests and read-only
+status intact. A server-only check or apply should read `/v1/upgrades/server`
+without a registry fetch. Verify that `upgrade fleet` counts one snapshot
+from `/v1/upgrades/fleet` without per-worker preflights.
+
+Exercise `/v1/upgrades/current/{platform}` and `/v1/upgrades/claim` before
+and after server verification, after the server start deadline, with a later
+enrollee, after a Founder authority change and after a server source change.
+Exercise server approval, dispatch and verification with busy or offline
+workers and open sessions. No worker may hold a new server-only rollout or
+be paused by it. Only automatic rollouts publish worker offers. Preserve
+earlier approved scopes. Each later worker claim checks and pauses only its
+own target. Test simultaneous claims, duplicate operations, lost replies,
+blocked workers and expired permits. Inspect private requests and final
+native proofs independently. Keep the existing native protobuf contract and
+SQL settings records.
 
 Current temporary maintenance batches bind prior AI intent to exact permits,
 rollout messages and typed native source/backup results. Only unchanged pauses

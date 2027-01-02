@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 const (
 	WorkerHealthVersion              = 1
 	HealthHeartbeatSeconds     int64 = 90
@@ -7,6 +9,44 @@ const (
 	HealthDeadlineGraceSeconds int64 = 30
 	HealthReplyWaitSeconds     int64 = 120
 )
+
+// Only the server issues these informational notices. Keep their existing
+// stable IDs across upgrades so a repeated sweep cannot redeliver a notice.
+const healthMessagePrefix = "message_health_"
+const supervisionMessagePrefix = "message_supervision_"
+
+func HealthMessageID(incident, state, recipient string) string {
+	return healthMessagePrefix + Hash(incident+":"+state+":"+recipient)
+}
+
+// IsHealthMessageID is a scheduling hint only, never a permission check.
+func IsHealthMessageID(id string) bool {
+	suffix, ok := strings.CutPrefix(id, healthMessagePrefix)
+	return ok && ValidHash(suffix)
+}
+
+func SupervisionMessageID(incident, recipient string) string {
+	return supervisionMessagePrefix + Hash(incident+":"+recipient)
+}
+
+// IsSupervisionMessageID is a wake/routing hint only; the server verifies
+// live project delegation, stall state, and recipient scope on creation/claim.
+func IsSupervisionMessageID(id string) bool {
+	suffix, ok := strings.CutPrefix(id, supervisionMessagePrefix)
+	return ok && ValidHash(suffix)
+}
+
+func SupervisionMessageProject(body string) string {
+	_, after, ok := strings.Cut(body, " Check project @")
+	if !ok {
+		return ""
+	}
+	id, _, _ := strings.Cut(after, ".")
+	if !strings.HasPrefix(id, "project_") || !ValidOperation(id) {
+		return ""
+	}
+	return id
+}
 
 // WorkerHealth is an observation, never work, mode, retry or recovery authority.
 type WorkerHealth struct {

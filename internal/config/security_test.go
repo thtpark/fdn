@@ -32,6 +32,25 @@ func TestSecureServerConfigurationCannotMixUnixIngressAndTCP(t *testing.T) {
 	}
 }
 
+func TestWorkSupervisionRequiresOrderedThresholds(t *testing.T) {
+	root := t.TempDir()
+	c := Server{StateDir: root, CertFile: filepath.Join(root, "server.pem"), KeyFile: filepath.Join(root, "server-key.pem"),
+		IngressSocket: filepath.Join(root, "api.sock"), JoinSocket: filepath.Join(root, "join.sock")}
+	if err := c.Validate(); err != nil || c.WorkSupervision.Effective() != (WorkSupervision{300, 600, 1200}) {
+		t.Fatal(err, c.WorkSupervision.Effective())
+	}
+	c.WorkSupervision = &WorkSupervision{90, 180, 360}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, policy := range []WorkSupervision{{}, {-1, 10, 20}, {30, 30, 60}, {10, 30, 20}, {10, 20, 20}} {
+		c.WorkSupervision = &policy
+		if err := c.Validate(); err == nil {
+			t.Fatal("invalid supervision policy accepted", policy)
+		}
+	}
+}
+
 func TestWorkerIdentitySocketMustBeAbsolute(t *testing.T) {
 	worker := DefaultWorker(t.TempDir())
 	worker.IdentitySocket = "relative.sock"

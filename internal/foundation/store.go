@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/database"
 	"github.com/thtpark/fdn/internal/domain"
 	"github.com/thtpark/fdn/internal/filestore"
@@ -62,9 +63,11 @@ CREATE INDEX assistance_parties ON assistance_grants(requester_id,target_id,acti
 `
 
 type Store struct {
-	db     *sql.DB
-	dbPath string
-	now    func() time.Time
+	controllerLimits *config.ControllerLimits
+	supervision      *config.WorkSupervision
+	db               *sql.DB
+	dbPath           string
+	now              func() time.Time
 
 	writer          chan struct{}
 	writerWaiters   atomic.Int64
@@ -76,6 +79,12 @@ type Store struct {
 	files           *filestore.Store
 	fileMu          sync.RWMutex
 	writerLock      string
+}
+
+// SetWorkSupervision installs the validated server policy before serving.
+func (s *Store) SetWorkSupervision(policy *config.WorkSupervision) {
+	w := policy.Effective()
+	s.supervision = &w
 }
 
 func (s *Store) CommitGeneration() uint64 { return s.commits.Load() }
@@ -98,7 +107,7 @@ type FileStoreOptions struct {
 }
 
 func serverSchemas() []string {
-	return []string{schema, autonomousSchema, identitySecuritySchema, updatesSchema, messageRequestsSchema, notesSchema, devicesSchema, observationSchema, publicationsSchema, fileStoreSchema, sharingSchema, deliverySchema, messengerSchema, usageSchema, recurrenceRetentionSchema}
+	return []string{schema, autonomousSchema, identitySecuritySchema, updatesSchema, messageRequestsSchema, notesSchema, devicesSchema, observationSchema, publicationsSchema, fileStoreSchema, sharingSchema, deliverySchema, messengerSchema, usageSchema, recurrenceRetentionSchema, responsibilitySchema, upgradeIndexesSchema, taskCoordinationSchema}
 }
 
 func OpenWithFiles(ctx context.Context, path string, options FileStoreOptions) (*Store, error) {
@@ -290,7 +299,7 @@ func transact[T any](ctx context.Context, s *Store, actor, action, op string, re
 				return zero, err
 			}
 		}
-		return replayResult[T](ctx, tx, actor, previous)
+		return replayResult[T](ctx, tx, actor, previous, s.timestamp())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, err

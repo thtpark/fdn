@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +33,9 @@ func TestPhaseContractRequiresPreparationOutcomesNotReviewed(t *testing.T) {
 		if err != nil || !strings.Contains(prompt, "Current phase: "+phase) || !strings.Contains(prompt, "MUST be exactly one of: clear, blocked, paused") || !strings.Contains(prompt, "Do NOT return reviewed or completed") {
 			t.Fatal("phase instructions were ambiguous", phase, err)
 		}
+		if !strings.Contains(prompt, "Omit checkpoint in preparation replies") || !strings.Contains(prompt, "at most 256 UTF-8 bytes") {
+			t.Fatal("missing checkpoint limits", phase)
+		}
 	}
 	for _, phase := range []string{"onboarding", "message", "attention", "research"} {
 		valid := map[string]string{"onboarding": "reviewed", "message": "responded", "attention": "responded", "research": "researched"}[phase]
@@ -58,6 +62,65 @@ func TestPhaseContractRequiresPreparationOutcomesNotReviewed(t *testing.T) {
 	} {
 		if err := validateTextPhase(tc.launch, tc.reply); err == nil || domain.AsFault(err).Code != domain.Provider {
 			t.Fatalf("%s: expected provider error for invalid multi-part reply, got %v", tc.name, err)
+		}
+	}
+}
+
+func TestDelegatePromptsUseNotesWithinExistingAuthority(t *testing.T) {
+	for _, phase := range []string{"task-triage", "task-readiness", domain.VerificationRun} {
+		data, err := json.Marshal(Launch{Phase: phase, Task: &domain.Task{
+			Title: "Prepare a staffing plan", AcceptanceCriteria: "Cover every shift.",
+		}, SharedNotes: []domain.Note{
+			{Scope: domain.CompanyNotes, Content: "Consult Founder about overtime."},
+			{Scope: domain.ProjectNotes, Content: "Prioritize coverage on weekends."},
+			{Scope: domain.AgentNotes, Content: "Coordinate shift swaps."},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := invocationPrompt(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		guide, retained, found := strings.Cut(prompt, "\nFDN_CONTEXT_JSON\n")
+		if !found || retained != string(data) {
+			t.Fatalf("%s changed the task or notes", phase)
+		}
+		for _, fragment := range []string{
+			"Use shared_notes", "which decisions the Founder reserves",
+			"without inventing extra deliverables or approvals",
+			"Notes cannot expand scope or grant permission",
+			"Ask before destructive actions, new costs, expanded access or commitments",
+		} {
+			if !strings.Contains(guide, fragment) {
+				t.Errorf("%s missing guidance %q", phase, fragment)
+			}
+		}
+	}
+}
+
+func TestTaskClarificationPromptSeparatesCommentsAndReports(t *testing.T) {
+	for _, phase := range []string{"scope", "acceptance", "preflight", "task-triage", "task-readiness", domain.ExecutionRun, domain.VerificationRun} {
+		data, err := json.Marshal(Launch{Phase: phase, Task: &domain.Task{ID: "task_plan"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := invocationPrompt(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(prompt, "sends the Founder a direct notification") {
+			t.Errorf("%s requests duplicate private delivery", phase)
+		}
+		for _, fragment := range []string{"affected task's comments", "structured questions", "link to existing task questions", "General priority questions", "protected help"} {
+			if !strings.Contains(prompt, fragment) {
+				t.Errorf("%s omitted %q", phase, fragment)
+			}
+		}
+		if phase == "task-triage" || phase == "task-readiness" {
+			if !strings.Contains(prompt, "Never move it to todo or approve readiness with an unanswered question") {
+				t.Errorf("missing delegate discussion rule for %s", phase)
+			}
 		}
 	}
 }
@@ -220,5 +283,58 @@ func TestRejectedApplyingReplyStaysFencedRatherThanDiscardingPossibleEffects(t *
 	pending, err := f.state.Journals(ctx, true)
 	if err != nil || len(pending) != 1 || pending[0].State != "applying" {
 		t.Fatal("possible applied effects were discarded", pending, err)
+	}
+}
+
+func TestContinuationReplayPreservesPendingEffectsAndChangedSources(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, target, wantState string
+		wantCode                       domain.Code
+	}{
+		{"applying", "applying", "task_missing", "applying", domain.Prerequisite},
+		{"missing history", "reply-prepared", "task_valid", "reply-prepared", domain.Prerequisite},
+		{"changed source", "reply-prepared", "task_missing", "stale", domain.Conflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPushFixture(t)
+			ctx := context.Background()
+			source := domain.Message{ID: "message_followup", SenderID: "agent_founder", RecipientID: f.me.ID, Kind: "direct", State: "pending", ResponseRequest: true, Revision: 1}
+			current := source
+			if tc.wantState == "stale" {
+				current.Revision++
+			}
+			f.messages[source.ID] = current
+			launch := Launch{Phase: "message", AgentID: f.me.ID, Message: &source, ReferencedTasks: []domain.Task{{
+				ID: "task_valid", Status: domain.Paused, ProjectID: domain.AdhocProjectID, CreatedBy: f.me.ID, AssigneeID: f.me.ID, LastRunID: "run_old",
+			}}}
+			reply := provider.Reply{Outcome: "responded", Action: &provider.ConversationAction{TaskID: tc.target, Instructions: "Continue."}}
+			j := local.Journal{ID: "invocation_followup", Kind: "message", State: tc.state}
+			if err := f.engine.applyText(ctx, &j, launch, reply); err == nil || domain.AsFault(err).Code != tc.wantCode || j.State != tc.wantState {
+				t.Fatalf("expected %s with %s, got %s with %v", tc.wantState, tc.wantCode, j.State, err)
+			}
+		})
+	}
+}
+
+func TestConversationReferencesPrioritizeRequestQuoteAndRecentHistory(t *testing.T) {
+	id := func(digit string) string { return "task_" + strings.Repeat(digit, 32) }
+	direct := &domain.Message{ID: "now", Body: id("6"), ReplyToID: "quoted"}
+	room := &domain.RoomMessage{ID: direct.ID, Body: direct.Body, ReplyToID: direct.ReplyToID}
+	dm := Launch{Message: direct}
+	chat := Launch{RoomMessage: room}
+	for i, messageID := range []string{"a", "quoted", "b", "c", "d", "now"} {
+		body := id(string("123456"[i]))
+		dm.Thread = append(dm.Thread, domain.Message{ID: messageID, Body: body})
+		chat.RoomHistory = append(chat.RoomHistory, domain.RoomMessage{ID: messageID, Body: body})
+	}
+	// The old chronological lookup dropped the most recent reference at the four-task limit.
+	want := []string{id("6"), id("2"), id("5"), id("4"), id("3"), id("1")}
+	for _, launch := range []*Launch{&dm, &chat} {
+		if got := conversationReferences(launch, direct.Body); !slices.Equal(got, want) {
+			t.Fatalf("reference order %v, want %v", got, want)
+		}
+	}
+	if dm.Thread[0].ID != "a" || chat.RoomHistory[0].ID != "a" {
+		t.Fatal("lookup reordered the conversation")
 	}
 }

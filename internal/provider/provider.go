@@ -60,36 +60,98 @@ type PreferenceChoice struct {
 	Reason   string `json:"reason"`
 }
 
+func (choice *PreferenceChoice) Validate() error {
+	if choice != nil {
+		if choice.Provider == "" {
+			return domain.Fail(domain.Provider, "an agent-selected preference requires an explicit authenticated provider")
+		}
+		if err := domain.ValidateProviderModel(choice.Provider, choice.Model); err != nil {
+			return err
+		}
+		if err := domain.CheckText(choice.Reason, "preferred model selection reason", 8192, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A malformed optional preference is never a reason to discard an otherwise
+// valid result. Keep read-only selection envelopes strictly exclusive.
+func (r *Reply) OmitInvalidPreference() {
+	if r.ReadTools == nil && r.Preferences.Validate() != nil {
+		r.Preferences = nil
+	}
+}
+
 const MaxReplyMessages = 6
 
+// ResponsibilityFollowUp is a proposal. It cannot assign, run, or approve work.
+type ResponsibilityFollowUp struct {
+	TaskID string                      `json:"task_id,omitempty"`
+	Draft  *domain.ResponsibilityDraft `json:"draft,omitempty"`
+}
+
 type Reply struct {
-	Triage             *TaskTriageChoice   `json:"triage,omitempty"`
-	Outcome            string              `json:"outcome"`
-	Decision           string              `json:"decision,omitempty"`
-	Summary            string              `json:"summary"`
-	Messages           []string            `json:"messages,omitempty"`
-	Evidence           []string            `json:"evidence"`
-	Questions          []Question          `json:"questions"`
-	Description        *string             `json:"description,omitempty"`
-	AcceptanceCriteria *string             `json:"acceptance_criteria,omitempty"`
-	AnswerIDs          []string            `json:"answer_ids"`
-	SafeToRetry        bool                `json:"safe_to_retry"`
-	Checkpoint         string              `json:"checkpoint,omitempty"`
-	MessageRead        bool                `json:"message_read,omitempty"`
-	RequestDecision    string              `json:"request_decision,omitempty"`
-	ResponseRequested  *bool               `json:"response_requested,omitempty"`
-	Action             *ConversationAction `json:"action,omitempty"`
-	Recovery           *RecoveryResult     `json:"recovery,omitempty"`
-	PublicReport       *PublicReport       `json:"public_report,omitempty"`
-	Preferences        *PreferenceChoice   `json:"preferred_model,omitempty"`
-	ObservedUsage      *ObservedUsage      `json:"-"`
+	ReadTools          []string                `json:"read_tools,omitempty"`
+	FollowUp           *ResponsibilityFollowUp `json:"follow_up,omitempty"`
+	Triage             *TaskTriageChoice       `json:"triage,omitempty"`
+	Outcome            string                  `json:"outcome"`
+	Decision           string                  `json:"decision,omitempty"`
+	Summary            string                  `json:"summary"`
+	Messages           []string                `json:"messages,omitempty"`
+	Evidence           []string                `json:"evidence"`
+	Questions          []Question              `json:"questions"`
+	Description        *string                 `json:"description,omitempty"`
+	AcceptanceCriteria *string                 `json:"acceptance_criteria,omitempty"`
+	AnswerIDs          []string                `json:"answer_ids"`
+	SafeToRetry        bool                    `json:"safe_to_retry"`
+	Checkpoint         string                  `json:"checkpoint,omitempty"`
+	MessageRead        bool                    `json:"message_read,omitempty"`
+	RequestDecision    string                  `json:"request_decision,omitempty"`
+	ResponseRequested  *bool                   `json:"response_requested,omitempty"`
+	Action             *ConversationAction     `json:"action,omitempty"`
+	Recovery           *RecoveryResult         `json:"recovery,omitempty"`
+	PublicReport       *PublicReport           `json:"public_report,omitempty"`
+	Preferences        *PreferenceChoice       `json:"preferred_model,omitempty"`
+	ObservedUsage      *ObservedUsage          `json:"-"`
 }
 
 func (r Reply) RequestsResponse() bool {
 	return r.ResponseRequested == nil || *r.ResponseRequested
 }
 
+const maxCheckpointBytes = 256
+
 func (r Reply) Validate() error {
+	if r.ReadTools != nil {
+		// A selection names observations only. The worker resolves the assignment's
+		// grants separately and evaluates the resulting evidence in a new call.
+		if err := domain.ValidateResponsibilityTools(r.ReadTools); err != nil {
+			return domain.Fail(domain.Provider, "invalid responsibility tool selection")
+		}
+		if r.Outcome != "reviewed" || r.FollowUp != nil || r.Triage != nil || r.Decision != "" ||
+			len(r.Messages)+len(r.Evidence)+len(r.Questions)+len(r.AnswerIDs) != 0 ||
+			r.Description != nil || r.AcceptanceCriteria != nil || r.SafeToRetry || r.Checkpoint != "" ||
+			r.MessageRead || r.RequestDecision != "" || r.ResponseRequested != nil || r.Action != nil ||
+			r.Recovery != nil || r.PublicReport != nil || r.Preferences != nil {
+			return domain.Fail(domain.Provider, "a responsibility tool selection requires reviewed with only a summary and read_tools")
+		}
+	}
+	if r.FollowUp != nil {
+		f := r.FollowUp
+		if r.Outcome != "reviewed" || r.Decision != "" || r.Triage != nil || (f.TaskID == "") == (f.Draft == nil) {
+			return domain.Fail(domain.Provider, "a reviewed responsibility may link one task or propose one draft")
+		}
+		if f.TaskID != "" && !domain.ValidOperation(f.TaskID) {
+			return domain.Fail(domain.Provider, "responsibility follow-up requires a task ID")
+		}
+		if d := f.Draft; d != nil {
+			if domain.CheckText(d.Title, "title", 512, true) != nil || domain.CheckText(d.Description, "description", 65536, true) != nil ||
+				domain.CheckText(d.AcceptanceCriteria, "acceptance criteria", 32768, true) != nil {
+				return domain.Fail(domain.Provider, "a responsibility draft requires a valid title, description and acceptance criteria")
+			}
+		}
+	}
 	if r.Triage != nil {
 		if r.Outcome != "reviewed" || !slices.Contains([]string{"accept", "defer", "decline"}, r.Triage.Decision) {
 			return domain.Fail(domain.Provider, "task triage requires reviewed and an exact accept/defer/decline choice")
@@ -100,23 +162,26 @@ func (r Reply) Validate() error {
 		if (r.Triage.Decision == "defer" || r.Triage.Decision == "decline") && (r.Triage.AssigneeID != "" || r.Triage.Source != nil) {
 			return domain.Fail(domain.Provider, "deferred or declined task triage cannot assign work or bind source")
 		}
-		if r.Triage.Priority != 0 && (r.Triage.Priority < 1 || r.Triage.Priority > 4) {
-			return domain.Fail(domain.Provider, "triage priority must be 1-4")
+		if ids := r.Triage.DependsOn; len(ids) != 0 {
+			if len(ids) > domain.MaxTaskDependencies || r.Triage.Decision != "defer" || r.Triage.Priority != 0 || r.Triage.Importance != 0 ||
+				len(r.Questions) != 0 || r.Description != nil || r.AcceptanceCriteria != nil || r.Decision != "" || r.Preferences != nil {
+				return domain.Fail(domain.Provider, "prerequisites require a bounded, standalone defer decision")
+			}
+			for i, id := range ids {
+				if !domain.ValidOperation(id) || slices.Contains(ids[:i], id) {
+					return domain.Fail(domain.Provider, "prerequisites must be distinct task IDs")
+				}
+			}
+		}
+		if r.Triage.Priority != 0 && !r.Triage.Priority.Valid() {
+			return domain.Fail(domain.Provider, "triage priority must be P1 (highest) through P4 (lowest)")
 		}
 		if r.Triage.Importance != 0 && (r.Triage.Importance < 1 || r.Triage.Importance > 3) {
 			return domain.Fail(domain.Provider, "triage importance must be 1-3")
 		}
 	}
-	if r.Preferences != nil {
-		if r.Preferences.Provider == "" {
-			return domain.Fail(domain.Provider, "an agent-selected preference requires an explicit authenticated provider")
-		}
-		if err := domain.ValidateProviderModel(r.Preferences.Provider, r.Preferences.Model); err != nil {
-			return err
-		}
-		if err := domain.CheckText(r.Preferences.Reason, "preferred model selection reason", 8192, true); err != nil {
-			return err
-		}
+	if err := r.Preferences.Validate(); err != nil {
+		return err
 	}
 	if r.PublicReport != nil {
 		if err := r.PublicReport.Validate(); err != nil {
@@ -204,7 +269,27 @@ func (r Reply) Validate() error {
 			return err
 		}
 	}
-	return domain.CheckText(r.Checkpoint, "opaque checkpoint", 256, false)
+	return domain.CheckText(r.Checkpoint, "opaque checkpoint", maxCheckpointBytes, false)
+}
+
+func (inv Invocation) validateReply(r *Reply) error {
+	r.OmitInvalidPreference()
+	if r.ReadTools != nil {
+		phase, conversation := promptPhaseMeta(inv.Prompt)
+		if phase != "responsibility" || inv.Coding || inv.Preparation || conversation {
+			return domain.Fail(domain.Provider, "read_tools requires a responsibility text check")
+		}
+	}
+	// A clear preparation review has no execution to resume. Some models put
+	// prose in this optional field. Leave the private provider output intact
+	// and omit only that unused, oversized value from the worker's reply.
+	if inv.Preparation && !inv.Coding && r.Outcome == "clear" && len(r.Checkpoint) > maxCheckpointBytes {
+		if err := domain.CheckText(r.Checkpoint, "unused checkpoint", 256<<10, false); err != nil {
+			return err
+		}
+		r.Checkpoint = ""
+	}
+	return r.Validate()
 }
 
 type Health struct {
@@ -226,6 +311,7 @@ type Invocation struct {
 	Prompt       string
 	Workspace    string
 	Coding       bool
+	Preparation  bool
 	Timeout      time.Duration
 	StallTimeout time.Duration
 	MaxTimeout   time.Duration
@@ -328,6 +414,30 @@ func (m *Manager) capture(ctx context.Context, path, dir string, args ...string)
 	data, outputErr := output.Bytes()
 	_, diagnosticErr := diagnostic.Bytes()
 	return data, errors.Join(err, outputErr, diagnosticErr)
+}
+
+// Codex login status can print an API key preview on either stream. Only the
+// exit status matters. Drain each stream with the normal probe limits without
+// retaining the preview, even in a diagnostic buffer.
+type statusOutputBudget int
+
+func (b *statusOutputBudget) Write(p []byte) (int, error) {
+	if len(p) > int(*b) {
+		*b = -1
+	} else {
+		*b -= statusOutputBudget(len(p))
+	}
+	return len(p), nil
+}
+
+func (m *Manager) codexLoginStatus(ctx context.Context, path string) error {
+	stdout, stderr := statusOutputBudget(256<<10), statusOutputBudget(32<<10)
+	err := m.Runner.Run(ctx, process.Spec{Path: path, Args: []string{"login", "status"},
+		Env: process.Environment(), Stdout: &stdout, Stderr: &stderr})
+	if stdout < 0 || stderr < 0 {
+		return errors.Join(err, domain.Fail(domain.Provider, "provider login status exceeded its output limit"))
+	}
+	return err
 }
 
 func (m *Manager) compatibility(ctx context.Context, name, path string) error {
@@ -443,7 +553,7 @@ func (m *Manager) checkPath(ctx context.Context, name, path string) (Health, err
 		}
 		return health, nil
 	}
-	_, err = m.capture(ctx, path, "", "login", "status")
+	err = m.codexLoginStatus(ctx, path)
 	if err == nil {
 		health.Authentication = "credentials-present-unverified"
 		health.Models, err = m.codexModels(ctx, path)
@@ -664,7 +774,7 @@ func (m *Manager) Invoke(ctx context.Context, inv Invocation) (reply Reply, err 
 	if err := config.Decode(response, &reply); err != nil {
 		return reply, FailProviderStage(StageReplyInvalid, "provider did not return the required structured reply")
 	}
-	if err := reply.Validate(); err != nil {
+	if err := inv.validateReply(&reply); err != nil {
 		return reply, WithFailureStage(StageReplyInvalid, err)
 	}
 	if inv.Provider != "codex" {

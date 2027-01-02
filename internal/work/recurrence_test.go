@@ -554,6 +554,7 @@ func TestWorkerRecurrenceRequirePriorTerminalEndToEnd(t *testing.T) {
 		AcceptanceCriteria: "Record checks and await independent acceptance.",
 		Repetitive:         true,
 		Recurrence:         &rule,
+		SkipVerification:   new(false),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -623,6 +624,9 @@ func TestWorkerRecurrenceRequirePriorTerminalEndToEnd(t *testing.T) {
 	if err != nil || len(occsBlocked.Items) != 1 {
 		t.Fatalf("blocked period 2 must create no occurrence, got %+v err=%v", occsBlocked.Items, err)
 	}
+	if _, err := store.Task(ctx, founder.ID, domain.DeterministicChildTaskID(parent.ID, "daily:2026-12-02")); domain.AsFault(err).Code != domain.NotFound {
+		t.Fatalf("blocked period 2 must create no child task, got err=%v", err)
+	}
 
 	// Independent acceptance of child1 unblocks period 2; worker generates and executes exactly one child for period 2.
 	if _, err := store.ChangeTask(ctx, founder.ID, child1.ID, domain.TaskChange{
@@ -649,7 +653,8 @@ func TestWorkerRecurrenceRequirePriorTerminalEndToEnd(t *testing.T) {
 		t.Fatalf("expected exact 2 occurrences and 2 executions after period 2 retry, got occs=%+v coding=%d err=%v",
 			occs2.Items, codingCalls.Load(), err)
 	}
-	// Repeating another step at period 2 creates no duplicate occurrence or child.
+	// Repeating another step at period 2 creates no duplicate occurrence or child,
+	// both while child 2 awaits acceptance and after child 2 is accepted in the same period.
 	repeatStep, err := eng.Step(ctx, false)
 	if err != nil || repeatStep.State != "blocked" {
 		t.Fatalf("expected blocked after period 2 child completion, got %+v err=%v", repeatStep, err)
@@ -658,5 +663,35 @@ func TestWorkerRecurrenceRequirePriorTerminalEndToEnd(t *testing.T) {
 	if err != nil || len(occsAfterRepeat.Items) != 2 || codingCalls.Load() != 2 {
 		t.Fatalf("repeat step must not duplicate period 2 child: occs=%+v coding=%d err=%v",
 			occsAfterRepeat.Items, codingCalls.Load(), err)
+	}
+	var child2ID string
+	for _, occ := range occsAfterRepeat.Items {
+		if occ.PeriodKey == "daily:2026-12-02" {
+			child2ID = occ.ChildTaskID
+			break
+		}
+	}
+	child2, err := store.Task(ctx, founder.ID, child2ID)
+	if err != nil || child2.Status != domain.Completed {
+		t.Fatalf("expected period 2 child completed awaiting acceptance, got %+v err=%v", child2, err)
+	}
+	if _, err := store.ChangeTask(ctx, founder.ID, child2.ID, domain.TaskChange{
+		Command:          domain.Command{OperationID: "op_prior_accept_2", ExpectedRevision: child2.Revision},
+		Kind:             "verify",
+		SpecGeneration:   child2.SpecGeneration,
+		ResultGeneration: child2.ResultGeneration,
+		Decision:         "accept",
+		Reason:           "Accept period 2 simulation",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	idleStep, err := eng.Step(ctx, false)
+	if err != nil || idleStep.State != "idle" {
+		t.Fatalf("expected idle after accepting period 2 child in the same period, got %+v err=%v", idleStep, err)
+	}
+	occsAfterAccept2, err := store.TaskOccurrences(ctx, founder.ID, parent.ID, "", 10)
+	if err != nil || len(occsAfterAccept2.Items) != 2 || codingCalls.Load() != 2 {
+		t.Fatalf("same-period step after period 2 acceptance must not duplicate child: occs=%+v coding=%d err=%v",
+			occsAfterAccept2.Items, codingCalls.Load(), err)
 	}
 }

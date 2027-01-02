@@ -235,7 +235,7 @@ func resolveRoomMentions(ctx context.Context, tx *sql.Tx, body, author string) (
 	for _, match := range bareMentionPattern.FindAllStringSubmatch(body, -1) {
 		token := match[1]
 		resolved := ""
-		if mentionIDPattern.MatchString(token) && byID[token] {
+		if domain.MentionID(token) && byID[token] {
 			resolved = token
 		} else if matches := byName[strings.ToLower(token)]; len(matches) == 1 {
 			resolved = matches[0]

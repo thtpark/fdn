@@ -1,0 +1,72 @@
+{
+  "product": "foundation",
+  "version": "0.3.99",
+  "changes": [
+    {
+      "id": "release-history",
+      "summary": "Compare releases, browse upgrade guidance and page through history. Companion evidence refers to source revisions and does not establish installed versions.",
+      "clients": [
+        {"client": "cli", "status": "supported", "evidence": "Foundation 438540ea, internal/cli/evolution.go supports local and server history, version ranges and cursors."},
+        {"client": "worker", "status": "supported", "evidence": "Foundation 438540ea exposes agent-service history for offline use and agent-cli history --server for the complete archive."},
+        {"client": "macos", "status": "supported", "evidence": "fdn-ui-macos 8fb3a03, Sources/FoundationUI/FoundationHistorySheet.swift opens the shared history browser in Updates."},
+        {"client": "ios", "status": "supported", "evidence": "fdn-ui-ios 9c4d736, Sources/FoundationMobile/PhoneVersionHistory.swift presents the shared browser."},
+        {"client": "web", "status": "supported", "evidence": "fdn-ui-webapp 54444f7, src/components/VersionHistory.tsx reads both embedded and server history."}
+      ]
+    },
+    {
+      "id": "protocol-notices",
+      "summary": "Identify deprecated operations and show their replacements before removal.",
+      "clients": [
+        {"client": "cli", "status": "supported", "evidence": "Foundation 438540ea, internal/cli/evolution.go negotiates the offered profile with agent-cli protocol."},
+        {"client": "worker", "status": "supported", "evidence": "Foundation 438540ea, internal/work/protocol.go receives and acknowledges notices. Work status includes protocol_notices."},
+        {"client": "macos", "status": "gap", "evidence": "fdn-ui-macos 8fb3a03 shows history but has no dedicated operation notice viewer.", "next_step": "Show affected operations, replacement and removal timing in client diagnostics."},
+        {"client": "ios", "status": "gap", "evidence": "fdn-ui-ios 9c4d736 has a release browser but no dedicated operation notice viewer.", "next_step": "Display notices for the mobile runtime and its supported replacements."},
+        {"client": "web", "status": "gap", "evidence": "fdn-ui-webapp 54444f7 displays history without surfacing per-operation notices.", "next_step": "Expose the negotiated notices and migration guidance in the connected client."}
+      ]
+    },
+    {
+      "id": "offline-report-delivery",
+      "summary": "Let a worker settle saved results across server version changes.",
+      "clients": [
+        {"client": "cli", "status": "excluded", "evidence": "The daemon delivers pending results under its own identity. A separate operator submission could duplicate effects."},
+        {"client": "worker", "status": "supported", "evidence": "Foundation 438540ea, internal/work/offline_delivery_test.go covers replay without repeating inference."},
+        {"client": "macos", "status": "excluded", "evidence": "The Founder app observes reports. The enrolled worker owns settlement."},
+        {"client": "ios", "status": "excluded", "evidence": "The mobile Founder cannot replay a worker's private report journal."},
+        {"client": "web", "status": "excluded", "evidence": "The connected UI has no ownership of a worker's private report journal."}
+      ]
+    },
+    {
+      "id": "metadata-migration",
+      "summary": "Rehearse a converter offline before sharing a migration.",
+      "clients": [
+        {"client": "cli", "status": "supported", "evidence": "Foundation 438540ea, internal/cli/evolution.go implements migration test against synthetic fixtures."},
+        {"client": "worker", "status": "supported", "evidence": "Workers with the Foundation 438540ea CLI can run offline migration tests in their authorized workspace."},
+        {"client": "macos", "status": "excluded", "evidence": "Rehearsal is a developer workflow scoped to the checkout's CLI."},
+        {"client": "ios", "status": "excluded", "evidence": "Converter development runs in an authorized workspace outside the mobile client."},
+        {"client": "web", "status": "excluded", "evidence": "Converter rehearsal is local to the developer workspace and does not require a web execution surface."}
+      ]
+    },
+    {
+      "id": "release-policy",
+      "summary": "Verify repository-defined author and reviewer requirements against the candidate checkout.",
+      "clients": [
+        {"client": "cli", "status": "supported", "evidence": "Foundation 438540ea, internal/cli/release_policy.go implements release policy and release check."},
+        {"client": "worker", "status": "supported", "evidence": "Foundation 438540ea, internal/work/release_policy_test.go checks coding roles and checkout selection."},
+        {"client": "macos", "status": "gap", "evidence": "fdn-ui-macos 8fb3a03 has no dedicated release policy inspector.", "next_step": "Display the checked product, review requirements and outstanding evidence."},
+        {"client": "ios", "status": "gap", "evidence": "fdn-ui-ios 9c4d736 has no release policy review screen.", "next_step": "Provide a read-only summary of reviewed release requirements."},
+        {"client": "web", "status": "gap", "evidence": "fdn-ui-webapp 54444f7 lacks a release policy review surface.", "next_step": "Make the review requirements and checked revision visible together."}
+      ]
+    },
+    {
+      "id": "task-coordination",
+      "summary": "Carry forward the client gaps for task prerequisites, owner and escalation introduced in 0.3.98.",
+      "clients": [
+        {"client": "cli", "status": "supported", "evidence": "Foundation 438540ea, COMMANDS.md documents task change with coordinate and task list with owner or depends-on filters."},
+        {"client": "worker", "status": "supported", "evidence": "Foundation 438540ea, internal/work/coordination.go checks prerequisites and supplies delegate workload context."},
+        {"client": "macos", "status": "gap", "evidence": "fdn-ui-macos 8fb3a03 offers related task references without dependency controls.", "next_step": "Provide ownership and escalation editing and show pending prerequisites before execution."},
+        {"client": "ios", "status": "gap", "evidence": "fdn-ui-ios 9c4d736 lacks direct prerequisite and owner controls.", "next_step": "Show dependencies in task details and expose authorized coordination changes."},
+        {"client": "web", "status": "gap", "evidence": "fdn-ui-webapp 54444f7 has no dedicated task dependency controls.", "next_step": "Add coordinated task editing and a way to identify unmet prerequisites."}
+      ]
+    }
+  ]
+}

@@ -113,6 +113,15 @@ func updateRoutes(update domain.Update, actor string) updateTargets {
 		}
 		return updateWork | updateSessions
 	case "message":
+		// A service health notice (or its read receipt) still invalidates the
+		// UI. Waking both parties' controllers would turn a diagnostic about
+		// an idle scan into another scan and another authentication check.
+		if domain.IsHealthMessageID(update.SourceID) {
+			return 0
+		}
+		if domain.IsSupervisionMessageID(update.SourceID) {
+			return updateWork
+		}
 		return updateWork | updateAuthentication
 	case "session", "assistance":
 		return updateWork | updateSessions
@@ -124,7 +133,7 @@ func updateRoutes(update domain.Update, actor string) updateTargets {
 		return targets
 	case "task", "run":
 		return updateWork | updateSessions
-	case "comment", "worklog", "attention", "note", "repository", "software", "build", "release":
+	case "responsibility", "comment", "worklog", "attention", "note", "repository", "software", "build", "release":
 		return updateWork
 	default:
 		// Unknown future invalidations must not silently strand approved work.
@@ -141,6 +150,14 @@ func updatePath(cursor string, wait bool) string {
 		query.Set("wait", "true")
 	}
 	return "/v1/updates?" + query.Encode()
+}
+
+func staleUpdateCursor(cursor string, err error) bool {
+	if cursor == "" || err == nil {
+		return false
+	}
+	fault := domain.AsFault(err)
+	return fault.Code == domain.Conflict && fault.Message == "stale update cursor; retained replay begins after this watermark; resnapshot"
 }
 
 func (e *Engine) receiveUpdates(ctx context.Context, page domain.Page[domain.Update], initial bool, wake chan<- struct{}, sessions SessionRunner) error {
@@ -167,6 +184,9 @@ func (e *Engine) receiveUpdates(ctx context.Context, page domain.Page[domain.Upd
 	e.setFeedOnline(true)
 	for _, update := range page.Items {
 		e.invalidateAuthority(update)
+		if update.Topic == "message" && domain.IsSupervisionMessageID(update.SourceID) {
+			e.nextManagementAt.Store(0)
+		}
 	}
 	if targets&updateWork != 0 {
 		signalUpdate(wake)
@@ -189,22 +209,22 @@ func (e *Engine) watch(ctx context.Context, wake chan<- struct{}, ready chan<- s
 	var unavailableSince time.Time
 	for ctx.Err() == nil {
 		checkpoint, err := e.updateCheckpoint(ctx, nil)
+		interrupted := false
 		if err == nil {
 			var page domain.Page[domain.Update]
 			page, err = api.Call[domain.Page[domain.Update]](ctx, e.Client, http.MethodGet, updatePath(checkpoint.Cursor, !resync), nil)
-			if err == nil {
-				err = e.receiveUpdates(ctx, page, resync, wake, sessions)
-			}
-			resync = false
-		}
-		if err != nil && checkpoint.Cursor != "" {
-			fault := domain.AsFault(err)
-			if fault.Code == domain.Conflict && fault.Message == "stale update cursor; retained replay begins after this watermark; resnapshot" {
-				if _, resetErr := e.updateCheckpoint(ctx, func(p *updateCheckpoint) { p.Cursor = "" }); resetErr == nil {
+			if staleUpdateCursor(checkpoint.Cursor, err) {
+				e.setFeedOnline(false)
+				if _, err = e.updateCheckpoint(ctx, func(p *updateCheckpoint) { p.Cursor = "" }); err == nil {
 					resync = true
 					continue
 				}
+			} else if err != nil {
+				interrupted = authorityUnavailable(ctx, err)
+			} else {
+				err = e.receiveUpdates(ctx, page, resync, wake, sessions)
 			}
+			resync = false
 		}
 		if err == nil {
 			unavailableSince = time.Time{}
@@ -216,7 +236,13 @@ func (e *Engine) watch(ctx context.Context, wake chan<- struct{}, ready chan<- s
 			backoff = time.Second
 			continue
 		}
-		e.setFeedOnline(false)
+		if interrupted {
+			e.setFeedOnline(false)
+		} else {
+			// Failed checkpoint writes, malformed pages and remote denials
+			// remain fatal to every guard, including an executing task.
+			e.stopFeed(err)
+		}
 		resync = true
 		if ctx.Err() != nil {
 			return

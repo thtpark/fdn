@@ -35,12 +35,13 @@ type app struct {
 }
 
 var AgentCommands = []string{
+	"protocol", "migration test", "migration publish", "migration list", "migration reuse",
 	"repository create", "repository list", "repository show", "repository link", "repository bundle", "repository remote", "repository push", "repository merge", "repository upstream", "repository sync",
 	"software register", "software list", "software show", "software observe", "software inventory", "software bind-consumer", "software consumers",
 	"software preflight", "software control", "software plan", "software apply", "software status", "software deployment", "software maintenance",
-	"build create", "build show", "build run", "build result", "build download", "release create", "release list", "release show", "release revoke",
+	"build create", "build show", "build run", "build result", "build download", "release policy", "release check", "release create", "release list", "release show", "release revoke",
 	"config init", "config show", "config set", "connect", "status", "doctor", "mode show", "mode set",
-	"agent list", "agent status", "agent diagnose", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
+	"agent list", "agent status", "agent diagnose", "agent recovery", "agent recheck", "agent reset", "agent restart", "agent repair", "agent operation", "agent revoke", "agent register", "agent recover", "agent identity", "project list", "project show", "project create", "project change", "project delegate", "project authorize",
 	"device list", "device register", "device revoke",
 	"agent add", "agent add-status", "agent add-relay",
 	"agent preferences", "agent model-options", "agent model-options-report",
@@ -53,13 +54,14 @@ var AgentCommands = []string{
 	"room list", "room show", "room create", "room change", "room messages", "room message", "room send", "room read", "room message-read", "room deliveries", "room receipt",
 	"session request", "session list", "session show", "session change", "session open",
 	"knowledge put", "knowledge list", "knowledge show", "knowledge history", "inventory refresh", "inventory show",
+	"responsibility list", "responsibility show", "responsibility set",
 	"note set", "note show", "note history", "note context",
 	"file upload", "file transfer", "file upload-status", "file download-status", "file begin", "file put-chunk", "file finalize", "file publish", "file grant", "file delete", "file downloaded", "file list", "file show", "file chunk", "file download",
 	"publication create", "publication change", "publication list", "publication show", "publication versions", "publication version",
-	"workspace bind", "workspace list", "workspace enable", "workspace disable", "screen list", "screen launch",
+	"workspace bind", "workspace list", "workspace timeout", "workspace enable", "workspace disable", "screen list", "screen launch",
 	"provider status", "provider install", "provider update", "provider login", "provider link", "provider exec", "local-model init", "local-model status", "preferences show", "preferences set",
 	"work prompt", "work status", "work run", "work recover", "work recovery-inspect", "work retention", "cleanup", "service plan", "service install", "service status",
-	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status",
+	"upgrade check", "upgrade plan", "upgrade apply", "upgrade status", "upgrade fleet",
 	"upgrade-lease", "message-worker", "software-mailbox",
 	"share show", "share sessions", "share publish", "share terminal", "share select", "share approve", "share revoke", "share request", "share open", "share stream", "share input", "share release-input", "share help",
 	"share status",
@@ -67,7 +69,7 @@ var AgentCommands = []string{
 
 var FoundationCommands = []string{"init", "serve", "doctor", "gateway", "accounts serve", "recover-founder", "tls-renew", "backup-key", "backup", "restore", "retention status", "retention prune", "service plan", "service install", "upgrade-helper", "request-worker", "software-helper", "software-worker"}
 var ServiceCommands = []string{"serve", "status", "upgrade-helper", "restart-helper", "request-worker", "software-helper", "software-worker", "software-recover"}
-var GuideCommands = []string{"guide list", "guide show", "guide install"}
+var GuideCommands = []string{"history", "guide list", "guide show", "guide install"}
 var AutonomyCommands = []string{"agent show", "agent mode", "agent request-sign-in", "assistance request", "assistance grant", "assistance list", "assistance show", "assistance revoke", "assistance open", "assistance status"}
 
 func RunAgent(ctx context.Context, args []string, in io.Reader, out, diagnostic io.Writer) int {
@@ -139,10 +141,34 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			}
 			usage := "see README command reference; JSON changes require a reason and current generations"
 			switch key {
+			case "release policy", "release check":
+				usage = key + " [--root PATH] [--product ID]. Inspect repository requirements or validate prepared release evidence offline. A passing check grants no approval or publication authority."
+			case "history":
+				usage = "history [--from VERSION] [--to VERSION] [--view releases|overview|impact] [--search PREFIX] [--limit N] [--cursor CURSOR] [--server]. Newest first, 50 items by default. Use agent-cli history --server for the complete archive."
+			case "protocol":
+				usage = "protocol [--profile foundation-1|query.tasks.v1,query.projects.v1]. Discover capabilities, replacements and retirement warnings on the enrolled Foundation server."
+			case "migration publish":
+				usage = "migration publish --input FILE  Rehearse and propose a converter in the team-readable Foundation project. Publishes the program including default literals. Use synthetic nonsecret data only. Never approves or installs it."
+			case "migration list":
+				usage = "migration list [--cursor CURSOR --limit N]  List converter proposals by immutable version. Follow next_cursor even on a filtered empty page."
+			case "migration reuse":
+				usage = "migration reuse VERSION_ID --input FILE  Rehearse an exact published converter against independent fixture and expected data of the same formats."
+			case "migration test":
+				usage = "migration test --input FILE or -  Rehearse an agent-authored converter on bounded sample records or infer a program from fixture and expected. Never writes live data."
+			case "provider login":
+				usage = "provider login --provider NAME [--openai-api-key | --gemini-api-key | --oauth | --clear-api-key]. For Codex choose device sign-in or, when supported, OpenAI API key. --openai-api-key opens the hidden prompt directly. Use a human terminal. Never put a key in arguments, JSON or chat."
+			case "workspace timeout":
+				usage = "workspace timeout REF --expected-seconds OLD --seconds NEW (1-86400). Local owner only. Requires an idle worker and an enabled, unchanged workspace. See workspace list for the current limit."
 			case "work recovery-inspect":
 				usage = "work recovery-inspect --input FILE; exact invoking recovery only. Input: task_id, source_run_id, paths and optional expected_absent (1-8 total local paths; relative paths use the bound workspace). Read files/directories or verify expected output absence and retain a private source-bound inspection receipt, including explicit failed checks. Repeat the same operation/input after uncertainty. Does not repeat execution, clear fences or grant authority."
+			case "project delegate":
+				usage = "project delegate PROJECT --input FILE with agent_id and revoke. Founder can use verification_only:true to manage backup reviewers without invalidating readiness."
+			case "task create":
+				usage = "task create --input FILE with project_id, title, description and acceptance_criteria. Optional coordination sets owner_id, depends_on, escalate_after_minutes and escalate_to. Eligible recurring tasks default to skip_verification:true. Ordinary tasks require verification by default."
+				usage += " Use priority P1 (highest), P2, P3 or P4 (lowest) as a JSON string. Use --priority-labels for named output. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
 			case "task change":
-				usage = "task change ID --input FILE; narrow kind, reason, current revision and required generations. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
+				usage = "task change ID --input FILE; coordinate replaces coordination (owner_id, depends_on, escalate_after_minutes, escalate_to) or clears it with {}. Supply narrow kind, reason, current revision and required generations. verification-policy sets skip_verification before execution. requeue-verification requires explicit expected_revision, spec_generation, result_generation, project_epoch, latest stopped verification run_id and external_effects_inspected:true. It permits independent review again without accepting the result or reopening execution. recovery-review requires spec_generation, run_id of the settled recovery and attempt of the next recovery; recurrence configures a repetitive parent schedule; recurrence-reconcile clears a post-restore recurrence fence with explicit effective_from_at and optional skip_period_keys."
+				usage += " Use priority P1 (highest), P2, P3 or P4 (lowest) as a JSON string. Use --priority-labels for named output. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
 			case "task recurrence":
 				usage = "task recurrence TASK_ID; read-only recurrence status, next eligible period, due period, last generated child, schedule/policy revisions and exact blocked reason"
 			case "task occurrences":
@@ -205,6 +231,12 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "device register --input SIGNED_PUBLIC_REQUEST [--output PROFILE]; Founder-only approval of this computer's fresh independent SSH/authentication keys; no key copying, second Founder actor or additional work slot"
 			case "device revoke":
 				usage = "device revoke DEVICE_ID --input FILE; Founder-only reason-bearing revocation from another active Founder computer; invalidates only this device and its connections, preserves all other device keys and the shared work slot; the last active computer cannot be revoked"
+			case "responsibility list":
+				usage = "responsibility list [--project PROJECT_ID] [--owner AGENT_ID] [--cursor CURSOR] [--limit 1..100] returns visible standing assignments"
+			case "responsibility show":
+				usage = "responsibility show RESPONSIBILITY_ID returns the assignment, latest outcome and recent checks"
+			case "responsibility set":
+				usage = "responsibility set --input FILE creates or updates a standing assignment as Founder. Provide project_id, owner_id, title, instructions, trigger, interval_minutes (5..10080) and paused. For trigger=tools, list 1..4 local reader names in tools. Use schedule or project for checks without readers. The optional github trigger requires repository (owner/repository). Include id and expected_revision for edits. Optional handoff accepts from_owner_id, project_epoch and tasks with task_id, expected_revision and optional move_assignment. Inspect the returned dispositions."
 			case "note set":
 				usage = "note set --input FILE; scope company|project|agent, target_id (project/agent ID; agent defaults to self), required content (empty clears), expected_revision (0 creates), and nonsecret reason; company is Founder-only, project is Founder/current active-project delegate, agent is Founder/self or a current delegate of an active project with an unarchived nonterminal task assigned to that non-Founder agent"
 			case "note show", "note history":
@@ -216,15 +248,21 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "upgrade plan":
 				usage = "upgrade plan --input TARGETS --output PLAN [--via-foundation]; Founder-only target-owned challenges, exact published source and off-host recovery key; minimal targets need no operator SSH; pending plan2 resumes only with the same operation/targets/output/key, no service stop or installation"
 			case "upgrade apply":
-				usage = "upgrade apply --input PLAN; authorize and queue exact private recipient-owned maintenance request messages; no direct remote installation; queued is not executed, targets decide and report in message threads; preserve pause, OS policy and work fences"
+				usage = "upgrade apply --input PLAN [--rollout-window 4h [--automatic-workers|--follow-server|--recover-from OLDPLAN]]. A 15m to 24h window delegates the planned installations. With --automatic-workers, plan only Foundation. After server verification, eligible AI workers including future enrollees can claim this release while approval remains current. Use --follow-server for selected workers within the window, or --recover-from for an eligible failure before a start lease."
+			case "upgrade fleet":
+				usage = "upgrade fleet [--details]. Founder-only read of worker update counts from one Foundation snapshot. Use --details for individual states and confirmed capacity refusals. Use upgrade status --input PLAN to inspect the original server approval."
 			case "upgrade status":
-				usage = "upgrade status --input PLAN [--via-foundation|--operator]; read retained pending preflight without dispatch, otherwise request target-owned status; explicit retained operator recovery remains available while Foundation is offline; never repeats installation or changes route automatically"
+				usage = "upgrade status --input PLAN [--via-foundation|--operator]. Read the Foundation rollout after submission or lost acknowledgement. Other plans report retained preflight or native status. Operator recovery requires a retained operator route. No installation or retry."
 			case "upgrade-helper":
 				usage = "upgrade-helper --policy FILE; separately provisioned native OS updater, bounded protobuf stdin/stdout only; requires pinned Foundation-signed authorization and fixed local policy, not an ordinary agent message or generic root command"
 			case "upgrade-lease":
 				usage = "upgrade-lease; internal native updater start proof using bounded protobuf stdin/stdout; exact current target or issuer only, rechecks current Founder/generations/pause and starts no installation or inference"
 			case "request-worker":
 				usage = "request-worker --policy FILE [--once]; separately provisioned independent native maintenance receiver; decides exact queued requests under current authority/OS policy, preserves uncertainty and posts result messages; never run inside the units it stops"
+			case "agent recovery":
+				usage = "agent recovery AGENT_ID reads the latest private operation recovery snapshot for Founder or self. A stale observation grants no action."
+			case "agent recheck":
+				usage = "agent recheck AGENT_ID --input FILE asks the worker to reevaluate an eligible operation. Founder only. Supply recovery_id and reason. Does not grant a retry, approval or process reset."
 			case "agent diagnose":
 				usage = "agent diagnose AGENT_ID [--refresh]; default is read-only latest saved observations for Founder or self; --refresh queues a Founder-only check with a fixed 15-minute lifespan, not fresh success; inspect agent operation REQUEST_ID; no login, inference or mode change"
 			case "agent repair":
@@ -238,7 +276,7 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			case "agent status":
 				usage = "agent status --input FILE; publish your own concise non-secret team-visible text (max160 characters), or explicit empty text to restore automatic activity;60-second normal coalescing, unchanged text suppressed, important controller transitions immediate; no target, priority, mode or timestamp override"
 			case "agent preferences":
-				usage = "agent preferences AGENT_ID [--input FILE]; Founder or self may change preferred defaults with a reason; optional catalog binds fresh authenticated computer/model options; changing provider clears the old model; task preferences and in-flight selections remain unchanged"
+				usage = "agent preferences AGENT_ID [--input FILE]; Founder or self may change preferred defaults with a reason; optional catalog binds fresh authenticated computer/model options; only Founder may set catalog.allow_unverified_codex for saved Codex suggestions; changing provider clears the old model; task preferences and in-flight selections remain unchanged"
 			case "agent model-options":
 				usage = "agent model-options AGENT_ID; saved computer/key-generation-bound authentication and model observations, with explicit server receipt freshness; no login or inference"
 			case "agent model-options-report":
@@ -247,6 +285,11 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 				usage = "local-model init [AGENT_ID] [--agent AGENT_ID] [--model qwen3.8:27b] [--quantized] [--quantization auto|q4_K_M|q8_0|bf16] [--set-preference] [--reason REASON] [--input FILE]; initialize Qwen 3.8 27B locally on this computer or, when Founder specifies AGENT_ID, queue a 60-minute local-model-init AgentOperation so the target downloads verified runtime/weights, checks memory constraints, publishes model-options and optionally sets its preference"
 			case "local-model status":
 				usage = "local-model status [AGENT_ID|OPERATION_ID]; inspect local runtime/memory/initialized models on this computer, an agent's published local model-options and preferences, or a local-model-init AgentOperation"
+			case "task show":
+				usage = "task show ID [--priority-labels] shows P1 (highest) through P4 (lowest) with the flag. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
+			case "task list":
+				usage = "task list [--project ID --assignee ID --owner ID --depends-on TASK_ID --status STATUS --include-archived --cursor CURSOR --limit N]. Owner follows the outcome across assignments. Depends-on selects direct dependents."
+				usage += " Use --priority-labels for named output. Numeric ranks remain 4=P1, 3=P2, 2=P3, 1=P4."
 			case "task summary":
 				usage = "task summary [--project ID --assignee ID --include-archived]; read-only server counts across all matching tasks grouped by status and Kanban lane, independent of page limits"
 			case "comment add", "comment edit", "worklog add":
@@ -263,13 +306,17 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 			return a.emit(map[string]any{"command": key, "usage": usage}, nil)
 		}
 	}
-	if a.configFile == "" && tail[0] != "guide" {
+	if role == "agent" && len(tail) > 1 && tail[0] == "release" && (tail[1] == "policy" || tail[1] == "check") {
+		value, err := releasePolicyCommand(tail[1], tail[2:])
+		return a.emit(value, err)
+	}
+	if a.configFile == "" && !slices.Contains([]string{"guide", "history", "migration"}, tail[0]) {
 		return a.emit(nil, errors.Join(domain.Fail(domain.Prerequisite, "default configuration unavailable; specify --config"), homeErr))
 	}
 	longRunning := tail[0] == "observe" || tail[0] == "serve" || tail[0] == "gateway" || tail[0] == "upgrade-helper" || tail[0] == "restart-helper" || tail[0] == "request-worker" || tail[0] == "software-helper" || tail[0] == "software-worker" || tail[0] == "software-recover" ||
 		(tail[0] == "upgrade" && len(tail) > 1 && tail[1] == "apply") ||
 		(tail[0] == "accounts" && len(tail) > 1 && tail[1] == "serve") || (tail[0] == "watch" && !slices.Contains(tail, "--once"))
-	if tail[0] == "cleanup" || (len(tail) > 1 && ((tail[0] == "provider" && tail[1] == "exec") || (tail[0] == "assistance" && tail[1] == "open") ||
+	if tail[0] == "cleanup" || (len(tail) > 1 && ((tail[0] == "provider" && (tail[1] == "exec" || tail[1] == "login")) || (tail[0] == "assistance" && tail[1] == "open") ||
 		(tail[0] == "local-model" && tail[1] == "init" && isLocalOnlyModelCommand(tail[1:])) ||
 		(tail[0] == "share" && (tail[1] == "open" || tail[1] == "stream")) || (tail[0] == "session" && tail[1] == "open"))) {
 		longRunning = true
@@ -285,6 +332,18 @@ func run(ctx context.Context, role string, args []string, in io.Reader, out, dia
 		defer cancel()
 	}
 	var value any
+	if tail[0] == "history" {
+		value, err = a.history(ctx, role, tail[1:])
+		return a.emit(value, err)
+	}
+	if role == "agent" && tail[0] == "protocol" {
+		value, err = a.protocol(ctx, tail[1:])
+		return a.emit(value, err)
+	}
+	if role == "agent" && tail[0] == "migration" && len(tail) > 1 && tail[1] == "test" {
+		value, err = a.migration(tail[1:])
+		return a.emit(value, err)
+	}
 	if tail[0] == "guide" {
 		value, err = a.guide(ctx, tail[1:])
 		return a.emit(value, err)

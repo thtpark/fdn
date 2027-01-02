@@ -28,6 +28,18 @@ type Native struct {
 
 const nativeStartupTimeout = 3 * time.Second
 
+// Installed targets run the same protected method selector as a local login.
+// Keep native account login for older CLIs and unpaired development binaries.
+func authenticationCommand(plan provider.LoginPlan, name, configPath, executable string) (string, []string) {
+	if (name == "antigravity" || plan.OpenAIKey) && configPath != "" && executable != "" {
+		cli := filepath.Join(filepath.Dir(executable), "agent-cli")
+		if info, err := os.Stat(cli); err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0 {
+			return cli, []string{"--config", configPath, "provider", "login", "--provider", name, "--session-admitted"}
+		}
+	}
+	return plan.Path, plan.Args
+}
+
 func (n Native) Open(ctx context.Context, s domain.Session, c config.Worker) (io.ReadWriteCloser, error) {
 	return n.OpenOwned(ctx, s, c, domain.NewID("native"))
 }
@@ -59,19 +71,12 @@ func (n Native) OpenOwned(ctx context.Context, s domain.Session, c config.Worker
 		args = append(args, "-c", directory)
 	}
 	if s.Purpose == "authentication" {
-		path, native, err := provider.New(c).LoginCommand(ctx, s.Provider)
+		plan, err := provider.New(c).PlanLogin(ctx, s.Provider)
 		if err != nil {
 			return nil, &startupFailure{error: err, clean: true}
 		}
-		if s.Provider == "antigravity" && c.SourcePath() != "" {
-			if selfExe, exeErr := os.Executable(); exeErr == nil {
-				siblingCLI := filepath.Join(filepath.Dir(selfExe), "agent-cli")
-				if info, statErr := os.Stat(siblingCLI); statErr == nil && !info.IsDir() && info.Mode()&0111 != 0 {
-					path = siblingCLI
-					native = []string{"--config", c.SourcePath(), "provider", "login", "--provider", "antigravity", "--session-admitted"}
-				}
-			}
-		}
+		exe, _ := os.Executable()
+		path, native := authenticationCommand(plan, s.Provider, c.SourcePath(), exe)
 		args = append(append(args, path), native...)
 	} else if len(n.Command) != 0 {
 		args = append(args, n.Command...)

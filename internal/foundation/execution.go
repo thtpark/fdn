@@ -39,6 +39,11 @@ func (s *Store) retryBudget(t domain.Task) error {
 
 func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimRequest) (domain.Run, error) {
 	return mutate(ctx, s, actor, "task.claim:"+id, req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Run, error) {
+		if held, err := drainingServer(ctx, tx, s.timestamp()); err != nil {
+			return domain.Run{}, err
+		} else if held {
+			return domain.Run{}, domain.Fail(domain.Prerequisite, "Foundation is waiting for active work before the approved server update")
+		}
 		if !a.Founder && a.Mode != "ai" {
 			return domain.Run{}, domain.Fail(domain.Prerequisite, "Founder paused this agent; a new claim requires Founder-authorized resumption")
 		}
@@ -52,6 +57,11 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 		p, err := get[domain.Project](ctx, tx, "projects", t.ProjectID)
 		if err != nil {
 			return domain.Run{}, err
+		}
+		if t.ManagementKey != "" && (req.Kind == "" || req.Kind == domain.ExecutionRun) {
+			if err := s.checkManagementClaim(ctx, tx, a, p, t); err != nil {
+				return domain.Run{}, err
+			}
 		}
 		kind := req.Kind
 		if kind == "" {
@@ -96,6 +106,9 @@ func (s *Store) Claim(ctx context.Context, actor, id string, req domain.ClaimReq
 			if t.ArchivedAt != 0 || p.Archived || t.Repetitive || t.ActiveRun != nil || (t.Status != domain.Todo && t.Status != domain.Paused) {
 				return domain.Run{}, domain.Fail(domain.Prerequisite, "task is not an executable stopped candidate")
 			}
+			if err := requireDependencies(ctx, tx, t); err != nil {
+				return domain.Run{}, err
+			}
 			valid, err := s.validApproval(ctx, tx, p, t, t.Readiness, false)
 			if err != nil {
 				return domain.Run{}, err
@@ -137,14 +150,12 @@ OR (json_extract(data,'$.purpose')='sharing' AND COALESCE(json_extract(data,'$.i
 			return domain.Run{}, err
 		}
 		run := domain.Run{ID: domain.NewID("run"), Kind: kind, TaskID: t.ID, AgentID: a.ID, SpecGeneration: t.SpecGeneration,
+			DiscussionGeneration: t.DiscussionGeneration, ProjectEpoch: p.Epoch, AgentRevision: a.Revision,
 			Attempt: t.Attempts + 1, Provider: req.Provider, Model: req.Model, State: "running", Evidence: []string{}, StartedAt: s.timestamp()}
 		if kind == domain.VerificationRun {
-			run.Attempt, run.ResultGeneration, run.DiscussionGeneration, run.ProjectEpoch, run.AgentRevision = 1, t.ResultGeneration, t.DiscussionGeneration, p.Epoch, a.Revision
+			run.Attempt, run.ResultGeneration = 1, t.ResultGeneration
 		} else if kind == domain.RecoveryRun {
 			run.SourceRunID, run.Attempt = req.SourceRunID, t.RecoveryAttempts+1
-			run.DiscussionGeneration, run.ProjectEpoch, run.AgentRevision = t.DiscussionGeneration, p.Epoch, a.Revision
-		} else {
-			run.DiscussionGeneration, run.ProjectEpoch = t.DiscussionGeneration, p.Epoch
 		}
 		data, err := encode(run)
 		if err != nil {
@@ -242,10 +253,21 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 			return outcome, err
 		}
 		stale := t.SpecGeneration != run.SpecGeneration || t.AssigneeID != a.ID || t.ActiveRun.StopRequested || !approved || project.Archived
-		if !stale && req.Outcome == "completed" && t.BuildID != "" {
-			if run.ProjectEpoch != project.Epoch {
-				return outcome, domain.Fail(domain.Prerequisite, "build execution project authority changed")
+		// A result can arrive after the worker lost the control channel. A
+		// reapproval or a pause/resume during that gap cannot authorize the
+		// older execution retroactively. Keep its evidence for reconciliation.
+		// Certificate rotation and repeated AI requests do not count as pauses.
+		if req.Outcome == "completed" {
+			stale = stale || run.ProjectEpoch != project.Epoch || (!a.Founder && a.Mode != "ai")
+			if !stale && run.AgentRevision > 0 && a.Revision > run.AgentRevision {
+				var pauseRevision int64
+				if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", "pause-revision:"+a.ID).Scan(&pauseRevision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return outcome, err
+				}
+				stale = pauseRevision > run.AgentRevision
 			}
+		}
+		if !stale && req.Outcome == "completed" && t.BuildID != "" {
 			if err := s.validateSubmittedBuild(ctx, tx, t, run, a); err != nil {
 				return outcome, err
 			}
@@ -282,6 +304,15 @@ func (s *Store) Report(ctx context.Context, actor, taskID string, req domain.Rep
 				t.Result = &domain.Result{RunID: run.ID, SpecGeneration: run.SpecGeneration, Summary: req.Summary, Evidence: req.Evidence}
 				if err := s.applyRunFeedback(ctx, tx, project, &t, run, req.OperationID, true); err != nil {
 					return outcome, err
+				}
+				// Feedback can reopen execution. An unresolved discussion also
+				// retains the result for review, without losing the run receipt.
+				if t.Status == domain.Completed && t.SkipsVerification() && t.ArchivedAt == 0 && run.ProjectEpoch == project.Epoch {
+					if open, err := hasOpenQuestions(ctx, tx, t); err != nil {
+						return outcome, err
+					} else if !open {
+						t.Status = domain.Done
+					}
 				}
 			case "paused", "stopped":
 				t.Status = domain.Paused
@@ -354,6 +385,13 @@ func (s *Store) applyRunFeedback(ctx context.Context, tx *sql.Tx, project domain
 		return nil
 	}
 	if !completed || t.Result == nil || t.ArchivedAt != 0 || project.Archived || t.Repetitive || t.AssigneeID == "" {
+		return clearPending()
+	}
+	// Keep the result and clear transient feedback instead of failing the
+	// worker's final report or reopening execution during an open discussion.
+	if open, err := hasOpenQuestions(ctx, tx, *t); err != nil {
+		return err
+	} else if open {
 		return clearPending()
 	}
 	if _, err := activeIdentitySubject(ctx, tx, t.AssigneeID); err != nil {

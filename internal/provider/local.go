@@ -584,6 +584,8 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 		outcomes = []string{"responded"}
 	case "request":
 		outcomes = []string{"responded"}
+	case "responsibility":
+		outcomes = []string{"clear", "blocked", "reviewed"}
 	case "research":
 		outcomes = []string{"researched", "blocked", "paused"}
 	case "task-triage":
@@ -610,7 +612,7 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 		props["acceptance_criteria"] = map[string]any{"type": []string{"string", "null"}}
 	}
 	if phase == "verification" {
-		props["decision"] = map[string]any{"type": "string", "enum": []string{"accept", "rework"}}
+		props["decision"] = map[string]any{"type": "string", "enum": []string{"accept", "rework", ""}}
 		required = append(required, "decision")
 	}
 	if phase == "request" {
@@ -635,6 +637,27 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 			},
 		}
 	}
+	if phase == "responsibility" && !coding && !isConversation {
+		props["read_tools"] = map[string]any{
+			"type": "array", "minItems": 1, "maxItems": domain.MaxResponsibilityTools, "uniqueItems": true,
+			"items": map[string]any{"type": "string", "pattern": domain.ResponsibilityToolNamePattern},
+		}
+		props["follow_up"] = map[string]any{
+			"type": []string{"object", "null"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"task_id": map[string]any{"type": "string"},
+				"draft": map[string]any{
+					"type": "object", "additionalProperties": false,
+					"required": []string{"title", "description", "acceptance_criteria"},
+					"properties": map[string]any{
+						"title":               map[string]any{"type": "string"},
+						"description":         map[string]any{"type": "string"},
+						"acceptance_criteria": map[string]any{"type": "string"},
+					},
+				},
+			},
+		}
+	}
 	if phase == "task-triage" {
 		props["triage"] = map[string]any{
 			"type":                 "object",
@@ -643,7 +666,8 @@ func localReplySchema(phase string, coding, isConversation bool) map[string]any 
 			"properties": map[string]any{
 				"decision":    map[string]any{"type": "string", "enum": []string{"accept", "defer", "decline"}},
 				"assignee_id": map[string]any{"type": "string"},
-				"priority":    map[string]any{"type": "integer", "minimum": 1, "maximum": 4},
+				"depends_on":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": domain.MaxTaskDependencies},
+				"priority":    map[string]any{"type": "string", "enum": []string{"P1", "P2", "P3", "P4"}},
 				"importance":  map[string]any{"type": "integer", "minimum": 1, "maximum": 3},
 			},
 		}
@@ -1159,7 +1183,7 @@ func (m *Manager) invokeLocal(ctx context.Context, inv Invocation, directory str
 	if err := config.Decode(data, &reply); err != nil {
 		return reply, domain.Fail(domain.Provider, "local model did not return the required structured reply")
 	}
-	if err := reply.Validate(); err != nil {
+	if err := inv.validateReply(&reply); err != nil {
 		return reply, err
 	}
 	if err := secure.Create(filepath.Join(directory, "reply.json"), data); err != nil {

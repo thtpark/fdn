@@ -10,6 +10,7 @@ import (
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/releasepolicy"
 	"github.com/thtpark/fdn/internal/software"
 )
 
@@ -131,10 +132,7 @@ func (s *Store) CreateSoftwareBuild(ctx context.Context, actor string, req domai
 		if err != nil {
 			return zero, err
 		}
-		path := product.RecipePath
-		if len(product.RecipePaths) != 0 {
-			path = product.RecipePaths[req.Platform]
-		}
+		path := softwareRecipePath(product, req.Platform)
 		if path == "" {
 			return zero, domain.Fail(domain.Prerequisite, "product has no recipe for this platform")
 		}
@@ -307,6 +305,55 @@ func (s *Store) SubmitSoftwareBuild(ctx context.Context, actor, id string, req d
 	})
 }
 
+func softwareRecipePath(product domain.SoftwareProduct, platform string) string {
+	if len(product.RecipePaths) != 0 {
+		return product.RecipePaths[platform]
+	}
+	return product.RecipePath
+}
+
+// Resolve requirements only from the reviewed build commit. A moving default
+// branch or a worker's checkout must never decide what the server signs.
+func (s *Store) checkSoftwareReleasePolicy(ctx context.Context, q queryer, product domain.SoftwareProduct, manifest domain.SoftwareManifest) error {
+	if manifest.Source.RepositoryID != product.RepositoryID || product.RepositoryID == "" {
+		return domain.Fail(domain.Conflict, "release source differs from the registered product repository")
+	}
+	repo, err := get[domain.HostedRepository](ctx, q, "repositories", product.RepositoryID)
+	if err != nil {
+		return err
+	}
+	if repo.ProjectID != product.ProjectID {
+		return domain.Fail(domain.Denied, "release source must belong to the product project")
+	}
+	bundle, err := s.repositoryBundle(ctx, q, repo, manifest.Source.Commit)
+	if err != nil {
+		return err
+	}
+	read := func(path string, limit int64) ([]byte, error) {
+		return bundle.File(manifest.Source.Commit, path, limit)
+	}
+	policy, err := releasepolicy.Read(read)
+	if err != nil {
+		return domain.Fail(domain.Prerequisite, "invalid or unreadable release-policy.json at the reviewed build commit")
+	}
+	if policy == nil {
+		return nil
+	}
+	var selected releasepolicy.Product
+	for _, platform := range manifest.Platforms {
+		path := softwareRecipePath(product, platform.Platform)
+		rule, err := policy.Match(path)
+		if path == "" || err != nil || selected.ID != "" && selected.ID != rule.ID {
+			return domain.Fail(domain.Prerequisite, "all reviewed platform recipes must match the same release policy product")
+		}
+		selected = rule
+	}
+	if _, err := selected.Check(read, manifest.Version); err != nil {
+		return domain.Fail(domain.Prerequisite, "release history, client or reliability assessment, or version failed policy checks at the reviewed build commit")
+	}
+	return nil
+}
+
 func (s *Store) CreateSoftwareRelease(ctx context.Context, actor string, req domain.SoftwareReleaseRequest, sign func(domain.SoftwareManifest) (string, string, error)) (domain.SoftwareRelease, error) {
 	return mutate(ctx, s, actor, "software.release", req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.SoftwareRelease, error) {
 		var zero domain.SoftwareRelease
@@ -372,6 +419,9 @@ func (s *Store) CreateSoftwareRelease(ctx context.Context, actor string, req dom
 		}
 		if len(product.RecipePaths) != 0 && len(seen) != len(product.RecipePaths) {
 			return zero, domain.Fail(domain.Prerequisite, "all product platform recipes must complete before atomic release publication")
+		}
+		if err := s.checkSoftwareReleasePolicy(ctx, tx, product, manifest); err != nil {
+			return zero, err
 		}
 		slices.SortFunc(manifest.Platforms, func(a, b domain.SoftwarePlatform) int { return strings.Compare(a.Platform, b.Platform) })
 		release.Manifest = manifest

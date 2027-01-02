@@ -253,10 +253,11 @@ credential file, provider inference or model-visible credential UI is exercised.
 | `LOGIN-001` | `TestLoginCommandPrefersOnlyAdvertisedDeviceFlows` and `TestLoginCommandProbeFailureNeverStartsLogin` in [provider tests](../../internal/provider/login_test.go) | Prefer Codex `--device-auth`/Copilot `--device-code` only when login help advertises the exact flag; retain legacy native login otherwise; preserve no-auto-update; failed/cancelled help starts no login. |
 | `LOGIN-002` | `TestNativeAuthenticationPrefersAdvertisedDeviceFlow` in [remote tests](../../internal/remote/native_login_test.go) | The real tmux opener passes the same safe device-flow arguments to a synthetic terminal adapter; no arbitrary flags or copied credentials. |
 | `LOGIN-003` | `TestNativeProviderLoginShowsSupportedDeviceFlowOnHumanTTY` in [native tests](provider_login_test.go) | Both compiled provider-login paths display a synthetic sign-in screen/public link to the actual human TTY using supported device flags. |
+| `LOGIN-004` | `TestCodexProtectedAPIKeyLogin` in [native tests](provider_login_test.go) | Select account or hidden API key login on a human TTY. Check stdin-only delivery, cancellation, unsupported CLIs and absence of secret echoes even on failure. |
 
 ```sh
 go test -race -count=1 ./internal/provider ./internal/remote ./internal/work -run 'Login|NativeAuthentication|AuthenticationNotice'
-go test -count=1 -tags=e2e ./tests/e2e -run '^TestNativeProviderLoginShowsSupportedDeviceFlowOnHumanTTY$'
+go test -count=1 -tags=e2e ./tests/e2e -run '^Test(NativeProviderLoginShowsSupportedDeviceFlowOnHumanTTY|CodexProtectedAPIKeyLogin)$'
 ```
 
 Showing provider sign-in screens/public verification URLs to the authorized

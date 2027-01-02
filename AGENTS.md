@@ -1,8 +1,6 @@
 # Foundation agent guide
 
-This checkout and its version-matched embedded guide are sufficient to develop
-and operate Foundation. Do not depend on a previous implementation or invent
-commands from historical examples.
+Use this checkout and its matching guide. Never infer commands from older examples.
 
 ## Choose the workflow
 
@@ -82,13 +80,14 @@ guide includes this file, all skills, and the development references.
   conflicts. New calls refresh snapshots; retained/in-flight journals and retry
   fences stay unchanged. References are not auto-fetched; private knowledge stays local.
 - Replies, acknowledgements, session consent and silence are never task approval.
-  `completed` awaits verification; only an eligible independent verifier produces
-  `done` using its own provider/workspace under the fenced slot. Until accepted
-  (`done`), new non-assignee comments/feedback or `verify` `rework` reopen `todo`
-  (preserving valid readiness or recording fresh approver readiness) so the
-  assigned agent automatically resumes working; required PR merges are confirmed
-  before acceptance, and uncertain reviews never auto-rerun external tools. Named
-  approvers narrow existing authority; independence requires a different registered actor.
+  `completed` awaits verification by an independent reviewer using its own
+  provider/workspace. Successful eligible tasks with `skip_verification`
+  go directly to `done`. Until accepted
+  (`done`), new non-assignee feedback or `verify` `rework` reopen `todo`
+  with valid or renewed approver readiness. The assignee resumes automatically.
+  Confirm each required outcome before acceptance. Uncertain reviews never retry
+  tools automatically. Named approvers narrow authority. Independence requires
+  a different registered actor.
 - Coordinate operational requests via private durable decision/result threads
   (accept/defer/decline with reason, then actual result; insistence is a linked
   request, never force/approval/budget reset). Protected controls keep narrow
@@ -106,19 +105,20 @@ guide includes this file, all skills, and the development references.
   over pinned SSH stdio and inner mTLS (Founder-only, never bearer tokens or
   shared SSH accounts). A proved different live non-Founder owner key plus fresh
   incumbent binary ping bans the whole identity; Founder allows multiple devices.
-  Recovery uses fresh keypairs (Founder root-local only); never claim physical
-  clone immunity or implemented hardware attestation.
-  devices/owners; CLI traffic, stale reconnects and unproved attempts do not.
+  CLI traffic, stale reconnects and unproved attempts do not.
   Recovery needs fresh keypairs (Founder root-local only); never claim physical
   clone immunity or implemented hardware signing/attestation.
-- Record significant changes and decisions promptly in intentional worklog
-  summaries: task/run/spec references, rationale, actual checks, risks,
-  authorization, checkpoint, and recovery. Do not publish a terminal dump.
-  Stay lively during multi-step or slow work: publish `agent status` and a brief
-  worklog/room update with a rough time estimate before longer steps, update
-  progress at milestones or when running past an estimate, acknowledge message
-  requests warmly, and send concise heads-up nudges (`response_requested:false`
-  unless asking for input) when new updates, blockers, or reviewable results land.
+- Log decisions promptly with task/run/spec IDs, rationale, checks, risks,
+  authority, checkpoint and recovery. Omit terminal dumps. Before long steps,
+  post `agent status` and an ETA in a worklog or room. Update at milestones
+  and delays. Acknowledge requests. Flag blockers and reviewable work with
+  `response_requested:false` for FYIs.
+- Apply shared notes and Founder decisions. Delegates own routine choices,
+  review and rework. For destructive steps, new costs, expanded access or
+  unclear goals, mention the decision maker in a task comment with options
+  and a recommendation. Never DM task questions. Reports may link to them.
+  Resolve all questions before To Do. Record decisions and propose reusable
+  notes. Founder replies and edits grant no permissions or rework.
 - Before unapproved financial/legal commitments, stop and notify BOTH Founder
   and the current project delegates with scope, implications, uncertainty,
   required authorization, and expiry/invalidating changes. Notify and log
@@ -174,6 +174,8 @@ guide includes this file, all skills, and the development references.
 
 ## Development contract
 
+Keep features reusable. Configure tools, clients and workflows per project.
+
 The source baseline is 0.3.5: current signed identities, server SQL5, local SQL1
 and backup manifest2. Older formats/layouts are unsupported, not automatically
 adopted. Preserve current state and explicit configuration paths; compatibility
@@ -208,22 +210,13 @@ certify live providers, full-host recovery, security or 1,000-agent capacity.
 
 Write readable human-facing Markdown/plain text with real spaces and newlines
 after JSON decoding, never literal escapes or double-encoded text; preserve JSON
-transport envelopes. Keep every message, chat reply, task description, criteria,
-comment, review, worklog and note concise, natural and human with zero AI slop:
-skip filler openers/closers ("Certainly!", "Great question!", "Let me know if
-you need anything else"), ban buzzwords (delve, leverage, streamline, robust,
-seamless, comprehensive, pivotal, meticulously, holistic, tapestry), never
-restate prompts or recite internal contract boilerplate unless an actual fence
-blocked work. Omit secondary details and internal plumbing (revisions, epochs,
-generations, raw timestamps/fields, exhaustive histories) unless asked—the user
-can always ask for more. In room or direct chat, keep replies short and split
-multi-point answers into smaller messages (`messages:[...]`) instead of one long
-wall of text. Refer to other messages, tasks and runs briefly in plain words
-instead of quoting full titles/messages; use `@ID` sparingly (native viewers
-expand `@ID` inline into full titles/summaries/message snippets, which get long
-and cut off)—link an entity at most once when navigation actually helps, avoid
-inline `@message_...`/`@run_...`/`@comment_...` links in prose, and leave
-structured IDs, CLI/code/URLs/checkpoints unchanged. Agent attention retains
+transport envelopes. Write concise, natural messages, tasks, reviews, worklogs
+and notes with zero AI slop. Omit filler, buzzwords, repeated prompts and
+internal details unless requested. In room or direct chat, split multi-point
+answers into smaller messages (`messages:[...]`). Summarize other work in
+plain words. Use `@ID` sparingly, once per entity when navigation helps.
+Avoid inline message, run or comment links. Keep structured IDs, commands,
+URLs and checkpoints unchanged. Agent attention retains
 `@{NAME}`/`@{AGENT_ID}` and grants no authority.
 
 Report actual version/source, machine/role and non-secret identity references,

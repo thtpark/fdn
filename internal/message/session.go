@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"math"
 	"net"
 	"slices"
@@ -88,6 +89,30 @@ var payloadHash = sha256.Sum256([]byte(payloadContract))
 // unbuffered net.Pipe connections. ctx owns the entire connection lifetime.
 // A nil handler permits calls/pings out, but rejects incoming business calls.
 func NewSession(ctx context.Context, conn net.Conn, handler Handler) (*Session, error) {
+	return newSession(ctx, conn, handler, false)
+}
+
+// AcceptSession is the server end of an admitted S2 connection. Released
+// clients write Hello concurrently and require their exact digest in reply.
+// Wait for their offer before selecting one of the reviewed schemas. Never
+// reflect arbitrary digests or relax client-side server validation.
+func AcceptSession(ctx context.Context, conn net.Conn, handler Handler) (*Session, error) {
+	return newSession(ctx, conn, handler, true)
+}
+
+type legacyBaseKey struct{}
+
+func LegacyBase(ctx context.Context) int {
+	base, _ := ctx.Value(legacyBaseKey{}).(int)
+	return base
+}
+
+const (
+	payload084 = "090ae7c66b487e12df55293e85b3f46f377310af76789a15ac735286c8fa17a8"
+	payload086 = "13c85bed2ff36fadf096bfacbeba9aa1a347ee0f3096b8207cd149a66e7586c6"
+)
+
+func newSession(ctx context.Context, conn net.Conn, handler Handler, accept bool) (*Session, error) {
 	if ctx == nil || conn == nil {
 		return nil, invalid("message session requires a context and connection")
 	}
@@ -112,18 +137,43 @@ func NewSession(ctx context.Context, conn net.Conn, handler Handler) (*Session, 
 	hello := &wire.Envelope{Body: &wire.Envelope_Hello{Hello: &wire.Hello{
 		Version: ProtocolVersion, PayloadSchemaSha256: payloadHash[:],
 	}}}
-	peer, err := exchange(conn, hello)
+	var peer *wire.Envelope
+	var err error
+	if accept {
+		peer, err = readEnvelope(conn)
+	} else {
+		peer, err = exchange(conn, hello)
+	}
 	if err != nil {
 		return fail(err)
 	}
 	if terminal := peer.GetTerminal(); terminal != nil {
 		return fail(fromFault(terminal))
 	}
+	if accept && peer.GetHello() != nil {
+		offered := peer.GetHello().PayloadSchemaSha256
+		legacy := 0
+		switch hex.EncodeToString(offered) {
+		case payload084:
+			legacy = 84
+		case payload086:
+			legacy = 86
+		}
+		if legacy != 0 {
+			hello.GetHello().PayloadSchemaSha256 = offered
+			ctx = context.WithValue(ctx, legacyBaseKey{}, legacy)
+		}
+	}
 	if peer.GetHello() == nil || peer.GetHello().Version != ProtocolVersion ||
-		!bytes.Equal(peer.GetHello().PayloadSchemaSha256, payloadHash[:]) {
+		!bytes.Equal(peer.GetHello().PayloadSchemaSha256, hello.GetHello().PayloadSchemaSha256) {
 		denied := domain.Fail(domain.Denied, "incompatible message protocol or payload schema")
 		_ = writeEnvelope(conn, faultEnvelope(denied), TerminalWriteTimeout)
 		return fail(denied)
+	}
+	if accept {
+		if err := writeEnvelope(conn, hello, WriteTimeout); err != nil {
+			return fail(err)
+		}
 	}
 	peer, err = exchange(conn, &wire.Envelope{Body: &wire.Envelope_Ready{Ready: &wire.Ready{}}})
 	if err != nil {

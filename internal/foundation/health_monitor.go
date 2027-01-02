@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thtpark/fdn/internal/domain"
@@ -19,11 +20,39 @@ type healthEpisode struct {
 	TaskID             string                `json:"task_id,omitempty"`
 	Sequence           int64                 `json:"sequence"`
 	ReportObservedAt   int64                 `json:"report_observed_at"`
+	LastActionAt       int64                 `json:"last_action_at,omitempty"`
 	ObservationAt      int64                 `json:"observation_at"`
 	RecoveryObservedAt int64                 `json:"recovery_observed_at,omitempty"`
 	RecoveryReason     string                `json:"recovery_reason,omitempty"`
 	RecoveryNextAction string                `json:"recovery_next_action,omitempty"`
 	DeliveryState      string                `json:"delivery_state"`
+	ClearSince         int64                 `json:"clear_since,omitempty"`
+}
+
+// Keep the latest worker episode and at most one oldest overdue delivery.
+// Worker activity can explain a delay without settling the original request.
+// Embedding preserves the existing per-agent setting and its episode fields.
+type healthEpisodes struct {
+	healthEpisode
+	Reply *healthEpisode `json:"reply_overdue,omitempty"`
+	Work  *workWatch     `json:"work_watch,omitempty"`
+}
+
+func (episodes healthEpisodes) current(a healthAssessment) healthEpisode {
+	worker, reply := episodes.healthEpisode, episodes.Reply
+	if reply == nil || reply.Generation != a.generation {
+		return worker
+	}
+	if worker.Generation != a.generation || worker.Incident.ID == "" {
+		return *reply
+	}
+	if worker.Incident.State == "active" && a.diagnostics.Reason != "reply-overdue" {
+		return worker
+	}
+	if reply.Incident.State == "active" || reply.Incident.ResolvedAt > worker.Incident.ResolvedAt {
+		return *reply
+	}
+	return worker
 }
 
 const sessionCleanupAlertGrace int64 = 30
@@ -63,6 +92,9 @@ func (s *Store) deferSessionCleanupAlert(ctx context.Context, tx *sql.Tx, id str
 // SweepHealth observes deterministic server state without invoking workers or AI.
 // Each bounded page and per-agent transaction can be cancelled independently.
 func (s *Store) SweepHealth(ctx context.Context) error {
+	if err := s.expireRolloutChecks(ctx); err != nil {
+		return err
+	}
 	last := ""
 	for {
 		rows, err := s.db.QueryContext(ctx, "SELECT data FROM agents WHERE active=1 AND id>? ORDER BY id LIMIT 128", last)
@@ -80,9 +112,17 @@ func (s *Store) SweepHealth(ctx context.Context) error {
 			last = agent.ID
 		}
 		if len(agents) < 128 {
-			return nil
+			return s.sweepProjectHealth(ctx)
 		}
 	}
+}
+
+func (e healthEpisode) controllerHold() bool {
+	switch e.Cause {
+	case "controller-error:prerequisite", "controller-error:conflict", "controller-error:permission-denied":
+		return true
+	}
+	return false
 }
 
 func healthConditionPresent(episode healthEpisode, assessment healthAssessment) bool {
@@ -94,8 +134,37 @@ func healthConditionPresent(episode healthEpisode, assessment healthAssessment) 
 		return true
 	}
 	h := d.Health
-	if h == nil || episode.ActionKey != assessment.actionKey {
+	if h == nil {
 		return false
+	}
+	if episode.Incident.Kind == "controller-stalled" {
+		if assessment.cause == episode.Cause {
+			return true
+		}
+		return h.StepFinishedAt == 0 && h.LastActionAt <= episode.LastActionAt &&
+			(h.Phase == "checking" || h.Phase == "reconciling" || (episode.ActionKey == assessment.actionKey && (h.Phase == "applying" || h.Phase == "reporting")))
+	}
+	if d.Reason == "controller-stalled" {
+		return false
+	}
+	// A worker starts a scan by clearing its action references, while retaining
+	// its last blocker. That intermediate report is not a distinct action.
+	scanning := h.Phase == "checking" && h.ActionKind == "" && h.JournalID == ""
+	if episode.ActionKey != assessment.actionKey && !scanning {
+		return false
+	}
+	// Retrying an unapplied operation can alternate the controller problem
+	// with its blocker and a rejected out-of-order heartbeat. A current
+	// report proves the connection is live. Keep that one episode without
+	// suppressing a separate action, safety fence or transport failure.
+	if episode.controllerHold() {
+		if h.LastActionAt <= episode.LastActionAt && (d.Reason == "work-prerequisite" || assessment.cause == "controller-error" ||
+			(assessment.cause == "heartbeat-error:conflict" && (h.Blocker == "work-prerequisite" || h.Phase == "applying"))) {
+			return true
+		}
+		if assessment.alert && assessment.cause != episode.Cause {
+			return false
+		}
 	}
 	if h.Blocker == episode.Incident.Kind && !(h.Blocker == "session-fence" && d.Reason == "session-active") {
 		return true
@@ -115,9 +184,107 @@ func healthTransitionObserved(episode healthEpisode, assessment healthAssessment
 			(assessment.authoritative && assessment.diagnostics.Reason == "session-active" && episode.Incident.Kind == "session-fence"))
 }
 
+const providerClearWindow = 5 * time.Minute
+
+// Repeated scans can alternate between a failed operation and an unrelated
+// prerequisite. Wait for fresh observations spanning the quiet window before
+// posting the transition. Never delay an initial failure or a new action.
+func (e *healthEpisode) waitForClearance(a healthAssessment, now int64) bool {
+	if e.Generation != a.generation {
+		return false
+	}
+	switch e.Cause {
+	case "provider-reply-invalid", "provider-timeout-streaming", "provider-stalled", "provider-process-failed", "controller-error:provider-failed":
+	default:
+		if !e.controllerHold() || a.diagnostics.Health != nil && a.diagnostics.Health.LastActionAt > e.LastActionAt {
+			return false
+		}
+	}
+	if e.ClearSince == 0 {
+		e.ClearSince = now
+	}
+	return a.diagnostics.ReceivedAt < e.ClearSince+int64(providerClearWindow/time.Second)
+}
+
 func resolveHealthEpisode(episode *healthEpisode, assessment healthAssessment, now int64) {
 	episode.Incident.State, episode.Incident.ResolvedAt, episode.RecoveryObservedAt = "resolved", now, now
 	episode.RecoveryReason, episode.RecoveryNextAction = assessment.diagnostics.Reason, assessment.diagnostics.NextAction
+}
+
+func newHealthEpisode(assessment healthAssessment, now int64) healthEpisode {
+	var observed, lastAction int64
+	if assessment.diagnostics.Health != nil {
+		observed = assessment.diagnostics.Health.ObservedAt
+		lastAction = assessment.diagnostics.Health.LastActionAt
+	}
+	return healthEpisode{Generation: assessment.generation, Fingerprint: assessment.fingerprint(), Cause: assessment.cause, ActionKey: assessment.actionKey, TaskID: assessment.taskID,
+		Sequence: assessment.sequence, ReportObservedAt: observed, LastActionAt: lastAction, ObservationAt: now, DeliveryState: "pending",
+		Incident: domain.HealthIncident{ID: domain.NewID("incident"), Kind: assessment.diagnostics.Reason, State: "active", Since: assessment.since,
+			Reason: assessment.diagnostics.Reason, NextAction: assessment.diagnostics.NextAction}}
+}
+
+func (a healthAssessment) fingerprint() string {
+	return domain.Hash(fmt.Sprintf("%d:%s:%s", a.generation, a.cause, a.actionKey))
+}
+
+// A read receipt, a new worker phase or another incident cannot close this
+// episode. Check the server-owned disposition for the exact recipient and
+// delivery. Neither another pending request nor a missing row proves settlement.
+func (s *Store) reconcileOverdueReply(ctx context.Context, tx *sql.Tx, agent domain.Agent, episodes *healthEpisodes, assessment healthAssessment, now int64) error {
+	if episodes.Incident.Kind == "reply-overdue" {
+		// Adopt an episode written before reply monitoring was independent.
+		legacy := episodes.healthEpisode
+		episodes.healthEpisode, episodes.Reply = healthEpisode{}, &legacy
+	}
+	if episodes.Reply != nil && episodes.Reply.Generation != assessment.generation {
+		episodes.Reply = nil
+	}
+	// A controller retry may prevent the worker from reaching idle even
+	// once. Keep the reply decision independent of the controller episode.
+	d := assessment.diagnostics
+	if (d.Reason == "work-prerequisite" || d.Reason == "controller-error" || d.Reason == "controller-stalled") &&
+		d.PendingReplies > 0 && now-d.OldestReplyAt > domain.HealthReplyWaitSeconds && watchingWork(agent, assessment) {
+		var err error
+		assessment, err = assessment.overdueReply(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
+	overdue := assessment.diagnostics.Reason == "reply-overdue"
+	if r := episodes.Reply; r != nil && r.Incident.State == "active" && (!overdue || r.ActionKey != assessment.actionKey) {
+		id := strings.TrimPrefix(r.ActionKey, "message:")
+		var settled bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+SELECT 1 FROM messages WHERE id=? AND recipient_id=? AND NOT (`+pendingReplySQL+`)
+UNION ALL
+SELECT 1 FROM room_deliveries WHERE message_id=? AND agent_id=? AND state<>'pending' AND response_requested=1
+)`, id, agent.ID, id, agent.ID).Scan(&settled)
+		if err != nil {
+			return err
+		}
+		if settled {
+			r.Incident.State, r.Incident.ResolvedAt, r.RecoveryObservedAt = "resolved", now, now
+			r.RecoveryReason = "reply-request-settled"
+			r.RecoveryNextAction = "The delivery is no longer pending. Only a message party can verify an actual reply."
+			r.DeliveryState = "pending"
+		}
+	}
+	if r := episodes.Reply; r != nil {
+		if r.DeliveryState != "delivered" {
+			if err := s.deliverHealthEpisode(ctx, tx, agent, r); err != nil {
+				return err
+			}
+		}
+		if r.Incident.State == "active" || r.DeliveryState != "delivered" {
+			return nil
+		}
+	}
+	if overdue {
+		reply := newHealthEpisode(assessment, now)
+		episodes.Reply = &reply
+		return s.deliverHealthEpisode(ctx, tx, agent, &reply)
+	}
+	return nil
 }
 
 func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
@@ -149,14 +316,25 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 	if agent.Founder && !assessment.reported {
 		return s.commit(ctx, tx)
 	}
-	episode, err := healthSetting[healthEpisode](ctx, tx, healthIncidentKey+id)
+	episodes, err := healthSetting[healthEpisodes](ctx, tx, healthIncidentKey+id)
 	if err != nil {
 		return err
+	}
+	hadWatch := episodes.Work != nil
+	if err := s.superviseWork(ctx, tx, agent, assessment, &episodes, now); err != nil {
+		return err
+	}
+	if err := s.reconcileOverdueReply(ctx, tx, agent, &episodes, assessment, now); err != nil {
+		return err
+	}
+	episode := episodes.healthEpisode
+	if assessment.diagnostics.Reason == "reply-overdue" {
+		assessment.alert = false
 	}
 	if err := s.deferSessionCleanupAlert(ctx, tx, id, &assessment, episode, now); err != nil {
 		return err
 	}
-	fingerprint := domain.Hash(fmt.Sprintf("%d:%s:%s", assessment.generation, assessment.cause, assessment.actionKey))
+	fingerprint := assessment.fingerprint()
 	replace := assessment.alert && (episode.Incident.ID == "" || episode.Fingerprint != fingerprint || episode.Incident.State != "active")
 	if episode.Incident.State == "active" && healthConditionPresent(episode, assessment) {
 		replace = false
@@ -170,16 +348,13 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		observed := int64(0)
-		if assessment.diagnostics.Health != nil {
-			observed = assessment.diagnostics.Health.ObservedAt
+		episode = newHealthEpisode(assessment, now)
+	} else if episode.Incident.State == "active" {
+		if assessment.alert || !healthTransitionObserved(episode, assessment) {
+			episode.ClearSince = 0
+		} else if !episode.waitForClearance(assessment, now) {
+			resolveHealthEpisode(&episode, assessment, now)
 		}
-		episode = healthEpisode{Generation: assessment.generation, Fingerprint: fingerprint, Cause: assessment.cause, ActionKey: assessment.actionKey, TaskID: assessment.taskID,
-			Sequence: assessment.sequence, ReportObservedAt: observed, ObservationAt: now, DeliveryState: "pending",
-			Incident: domain.HealthIncident{ID: domain.NewID("incident"), Kind: assessment.diagnostics.Reason, State: "active", Since: assessment.since,
-				Reason: assessment.diagnostics.Reason, NextAction: assessment.diagnostics.NextAction}}
-	} else if !assessment.alert && episode.Incident.State == "active" && healthTransitionObserved(episode, assessment) {
-		resolveHealthEpisode(&episode, assessment, now)
 	}
 	if episode.Incident.ID != "" {
 		if episode.Incident.State == "active" && episode.Fingerprint == fingerprint {
@@ -188,10 +363,13 @@ func (s *Store) sweepAgentHealth(ctx context.Context, id string) error {
 		if err := s.deliverHealthEpisode(ctx, tx, agent, &episode); err != nil {
 			return err
 		}
-		if err := saveHealthSetting(ctx, tx, healthIncidentKey+id, episode); err != nil {
+		if err := s.proposeIncidentTask(ctx, tx, agent, episode); err != nil {
 			return err
 		}
-		if err := s.proposeIncidentTask(ctx, tx, agent, episode); err != nil {
+	}
+	episodes.healthEpisode = episode
+	if episode.Incident.ID != "" || episodes.Reply != nil || episodes.Work != nil || hadWatch {
+		if err := saveHealthSetting(ctx, tx, healthIncidentKey+id, episodes); err != nil {
 			return err
 		}
 	}
@@ -274,7 +452,7 @@ func (s *Store) deliverHealthEpisode(ctx context.Context, tx *sql.Tx, agent doma
 			if state == "resolved" && episode.Incident.State != "resolved" {
 				continue
 			}
-			id := "message_health_" + domain.Hash(episode.Incident.ID+":"+state+":"+recipient)
+			id := domain.HealthMessageID(episode.Incident.ID, state, recipient)
 			var existing string
 			err := tx.QueryRowContext(ctx, "SELECT id FROM messages WHERE id=?", id).Scan(&existing)
 			if err == nil {

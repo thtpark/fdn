@@ -11,95 +11,99 @@ import (
 
 func (s *Store) SendMessage(ctx context.Context, actor string, req domain.MessageRequest) (domain.Message, error) {
 	return mutate(ctx, s, actor, "message.send", req.Command, req, func(tx *sql.Tx, a domain.Agent) (domain.Message, error) {
-		if req.RecipientID == a.ID {
-			return domain.Message{}, domain.Fail(domain.Invalid, "messages to yourself are not allowed; choose another recipient")
-		}
-		if err := domain.CheckText(req.Body, "message body", 32768, len(req.AttachmentIDs) == 0); err != nil {
+		return s.sendMessage(ctx, tx, a, req)
+	})
+}
+
+func (s *Store) sendMessage(ctx context.Context, tx *sql.Tx, a domain.Agent, req domain.MessageRequest) (domain.Message, error) {
+	if req.RecipientID == a.ID {
+		return domain.Message{}, domain.Fail(domain.Invalid, "messages to yourself are not allowed; choose another recipient")
+	}
+	if err := domain.CheckText(req.Body, "message body", 32768, len(req.AttachmentIDs) == 0); err != nil {
+		return domain.Message{}, err
+	}
+	action, system, err := s.prepareMessageAction(ctx, tx, a, req)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if !system {
+		if _, err := activeIdentitySubject(ctx, tx, req.RecipientID); err != nil {
 			return domain.Message{}, err
 		}
-		action, system, err := s.prepareMessageAction(ctx, tx, a, req)
+	}
+	if !slices.Contains([]string{"human", "ai", "service"}, req.Origin) || !slices.Contains([]string{"direct", "request", "authentication", "permission", "session"}, req.Kind) {
+		return domain.Message{}, domain.Fail(domain.Invalid, "message requires a supported declared origin and kind")
+	}
+	if req.Kind == "permission" && req.Origin != "service" {
+		return domain.Message{}, domain.Fail(domain.Invalid, "permission handoffs require service origin")
+	}
+	if req.Kind != "direct" && req.Kind != "request" && req.ResponseRequest {
+		return domain.Message{}, domain.Fail(domain.Invalid, "protected handoffs cannot request automatic AI responses")
+	}
+	now := s.timestamp()
+	expiresAt := req.ExpiresAt
+	if req.Kind == "authentication" || req.Kind == "permission" {
+		if expiresAt == 0 {
+			expiresAt = now + domain.AuthenticationRequestTTL
+		}
+		if expiresAt <= now || expiresAt > now+domain.AuthenticationRequestTTL {
+			return domain.Message{}, domain.Fail(domain.Invalid, "authentication and permission message expiry must be in the next 900 seconds")
+		}
+	} else if expiresAt != 0 {
+		return domain.Message{}, domain.Fail(domain.Invalid, "only authentication and permission messages may set an expiry")
+	}
+	m := domain.Message{ID: domain.NewOrderedID("message"), SenderID: a.ID, RecipientID: req.RecipientID, Body: req.Body,
+		Origin: req.Origin, Kind: req.Kind, Urgent: req.Urgent, ResponseRequest: req.ResponseRequest, State: "pending", CreatedAt: now, ExpiresAt: expiresAt, Revision: 1}
+	if req.Help != nil {
+		if req.Origin != "service" || (req.Kind != "authentication" && req.Kind != "permission") ||
+			req.Help.Mode != "tmux" || req.Help.ScreenID != "" || req.Help.ApplicationID != "" || req.Help.DesktopFallback ||
+			(req.Help.Purpose != "authentication" && req.Help.Purpose != "terminal") ||
+			(req.Help.Purpose == "authentication" && !domain.ValidProvider(req.Help.Provider)) ||
+			(req.Help.Purpose == "terminal" && req.Help.Provider != "") {
+			return m, domain.Fail(domain.Invalid, "protected local help requires an exact terminal/provider scope; screen help uses assistance request")
+		}
+		m.Help = req.Help
+		m.ServerObservedAt = now
+	}
+	if len(req.AttachmentIDs) != 0 {
+		if system || (req.Kind != "direct" && req.Kind != "request") {
+			return m, domain.Fail(domain.Invalid, "attachments are limited to ordinary private agent messages")
+		}
+		m.Attachments, err = s.resolveAttachments(ctx, tx, a.ID, req.RecipientID, req.AttachmentIDs)
+		if err != nil {
+			return m, err
+		}
+	}
+	if err := checkInlineAttachments(m.Body, m.Attachments); err != nil {
+		return m, err
+	}
+	m.ThreadID, m.Request, m.Insistence = m.ID, action, req.Insistence
+	if req.ReplyToID != "" {
+		parent, err := get[domain.Message](ctx, tx, "messages", req.ReplyToID)
 		if err != nil {
 			return domain.Message{}, err
 		}
-		if !system {
-			if _, err := activeIdentitySubject(ctx, tx, req.RecipientID); err != nil {
-				return domain.Message{}, err
-			}
+		if parent.Kind == "agent-operation" || parent.AgentOperation != nil ||
+			!((parent.SenderID == a.ID && parent.RecipientID == req.RecipientID) || (parent.RecipientID == a.ID && parent.SenderID == req.RecipientID)) {
+			return domain.Message{}, domain.Fail(domain.Denied, "reply must stay between the original private message parties")
 		}
-		if !slices.Contains([]string{"human", "ai", "service"}, req.Origin) || !slices.Contains([]string{"direct", "request", "authentication", "permission", "session"}, req.Kind) {
-			return domain.Message{}, domain.Fail(domain.Invalid, "message requires a supported declared origin and kind")
+		if req.Insistence && (parent.Request == nil || parent.SenderID != a.ID || action == nil) {
+			return domain.Message{}, domain.Fail(domain.Denied, "only the issuer may insist through a new independently authorized request")
 		}
-		if req.Kind == "permission" && req.Origin != "service" {
-			return domain.Message{}, domain.Fail(domain.Invalid, "permission handoffs require service origin")
+		m.ThreadID, m.ReplyToID = parent.ThreadID, parent.ID
+		if m.ThreadID == "" {
+			m.ThreadID = parent.ID
 		}
-		if req.Kind != "direct" && req.Kind != "request" && req.ResponseRequest {
-			return domain.Message{}, domain.Fail(domain.Invalid, "protected handoffs cannot request automatic AI responses")
-		}
-		now := s.timestamp()
-		expiresAt := req.ExpiresAt
-		if req.Kind == "authentication" || req.Kind == "permission" {
-			if expiresAt == 0 {
-				expiresAt = now + domain.AuthenticationRequestTTL
-			}
-			if expiresAt <= now || expiresAt > now+domain.AuthenticationRequestTTL {
-				return domain.Message{}, domain.Fail(domain.Invalid, "authentication and permission message expiry must be in the next 900 seconds")
-			}
-		} else if expiresAt != 0 {
-			return domain.Message{}, domain.Fail(domain.Invalid, "only authentication and permission messages may set an expiry")
-		}
-		m := domain.Message{ID: domain.NewOrderedID("message"), SenderID: a.ID, RecipientID: req.RecipientID, Body: req.Body,
-			Origin: req.Origin, Kind: req.Kind, Urgent: req.Urgent, ResponseRequest: req.ResponseRequest, State: "pending", CreatedAt: now, ExpiresAt: expiresAt, Revision: 1}
-		if req.Help != nil {
-			if req.Origin != "service" || (req.Kind != "authentication" && req.Kind != "permission") ||
-				req.Help.Mode != "tmux" || req.Help.ScreenID != "" || req.Help.ApplicationID != "" || req.Help.DesktopFallback ||
-				(req.Help.Purpose != "authentication" && req.Help.Purpose != "terminal") ||
-				(req.Help.Purpose == "authentication" && !domain.ValidProvider(req.Help.Provider)) ||
-				(req.Help.Purpose == "terminal" && req.Help.Provider != "") {
-				return m, domain.Fail(domain.Invalid, "protected local help requires an exact terminal/provider scope; screen help uses assistance request")
-			}
-			m.Help = req.Help
-			m.ServerObservedAt = now
-		}
-		if len(req.AttachmentIDs) != 0 {
-			if system || (req.Kind != "direct" && req.Kind != "request") {
-				return m, domain.Fail(domain.Invalid, "attachments are limited to ordinary private agent messages")
-			}
-			m.Attachments, err = s.resolveAttachments(ctx, tx, a.ID, req.RecipientID, req.AttachmentIDs)
-			if err != nil {
-				return m, err
-			}
-		}
-		if err := checkInlineAttachments(m.Body, m.Attachments); err != nil {
-			return m, err
-		}
-		m.ThreadID, m.Request, m.Insistence = m.ID, action, req.Insistence
-		if req.ReplyToID != "" {
-			parent, err := get[domain.Message](ctx, tx, "messages", req.ReplyToID)
-			if err != nil {
-				return domain.Message{}, err
-			}
-			if parent.Kind == "agent-operation" || parent.AgentOperation != nil ||
-				!((parent.SenderID == a.ID && parent.RecipientID == req.RecipientID) || (parent.RecipientID == a.ID && parent.SenderID == req.RecipientID)) {
-				return domain.Message{}, domain.Fail(domain.Denied, "reply must stay between the original private message parties")
-			}
-			if req.Insistence && (parent.Request == nil || parent.SenderID != a.ID || action == nil) {
-				return domain.Message{}, domain.Fail(domain.Denied, "only the issuer may insist through a new independently authorized request")
-			}
-			m.ThreadID, m.ReplyToID = parent.ThreadID, parent.ID
-			if m.ThreadID == "" {
-				m.ThreadID = parent.ID
-			}
-		} else if req.Insistence {
-			return domain.Message{}, domain.Fail(domain.Invalid, "insistence requires a linked earlier request")
-		}
-		if _, err := insertMessage(ctx, tx, m); err != nil {
-			return m, err
-		}
-		if err := s.maintenanceMessage(ctx, tx, m); err != nil {
-			return m, err
-		}
-		return m, s.recordReplyLoop(ctx, tx, m)
-	})
+	} else if req.Insistence {
+		return domain.Message{}, domain.Fail(domain.Invalid, "insistence requires a linked earlier request")
+	}
+	if _, err := insertMessage(ctx, tx, m); err != nil {
+		return m, err
+	}
+	if err := s.maintenanceMessage(ctx, tx, m); err != nil {
+		return m, err
+	}
+	return m, s.recordReplyLoop(ctx, tx, m)
 }
 
 func insertMessage(ctx context.Context, tx *sql.Tx, m domain.Message) (domain.Message, error) {

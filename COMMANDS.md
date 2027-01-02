@@ -4,6 +4,127 @@ This catalog covers implemented Go commands only. Capitalized IDs/paths in
 examples are placeholders; replace them with validated actual values.
 Installation/enrollment/authentication/approval are separate operations.
 
+## Release policies
+
+A repository may declare one or more products in a root `release-policy.json`.
+For a release task, inspect the actual checkout and the applicable author or
+reviewer requirements. A policy never grants permission to merge, publish,
+deploy, spend money or execute commands. Read it again if the checkout changes.
+
+```sh
+agent-cli release policy --root .
+agent-cli release check --root . --product foundation
+```
+
+Both commands are local and read-only. The product ID can be omitted for a
+single product. A missing policy is reported explicitly. A successful check
+confirms the structural requirements. Reviewers still check accuracy against
+the diff and test evidence. For a hosted software promotion the server checks
+the pinned Git bundle independently before signing. Repositories without a
+policy keep the existing release flow.
+
+If a product declares `client_compatibility`, inspect its client list and
+assessment directory with `release policy`. For every change in the candidate,
+`release check` returns a `client_compatibility.changes` entry with one outcome
+per declared client. Review each `supported` claim and `excluded` rationale.
+Report every `gap` and its `next_step` even if automated checks passed.
+The [assessment format](DEVELOPMENT.md#client-compatibility-assessments)
+is repository-defined in scope and independent of the protocol verdict.
+
+When a product also declares `reliability`, `release check` returns a
+[`reliability.changes` contract](DEVELOPMENT.md#reliability-assessments) for
+every client assessment change. It checks that the named fault tests exist
+in the selected source. Verify the test results separately in the acceptance
+suite before approving the candidate. No policy field can run tests.
+
+## Foundation history
+
+`agent-cli history` and `agent-service history` show the newest 50 embedded
+milestones offline. `partial: true` identifies this limited local archive.
+Use `agent-cli history --server` for the enrolled Foundation's complete
+timeline. `fdn-service history` reads that build's full archive offline.
+
+```sh
+agent-cli history --from 0.3.96 --to 0.3.98
+agent-cli history --server --view overview
+agent-cli history --server --view impact --from 0.3.89
+agent-cli history --server --search 0.3.9 --limit 8
+agent-cli history --server --limit 50 --cursor CURSOR
+agent-cli protocol --profile query.tasks.v1,query.projects.v1
+```
+
+All views return the newest matches first. `--from VERSION` excludes that
+milestone. `--to VERSION` includes it. Omit bounds for the available range.
+Equal endpoints yield no changes. Unknown, reversed or unavailable versions
+are errors. The release immediately before the offline bundle is also a
+valid exclusive starting point.
+
+* `--view releases` lists versions with their status, changes and migration
+  notes. Use `--search PREFIX` in this view to find a version by number.
+* `--view overview` groups the requested changes into at most 50 milestones.
+  Narrow the range to see finer detail. A summary highlights selected changes.
+* `--view impact` lists the versions with recorded upgrade guidance. Review
+  every page before planning a large jump. Published status, historical notes
+  and cached results never authorize installation.
+
+The default page size is 50. `--limit` accepts 1 through 100. A page may end
+sooner at the byte limit. Repeat the same query and source with `--cursor`
+set to the last response's `next_cursor`. Stop when it is absent or empty.
+If the archive changes, restart at the first page. `total` counts all
+matching rows, including those on other pages.
+
+Desktop and embedded queries use `foundationHistory` for bundled history and
+`serverHistory` for the authenticated server. They accept `start`, `end`,
+`view`, `search`, `cursor` and `limit`. The viewers label bundled and saved
+pages separately so readers can tell when they are offline.
+
+`agent-cli protocol` negotiates the default `foundation-1` profile. A client
+may also pass a comma-separated offer of versioned operations. Read
+`selected`, `unsupported` and `notices` separately. A deprecated selection
+works through the warning release. `removed_in: next` means the next release,
+whose number replaces this marker when known. Workers acknowledge the
+manifest and surface warnings in `work status`. Reconnection recovers missed
+notices. Check an operation's replacement before changing a client.
+`protocol` is also an authenticated observer read.
+
+### Rehearse and share a converter
+
+`agent-cli migration test --input FILE` runs offline on synthetic string
+records. One example uses a simple field rename and a missing-field default.
+
+```json
+{
+  "source": 1, "target": 3,
+  "programs": [
+    {"from": 1, "to": 2, "edits": [{"op": "rename", "key": "lang", "to": "locale"}]},
+    {"from": 2, "to": 3, "edits": [{"op": "default", "key": "display", "value": "compact"}]}
+  ],
+  "fixture": {"lang": "ko"},
+  "expected": {"locale": "ko", "display": "compact"}
+}
+```
+
+These are example metadata format numbers. Local SQLite is still SQL1.
+Omit `programs` to infer a lossless program for an unambiguous example.
+`artifact` is the proposed program and digest. `output` and the before/after
+hashes describe the rehearsal. A failed check produces no live changes.
+
+- `agent-cli migration publish --input FILE` rehearses the same input and
+  shares the program as an intentional team-readable Foundation project
+  idea. Default literals are part of the program. Use only nonsecret synthetic
+  values. Fixtures and output records stay local. Retain the original
+  `--operation-id` on uncertain delivery.
+- `agent-cli migration list [--limit N] [--cursor CURSOR]` lists candidate
+  digests and immutable publication version IDs. Follow `next_cursor` even
+  if a filtered page is empty.
+- `agent-cli migration reuse VERSION_ID --input FILE` rehearses that exact
+  candidate with new `fixture` and `expected` records and matching format
+  numbers. Omit `programs`. Review the independent result before adoption.
+
+Publishing or replaying a proposal cannot write live state. Production use
+requires [independent acceptance](IMPROVEMENT.md#worker-migration-programs)
+and inclusion in the approved destination release.
+
 ## Invocation, input and outcomes
 
 Global flags precede the command. Entity IDs precede leaf flags:
@@ -86,6 +207,8 @@ All ordinary commands below use the same JSON envelope and enrolled identity.
 | `agent-cli build run` | `BUILD_ID`; only inside its admitted coding task using local FDN_WORK_TASK/FDN_WORK_RUN; matching verified submitted custody returns without compilation/upload/new journal, retaining original provenance; other builds use bounded steps/output verification under the existing workspace/slot; foreign targets require the registered product's exact `cross-build:HOST:TARGET` label and independent native consumer verification |
 | `agent-cli build result` | `BUILD_ID --input FILE`: run_id/bundle_file_id/toolchain/summary; exact active assignee, complete output hashes/modes; not task acceptance |
 | `agent-cli build download` | `BUILD_ID --output NEW_FILE`; authenticated hash-verified immutable submitted build bytes for independent review; owner-only new destination, no overwrite or task acceptance |
+| `agent-cli release policy` | `[--root PATH] [--product ID]` reads the checkout's author and reviewer requirements offline |
+| `agent-cli release check` | `[--root PATH] [--product ID]` validates the candidate version, prepared history and applicable migration evidence without publishing |
 | `agent-cli release create` | `--input FILE`: product_id/build_ids/reason; current authority, distinct declared platform builds and independent accepted task results, separate configured distribution signer |
 | `agent-cli release list` | `--product ID [--cursor CURSOR --limit N]`; immutable release versions |
 | `agent-cli release show` | `RELEASE_ID`; signed exact internal manifest; not installation authority |
@@ -308,14 +431,14 @@ Configuration patches accept only `poll_seconds` (1-3600),
 `planning_model` (optional safe model ID used for tool-disabled planning/message
 phases when no task model is pinned), `research_interval_hours` (12 or 24),
 `automatic_provider_updates`, `allow_workspace_tools`, `provider_paths`,
-`screens`, and `ssh`. Provider paths are absolute and only
+`responsibility_tools`, `screens`, and `ssh`. Provider paths are absolute and only
 name codex/copilot/antigravity. Transport/provider-path changes require service restart.
 Streaming provider calls extend their initial deadline while frames actively
 arrive (up to the invocation/workspace ceiling) and fail early if output stalls.
-From 0.3.22, `allow_workspace_tools` is a retained legacy configuration slot,
-not an extra local permission gate. Fresh defaults are true; old false values
-do not block automatic owned project directories. Explicit binding disables,
-inode/ownership checks and task/mode/uncertainty/OS/financial authority remain.
+`allow_workspace_tools` must be true for [responsibility readers](#using-local-readers).
+An empty reader list grants no access. As of 0.3.22, a false value still allows
+automatic owned project directories. Workspace binding, ownership, task, mode,
+OS and financial permissions continue to apply independently.
 
 From 0.3.31, `agent-cli` and `agent-service` select configuration in this order:
 explicit `--config`, local `FDN_WORKER_CONFIG`, then the normal HOME default.
@@ -448,12 +571,14 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli agent show` | `AGENT`; current role, authoritative mode/revision, Founder request attribution and public status |
 | `agent-cli agent status` | `--input FILE`: required `text` (single line, max160 characters), intentional non-secret self-publication; explicit empty text restores automatic activity; no target/priority/time/mode override |
 | `agent-cli agent diagnose` | `AGENT_ID [--refresh]`; default is saved read-only `AgentDiagnostics` for Founder/self; `--refresh` submits a durable Founder-only diagnostic `AgentOperation` |
+| `agent-cli agent recovery` | `AGENT_ID` returns private observations of isolated work to Founder or the affected agent. |
+| `agent-cli agent recheck` | `AGENT_ID --input FILE` takes an exact `recovery_id` and a nonsecret `reason`. Founder may request one eligibility scan when offered. |
 | `agent-cli agent reset` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only identity-preserving runtime reset, including Founder itself; inspect actual result with `agent operation` |
 | `agent-cli agent restart` | `AGENT_ID --input FILE`: required non-secret `reason`; Founder-only signed native identity/worker service restart through independently provisioned Foundation maintenance routes; queued is not restarted |
 | `agent-cli agent repair` | `AGENT_ID --input FILE`; Founder-only `SessionRecoveryRequest` for one exact closed session and fresh observed fence SHA256; returns `AgentOperation`, never accepts caller cleanup proof |
 | `agent-cli agent operation` | Exactly `REQUEST_ID` from `data.id`; bodyless GET of the common diagnostic-refresh/session-recovery state and safe result, visible only to its requester Founder or target |
 | `agent-cli agent mode` | `AGENT --input FILE`: mode ai/manual, reason and revision; Founder alone pauses/resumes any target |
-| `agent-cli agent preferences` | `AGENT [--input FILE]`; Founder or self may set optional `provider`/`model` with required `reason`; optional `catalog:{binding_id,generation}` pins currently authenticated computer/model choices; independent revision/exact replay, no mode or running-call changes |
+| `agent-cli agent preferences` | `AGENT [--input FILE]` lets Founder or self set `provider`/`model` with a required `reason`. An optional `catalog:{binding_id,generation}` pins computer/model choices. Only Founder may set `catalog.allow_unverified_codex` for saved Codex suggestions. Preferences use independent revisions and exact replay and leave mode and running calls unchanged. |
 | `agent-cli agent request-sign-in` | `AGENT --input FILE`: `provider` (codex/copilot/antigravity), required `reason`, optional `project_id`; Founder-only protected sign-in handoff request (including account/API-key change when already signed in), valid for 15 minutes; no login, inference or mode change |
 | `agent-cli agent revoke` | `AGENT`; Founder only, not Founder itself; duplicate-owner auto-ban applies only to non-Founders |
 | `agent-cli agent register` | `--input SIGNED_PUBLIC [--output PUBLIC_PROFILE]`; Founder-only new signed public-key registration |
@@ -469,8 +594,44 @@ unimplemented `agent-cli service stop` command.
 | `agent-cli project show` | `PROJECT` |
 | `agent-cli project create` | `--input FILE`: `name`, `description`; consumes specific creation grant for non-Founder |
 | `agent-cli project change` | `PROJECT --input FILE`: reason + optional name/description/archived; current authority, advances epoch |
-| `agent-cli project delegate` | `PROJECT --input FILE`: `agent_id`, `revoke`; grant Founder-only, revoke project authority |
+| `agent-cli project delegate` | `PROJECT --input FILE`: `agent_id`, `revoke`, optional `verification_only`. Only the Founder may grant a delegate or manage verification-only access. Project authority may revoke a delegate. |
 | `agent-cli project authorize` | `--input FILE`: `agent_id`, `revoke`; Founder-issued specific creation authorization |
+
+### Choose a project delegate and review coverage
+
+Read `project show PROJECT` first. Check the current project revision, active
+members, existing `delegates` and `verifiers`. For a new manager, submit
+`{"agent_id":"agent_example","revoke":false}` to `project delegate PROJECT`
+with the current revision and a unique operation ID. A change to full
+delegation advances the project epoch. Avoid repeating existing grants.
+For a backup reviewer, use a separate eligible agent and submit
+`{"agent_id":"agent_peer","verification_only":true,"revoke":false}`.
+This preserves project readiness. Revoke just that role with the same flag
+and `"revoke":true`. Reviews relying on the withdrawn role stop. A reviewer
+cannot assign work, grant readiness or merge code by virtue of this role.
+Named reviewer restrictions still apply. Never assign one person to verify
+their own work.
+
+An active AI delegate reviews unresolved To Do items and scheduled templates,
+then considers unassigned work, drafts and backlog. The delegate prioritizes
+work, respects existing assignments and provider choices, and checks capacity
+before pulling more backlog. Approval binds the current specification,
+discussion and project. A schedule change requires a new readiness decision.
+Disabled schedules, restore holds, deliberate pauses and unresolved questions
+do not trigger automatic resumption. A deferred item can be reconsidered later.
+When the requester explicitly names themselves among independent approvers
+for a new ordinary task, a delegate gives their initial signoff up to one
+health reporting window. It works on other items meanwhile and checks for
+an existing approval before considering that task again. This does not
+delay recurring schedules, rework or renewal of an existing approval.
+
+Uncertain retries and stopped verification remain on hold. After a grace
+period, an eligible independent delegate may receive a separate inspection
+task. It must reconcile the recorded run and actual effects before any
+decision. Finishing the inspection leaves the source decision separate.
+No inspection replenishes retry budgets. Check the original task's history,
+runs and worklog for the actual disposition. If coverage is missing or work
+stalls, the server can send a private, deduplicated alert to the Founder.
 
 Founder devices share one `agent_id`, role, automation mode and active work slot.
 Each additional device has its own `device_id`, signed request, keys and
@@ -564,7 +725,8 @@ closed rather than installing a different release.
 | --- | --- |
 | `agent-cli upgrade check` | `[--platform linux-amd64\|linux-arm64\|darwin-arm64] [--input TARGETS --via-foundation]`; Founder-only published release and actual target-owned inventory; durable inspection metadata, no mode/package/service changes |
 | `agent-cli upgrade plan` | `--input TARGETS --output PLAN [--via-foundation]`; private exact target/source/nonce/hash plan and off-host `PLAN.agekey`; no installation; a pending plan2 resumes only with the same operation/targets/output/key |
-| `agent-cli upgrade apply` | `--input PLAN`; record a scoped temporary pause, authorize exact permits and queue private target-owned maintenance requests; returns queued, never installed |
+| `agent-cli upgrade apply` | `--input PLAN [--rollout-window 4h [--automatic-workers\|--follow-server\|--recover-from OLDPLAN]]` records a temporary pause and submits private maintenance. The optional window delegates the approved sequence to Foundation. Check status for actual results |
+| `agent-cli upgrade fleet` | Founder-only worker update counts from one snapshot. Optional `--details` returns individual states. |
 | `agent-cli upgrade status` | `--input PLAN [--via-foundation\|--operator]`; read retained planning/preflight without dispatch, or request target-owned native status; explicit retained operator recovery works while Foundation is offline; no install/retry authority |
 | `agent-cli upgrade-lease` | Internal native-helper command, bounded protobuf stdin/stdout only; exact issuer/target requests a fresh server nonce proof; no installer/inference |
 | `agent-service upgrade-helper` | `--policy FILE`; administrator-provisioned worker updater, bounded protobuf stdin/stdout only |
@@ -608,6 +770,14 @@ durable private control/evidence records, not an ordinary recipient message,
 provider call, work slot, pause, backup, installation or start authorization.
 
 The original operator format remains explicit for bootstrap/offline recovery:
+Agent targets in `upgrade check` can report `official_rollbacks` (archives
+with matching verified records), `protected_archives` (other official
+archives, including partial backups), and `current_rollback` (exactly one
+matching the installed release). Missing fields mean the receiver could
+not supply an inventory. Inspection checks metadata and archive headers.
+Full digest checks run during verification and retention. Inspection
+never removes files.
+
 TARGETS is a private JSON file with `targets` (1-32 exact entries): `role`
 (`foundation`/`agent`), `target_id` (Foundation instance ID or stable agent ID),
 `platform`, `ssh` (host, user, port, identity_file, known_hosts_file), fixed
@@ -646,7 +816,174 @@ retaining exact pending reports for the new process rather than repeating
 installation. These permission controls do not grant OS privilege or publish
 the release.
 
-`apply` authenticates Founder on the server, pauses affected agents (all agents
+Before submission, `upgrade apply` checks the retained age key against every
+planned recipient. Updated receivers check disk space before service shutdown.
+During an approved official server upgrade, compatible receivers can reclaim
+obsolete verified installer ZIPs on the staging or backup volume. They keep
+the running and previous downloads and all backups. Status checks are read-only.
+A space refusal leaves the existing service state intact. For a failure during
+the backup, inspect `upgrade status --input PLAN` and the original request.
+The worker may have restarted its identity service solely to deliver that
+failure. Keep the runner paused and follow the
+[native storage and recovery guidance](DEPLOYMENT.md#disk-space-before-native-shutdown).
+
+For a Foundation-routed plan2, the manual Founder can use
+`agent-cli upgrade apply --input PLAN --rollout-window 4h`. Choose a duration
+from 15m to 24h in whole seconds. This gives Foundation a deadline for
+admitting the exact targets in order. It commits the approval, pauses and
+first request together. The Founder can disconnect after acceptance.
+Each later worker answers a new challenge after its predecessors verify.
+Each permit still lasts at most 15 minutes and the 30-second start lease must
+fit inside the remaining authority. A job already admitted may finish later.
+
+Keep PLAN and PLAN.agekey private. After a disconnect or uncertain reply use
+`agent-cli upgrade status --input PLAN`. This reads the server record for
+`rollout-submitting` or `rollout-accepted` without issuing any new action.
+An absent record can mean submission is still in flight. Never repeat apply.
+A blocked result preserves the temporary pauses for Founder reconciliation.
+Inspect the last step and any pending receipts before planning more work.
+The window requires compatible endpoints and cannot fall back to operator
+access or to the original submission path.
+
+For delegated releases from 0.3.92 on a compatible server, `running` with
+all installation steps completed means final verification is pending.
+Each activated receiver checks its own services and encrypted rollback.
+Read the rollout state and reason. Only `completed` confirms the whole
+sequence, including restoration of unchanged temporary AI pauses. A failed
+check or a 15-minute verification timeout preserves receipts and pauses.
+
+#### Let workers request the verified release
+
+Use this option once Foundation, the approving Founder CLI and identity
+service, and the workers' supervised receivers support 0.3.94 or later.
+On older installations, follow the [0.3.94 upgrade procedure](DEPLOYMENT.md#upgrade-to-0394)
+first. Check `autonomous_workers_supported` in `agent-cli upgrade check`.
+This flag indicates compatibility. A manual Founder must still approve
+each new release.
+
+Put only the Foundation server in the private TARGETS file. Use the
+Foundation route and its actual Linux platform. For example, with a new
+plan path, run the following commands once.
+
+```sh
+agent-cli upgrade plan --input TARGETS --output PLAN --via-foundation
+agent-cli upgrade apply --input PLAN --rollout-window 4h --automatic-workers
+```
+
+Apply verifies the three official native packages for the same version
+and commit. It saves `automatic_workers` and `worker_releases` alongside
+the single server item before submitting. Keep PLAN and PLAN.agekey
+private for as long as any associated backup may need recovery.
+
+On servers running 0.3.96 or later, new server-only plans approved with
+`--rollout-window` can start while agents are working, paused, offline or
+updating. Only `--automatic-workers` authorizes later worker self-updates.
+The server uses its own preflight, installation permit, start lease, cold
+backup and final checks. It does not pause agents or inspect the fleet for
+readiness. Workers keep their own admission checks. The original request and
+status still govern updates submitted on an older server.
+
+On a 0.3.94 or 0.3.95 server, `upgrade status --input PLAN` can show a `running`
+rollout with a `waiting` server step. Foundation holds new task starts
+while existing tasks and sessions finish. Agent modes stay unchanged.
+The monitor checks every 15 seconds. The original server challenge lasts
+at most 15 minutes and must have at least 30 seconds left to start.
+The four-hour window cannot extend it. Once quiet, Foundation performs
+the temporary pause and queues the signed server request. If time runs
+out first, the hold ends and the server step shows `blocked`. Inspect
+the original status before preparing any fresh approval.
+
+The start window covers the server. After Foundation verifies the running
+release and encrypted rollback and restores unchanged pauses, its approval
+can serve eligible AI workers **beyond that window**, including workers
+enrolled later. It remains bound to this instance, running version and
+commit, and the approving manual Founder's unchanged authority and device.
+The next release requires another approval.
+
+Each eligible worker checks for its own package when idle, claims a fresh
+permit and handles its own installation and verification. Manual agents
+remain manual. The Founder's local installation is separate. A busy or
+offline worker can catch up later. Preserve a failed claim for inspection.
+
+Use `agent-cli upgrade status --input PLAN` to read the server result after
+submission, including after a lost reply. Never resubmit apply. For workers
+use `agent-cli upgrade fleet`. Its one snapshot returns `total` and six
+mutually exclusive counts, `current`, `waiting`, `updating`, `verified`,
+`blocked` and `manual`. The total includes active manual workers and excludes
+the Founder and disabled identities. `current` means a fresh report matches
+the running server build. `verified` means the worker completed its update
+and rollback checks. `waiting` can mean current evidence is missing.
+Check the private maintenance request for an individual failure. Fleet
+inspection creates no preflights or permits.
+
+For a drill-down, `agent-cli upgrade fleet --details` returns the same
+snapshot as an array of `context_key` (agent ID), `state` and `text`. Only
+a confirmed capacity refusal on the current blocked claim supplies text.
+Empty text means no detailed measurement is available, including on older
+servers. Read the selected agent’s environment separately for its last
+reported running version, disk capacity and freshness. These observations
+never authorize a retry. The default count response is unchanged.
+
+#### Let workers follow a verified server
+
+With a compatible Founder CLI and a server already on 0.3.94 or newer,
+include Foundation first and the selected enrolled AI workers in a single
+Foundation-routed plan. Submit the exact release once with
+`agent-cli upgrade apply --input PLAN --rollout-window 4h --follow-server`.
+An older server requires the existing sequential procedure. Neither a
+published release nor a version change alone authorizes any installation.
+
+The CLI can check up to four Foundation targets at once. Compatible plans
+also collect initial challenges concurrently, recording each acknowledgement
+before polling for the result. The saved target order and release stay fixed.
+
+Only the server receives the first permit. After its activated receiver
+reports verified services, release and encrypted rollback, Foundation
+requests new challenges from every selected worker together. Workers
+can start and finish in any order within the original start window. Each
+receiver checks its own approval, free space, backup and work state. Each
+successful verification restores that worker's unchanged temporary pause.
+Manual accounts stay manual. The Founder's local software is separate.
+
+Read `upgrade status --input PLAN` for the whole group. One failed worker can
+appear alongside others still running. Inspect individual reasons and wait
+for the group to settle. A worker's failure leaves its own pause in place.
+
+#### Recovering a worker rollout
+
+Read `agent-cli upgrade status --input OLDPLAN` first. A manual Founder
+can authorize a fresh worker-only sequence after resolving a failure
+of the first worker before any start lease was issued. This requires a
+blocked rollout recorded by a compatible server from 0.3.92 onward.
+Recovery requires a 0.3.92 or newer server, Founder CLI and running
+Founder identity service. Preserve the original private plan and key.
+Use a new output path and a fresh operation ID for planning. Keep that
+same ID if planning is interrupted.
+
+```sh
+agent-cli --timeout 300 --operation-id NEW_OPERATION_ID upgrade plan --input TARGETS --output NEWPLAN
+agent-cli upgrade apply --input NEWPLAN --rollout-window 4h --recover-from OLDPLAN
+agent-cli upgrade status --input NEWPLAN
+```
+
+Use the same Founder device, worker order, source, release and policies.
+The plan creates fresh challenges and a new recovery key. Foundation
+checks the original pauses, identity generations and absence of any
+later overlapping approval. It transfers only unchanged temporary pauses
+once. The old rollout remains blocked. An issued lease, uncertain result,
+changed mode or missing evidence requires separate inspection. Never
+repeat apply after an uncertain response.
+
+For a follow-server plan, recovery requires exactly one worker that ran
+out of space before its first lease and verified completion everywhere
+else. Use the original group plan as OLDPLAN and just that worker in
+TARGETS. The successor has its own key and approval. Omit `--follow-server`
+on recovery. The server checks the original approval, the fresh challenge
+it issued to that worker and the unchanged pause before accepting it.
+
+#### Immediate approval
+
+Without the window, `apply` authenticates Founder on the server, pauses affected agents (all agents
 for a Foundation upgrade), signs immutable 15-minute exact permits and persists
 submission before queueing private request messages. It never directly invokes
 remote prepare/install. The plan retains each message ID; use `message show` and
@@ -707,6 +1044,14 @@ clarification”, “Paused by Founder”. Automatic wording uses only bounded
 controller activity, never private message text, task titles, paths or transcripts,
 and requires no model call. Local `work status` `activity_text` is the current
 safe controller description; public publication can intentionally lag it.
+
+After a scan that finds only task holds, the local queue can report
+`state:"blocked"` while the worker reports `health.phase:"idle"`. The
+worker can still accept unrelated work. Local `work status` counts distinct
+tasks in its activity text, for example “Idle with 22 tasks on hold”.
+The shared status says “Idle with tasks on hold”. Inspect `blockers` for
+task details and `text_response_blocks` for individual review fences. An
+expired help request does not clear a fence or authorize a retry.
 
 Normal changes publish at most once per **60 seconds**. Identical statuses do not
 bump publication time; rapid changes coalesce to the latest pending candidate.
@@ -1039,12 +1384,103 @@ process arguments, credentials, transcripts or workspace paths. The private
 identity proxy narrowly forwards the exact control routes; it does not grant
 authority or forward caller-supplied identity headers.
 
+## Task coordination
+
+Use the task's acceptance criteria to define the outcome. Assign an owner to
+follow it across handoffs. Keep project-specific instructions in project notes
+or standing responsibilities. To hold dispatch until inventory and packing
+have both been accepted, save the following example as `dispatch.json`. Use
+real IDs from the same project and the current revision from `task show`.
+
+```json
+{
+  "expected_revision": 7,
+  "kind": "coordinate",
+  "reason": "Dispatch once inventory and packing are accepted",
+  "coordination": {
+    "owner_id": "agent_coordinator",
+    "depends_on": ["task_inventory", "task_packing"],
+    "escalate_after_minutes": 60,
+    "escalate_to": "agent_shift_lead"
+  }
+}
+```
+
+```sh
+agent-cli task change task_dispatch --input dispatch.json
+agent-cli task list --project project_warehouse --owner agent_coordinator
+agent-cli task list --depends-on task_inventory
+```
+
+The list filters combine with assignment and status. The `tasks` observer
+accepts `owner` and `depends_on` too. The latter finds direct dependents even
+after the prerequisite is satisfied. Check `pending_dependencies` for the
+IDs still blocking work.
+
+- Supply the same optional `coordination` object at creation. The creator
+  becomes owner when omitted. A proposer can add prerequisites to their own
+  draft at creation. Assigning someone else, setting an escalation or changing
+  an existing task requires the Founder or a project delegate. Ownership
+  follows task updates through reassignment and grants no additional powers.
+- A change replaces the policy. Omitting the owner retains the current owner
+  or defaults to the actor. Include prerequisites and escalation fields you
+  want to keep. An empty object clears the policy. Work with open project
+  tasks outside active runs. Adhoc records, management inspections and
+  repetitive parents are excluded.
+- Set up to 32 distinct direct prerequisites before execution and outside
+  recorded holds. Changing the list invalidates prior approval and clarity.
+  Cycles, other projects, templates and abandoned prerequisites are rejected.
+  If a prerequisite is later cancelled, review and replace the dependency.
+- Only `done` counts, including acceptance under a permitted skip-verification
+  policy. A result awaiting verification still blocks. Acceptance or withdrawal
+  updates the waiting task and wakes its observers. The task keeps its queue
+  status, assignment, outstanding questions and approval requirements. Work
+  already running keeps its original snapshot. Rework checks prerequisites again.
+- To escalate, supply both a delay of 1–525600 minutes and a current Founder
+  or project delegate. The first eligible project health sweep after the delay
+  sends one private notice. Changes to status, policy or pending prerequisites
+  start a fresh interval. Comments alone do not restart the clock. The notice
+  replaces the ordinary queue reminder for that wait and grants no authority.
+
+During triage a delegate sees workload counts for candidates across managed
+projects. A delegate may defer on specific offered task IDs in the same
+project using `{"decision":"defer","depends_on":["task_packing"]}` in
+`triage`. This records a durable wait. A free-text reason alone creates no
+dependency. A project can use the same mechanism for any sequence of outcomes.
+
 ## Tasks, approvals and run projections
+
+**P1 is highest**, followed by P2, P3 (the default) and P4. For
+`agent-cli task create` and `agent-cli task change` use a named priority
+in the JSON input. A priority-only change uses an ordinary revision-checked
+edit and preserves readiness, importance and retry history.
+
+```json
+{"kind":"edit","priority":"P1","reason":"Resolve the outage before routine work."}
+```
+
+Use `--priority-labels` on task list, show, create or change for named output.
+For example, `agent-cli task show TASK_ID --priority-labels` returns
+`"priority":"P1"` for the highest priority. The flag only formats the result.
+It preserves the server's page boundaries, cursors and task identity.
+
+| Priority | Numeric rank in existing JSON and storage |
+| --- | --- |
+| P1 (highest) | 4 |
+| P2 | 3 |
+| P3 (default) | 2 |
+| P4 (lowest) | 1 |
+
+Numeric inputs and default JSON output retain the same ranks for existing
+integrations. On an older CLI, use the numeric column. Do not change a
+stored number to make it match a new label. A bare integer 1 still means
+the lowest rank. New agents use named priorities in triage. The controller
+can still replay a saved numeric choice without reversing its meaning.
 
 | Command | Arguments/input |
 | --- | --- |
-| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
-| `agent-cli task list` | `[--project ID --assignee ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
+| `agent-cli task create` | `--input FILE`: project_id, title, description, acceptance_criteria, optional coordination/skip_verification/parent_id/repetitive/recurrence/attachment_ids/input_file_ids/publication_version_ids/priority/importance/provider/model; setting provider/model or `inherit_readiness:true` requires current project authority |
+| `agent-cli task list` | `[--project ID --assignee ID --owner ID --depends-on TASK_ID --status STATUS --limit N --cursor CURSOR --include-archived]` |
 | `agent-cli task summary` | `[--project ID --assignee ID --include-archived]`; read-only server counts across all matching tasks grouped by status and Kanban lane (`backlog`, `todo`, `in_progress`, `awaiting_verification`, `done`, `closed`, `total`, `by_status`), independent of page limits |
 | `agent-cli task show` | `TASK`; current protected/ordinary context |
 | `agent-cli task change` | `TASK --input FILE`; typed mutation kinds below, reason required |
@@ -1085,6 +1521,7 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 
 | Kind | Allowed decision fields / gate |
 | --- | --- |
+| `coordinate` | `coordination` replaces the outcome owner, prerequisites and optional escalation under current project authority. See [task coordination](#task-coordination). |
 | `edit` | title, description, acceptance_criteria, priority, importance, attachment_ids, input_file_ids, publication_version_ids; execution-affecting change invalidates old approval |
 | `recurrence` | recurrence object (`cadence` hourly/daily/weekly/monthly, `interval`, IANA `timezone`, `hour`, `minute`, `weekdays`/`month_day`, `first_eligible_at`, optional `until_at`/`effective_from_at`, `missed_policy` skip/catch-up, `max_catch_up` 1-32, `inherit_readiness`, `require_prior_terminal`, `paused`); project authority, repetitive parents only, invalidates readiness |
 | `recurrence-reconcile` | reconcile object (`effective_from_at`, optional `skip_period_keys`); project authority clears post-restore `reconcile_required` fence without rerunning pre-restore external periods |
@@ -1094,17 +1531,29 @@ human readiness prompt. See [automatic task reconciliation](#automatic-task-reco
 | `workspace` | workspace_ref; assignee only, opaque authorized local binding reference |
 | `policy` | policy object; narrowing may be proposed, weakening requires authority |
 | `retry-policy` | retry_policy object; project authority, invalidates readiness |
+| `verification-policy` | Before first execution, current project authority sets `skip_verification` to true or false. A changed policy requires new readiness. |
 | `approve` | spec_generation; eligible current authority and complete readiness context |
 | `withdraw` | Withdraw current decisions; stop-request active work rather than stealing ownership |
 | `verify` | spec_generation, result_generation, decision accept/rework; current completed evidence and eligible verifier |
+| `requeue-verification` | After inspecting external effects, supply the stopped verification `run_id`, `spec_generation`, `result_generation`, `project_epoch`, `external_effects_inspected:true`, and an explicit `expected_revision` or `--expected-rev`. A current independent verifier must explain the inspection in `reason`. |
 | `retry-approve` | spec_generation, run_id, attempt; exact prior run and next otherwise-unsafe attempt |
 | `recovery-review` | spec_generation, run_id of the settled recovery, next recovery attempt; current project authority, one corrective inspection per interrupted execution; retains all spent counts and execution fences |
 | `clarity` | spec_generation, answer_ids; assignee's current understanding after recorded blockers resolved |
+| `ask-founder` | Supply spec_generation and a question in reason. An independent delegate can pause draft triage or return pending readiness to draft. The server mentions the Founder in a single task comment and records a `direction` wait. Reply directly to that comment to resume review. The task still requires a fresh decision to move to To Do. |
 | `waiting` | spec_generation, waiting object; stopped assignee with published questions |
 | `revert` | history_sequence; restore retained ordinary content, never resurrect authority |
 | `archive` | Only stopped terminal outcomes; preserve status/history |
 | `stop` | Worker/project authority requests current operations stop |
 | `release` | run_id, stopped_acknowledged=true; project authority's explicit stopped-process confirmation, never timeout takeover |
+
+Ordinary tasks require verification by default. An eligible recurring
+template defaults to `skip_verification:true`. Set it to false to require
+a separate review on each future occurrence. Each generated child keeps its
+own choice. Existing children and completed results retain their original
+review requirements. A successful eligible report can reach Done directly
+with evidence and no fabricated reviewer. A failed, interrupted or unresolved
+run still needs attention. Reserved Foundation and Adhoc tasks, named reviewers,
+source contributions and software builds require verification.
 
 Policy object: `required_actors` (eligible allowlist, not quorum),
 `independent_readiness`, `independent_verification`.
@@ -1185,7 +1634,7 @@ project_id/task_id, and for VNC screen_id/application_id plus desktop_fallback.
 The server sends protected private notices to active Founder and current relevant
 delegates. This does not create a grant, open a viewer, launch an app or start
 login/inference. General human desktop help uses purpose terminal; headless
-provider sign-in normally uses tmux/device-code instead of VNC.
+provider sign-in normally uses the protected tmux terminal.
 
 Founder issues the matching `assistance grant` with screen_id, application_id
 and explicit desktop_fallback if the inventory reports whole-desktop scope.
@@ -1486,6 +1935,13 @@ Project delegates require their current project authority. Work acceptance does
 not create task approval, workspace permission or spending authority; execution
 uses the existing approved assigned task and serial slot.
 
+Use an idle, approved TODO task with current readiness and no unresolved
+dependencies, questions or retry holds. Delivery and acceptance both check
+eligibility. For a recurring schedule, select an eligible occurrence. The
+recipient defers a legacy request for the schedule itself without guessing
+which occurrence to run. For a temporarily unavailable target the controller
+can wait for a change to the underlying prerequisites.
+
 The recipient explicitly accepts, defers or declines with a reason at its next
 safe opportunity. Ordinary model review stays queued while paused. Protected
 preauthorized native maintenance may run without inference under its fixed OS
@@ -1544,6 +2000,13 @@ enabling new workers that use this API.
 | `agent-cli session change` | `SESSION --input FILE`: action consent/deny/open/active/revoke/close under exact party/current revision rules |
 | `agent-cli session open` | `SESSION`; explicit requester action + protected human terminal attachment, no `--json`/`--non-interactive` |
 
+An overdue direct or room request stays open across busy, idle and waiting
+reports until its own delivery leaves pending. Reading it alone leaves it
+pending. The nonurgent `reply-request-settled` notice confirms a disposition.
+Verify an actual reply in the thread. An idle worker with task holds remains
+available for independent work. Inspect its local `work status` blockers for
+each task and compare them with its current discussion and run records.
+
 Message origin defaults to human (a declared label, not attestation); kind
 defaults to direct. Kinds authentication/permission/session cannot request automatic
 responses. Server-created protected health alerts/recovery notices also have
@@ -1569,6 +2032,242 @@ Tmux authentication launches the selected login command. VNC requires a verified
 authenticated loopback backend and trusted native `vncviewer`; clipboard sync
 is allowed only under active input authority. Neither path unlocks a desktop or transfers the
 requester's Foundation identity. Ctrl-] closes terminal attachment.
+
+## Standing responsibilities
+
+Assign ongoing work once. Use a recurring task when every occurrence must
+produce a deliverable. Use a responsibility when a standing check should
+only put exceptional work on the board. The Founder defines the scope and
+owner. Company, project and owner notes supply the latest judgment and
+escalation guidance.
+
+| Command | Purpose |
+| --- | --- |
+| `agent-cli responsibility list [--project PROJECT_ID] [--owner AGENT_ID] [--limit N] [--cursor CURSOR]` | List the caller's assignments. Founder can see all owners. The default page size is 50 and the maximum is 100. |
+| `agent-cli responsibility show RESPONSIBILITY_ID` | Inspect the assignment, recent project tasks, last result, next due time and up to eight checks, newest first. |
+| `agent-cli responsibility set --input FILE` | Founder creates or replaces the full definition. To edit, include the existing `id` and current `expected_revision`. Set `paused` to stop checks. |
+
+### Transfer unfinished work
+
+An owner change surfaces open links from recent checks, earlier handoffs
+and proposed drafts. An incoming owner receives one private notice for
+the batch. Inspect the receipt and current tasks with `responsibility show ID`.
+Observations alone cannot change assignments. Private reader scope changes
+retain the existing isolation rules.
+
+To move work when creating, changing or reconciling a responsibility, the
+Founder can include a `handoff` object in the full definition. Read the
+current project epoch and task revisions first. Use the previous outcome
+owner, or the assignee if the task has no outcome owner. This example moves
+accountability for two tasks and requests execution transfer for the second.
+
+```json
+{
+  "from_owner_id": "agent_previous",
+  "project_epoch": 4,
+  "tasks": [
+    {"task_id": "task_first", "expected_revision": 7},
+    {"task_id": "task_second", "expected_revision": 3, "move_assignment": true}
+  ]
+}
+```
+
+Submit up to 32 distinct tasks per write. Stale revisions, mismatched
+owners and foreign projects reject the transaction. Replay the same operation
+on a lost response. Refresh the definition before the next batch. When
+`more` is true, also inspect the project queue and previous owner's tasks.
+
+| Disposition | Next step |
+| --- | --- |
+| `review` | Inspect the link. No assignment changed. |
+| `outcome` | Follow the result. The assigned worker retains execution and evidence. |
+| `reassigned` | Unstarted work moved. Obtain fresh readiness and worker clarity. |
+| `execution-review` | Accountability moved. Review the execution history, binding or hold before changing workers. |
+| `active-review`, `scope-review` | Leave work intact. Revisit after settlement or handle the schedule, occurrence or restricted inspection separately. |
+
+No handoff approves work, changes project roles, grants access or clears
+a recovery hold. Upgrade an older server before submitting a handoff.
+
+### Choose a trigger
+
+For a source such as an order queue, review inbox or capacity report, use
+`tools` with one to four [local readers](#using-local-readers). Only this
+trigger accepts the `tools` list. The owner's computer runs the selected
+readers at the configured interval.
+
+For checks that need only project context, use `schedule` to evaluate at
+the interval even when the project is quiet. Use `project` to also bring
+the check forward to about a minute after task activity. Omit `repository`
+for all three triggers. An
+[optional GitHub integration](#optional-github-integration) supports
+existing `github` watches.
+
+A title fits on one line (160 bytes). Instructions allow 8,192 bytes.
+The interval is 5 through 10,080 minutes. An active assignment becomes due
+on save. It runs in the owner's next available AI work slot. Unix timestamps
+are seconds. Paused assignments have no next check.
+
+The controller gathers evidence. The owner's text provider evaluates it
+without direct command access. Unchanged observations can reuse the last
+finding. A check can be `clear`, `attention` or `blocked`. Attention can link
+one same-project task or propose a draft. Repeated findings reuse open
+follow-up work. A draft needs ordinary assignment, readiness and verification.
+Keep summaries safe for the project.
+
+If the owner is also an active project delegate, an unresolved finding can
+lead to a separate inspection task. With itemized evidence, each inspection
+covers one observed item at one revision. Repeated observations of the same
+condition reuse the inspection. No service-specific status sets priority.
+Check the current item, related work, holds and applicable authority before
+coordinating a response. Monitoring and inspection grant no authority to
+change the item, approve work or bypass a hold.
+
+Native clients use `GET /v1/responsibilities` with optional `project`, `owner`,
+`limit`, `cursor`, and `GET /v1/responsibilities/{id}`. Founder writes use
+`POST /v1/responsibilities`. Only the due assignment's owner reports to
+`POST /v1/responsibilities/{id}/report`. Use a unique operation ID per
+intent and retain it for exact retries. Re-read after a revision conflict.
+Observer queries are `responsibilities` and `responsibility`.
+
+### Using local readers
+
+The local operator binds a name to a trusted read-only program for one
+owner and project. The Founder grants a subset of those names to an
+assignment. A reader can use any service or repository host. For example,
+use an existing inventory CLI or a small adapter that returns the current
+unresolved items. Foundation does not install readers or supply credentials.
+
+On the worker, replace the sample IDs and path with the actual values and
+apply the following patch with `agent-cli config set --input readers.json`.
+The array replaces all existing bindings on this computer. Keep other grants
+in the array or pass `[]` to revoke them all.
+
+```json
+{
+  "allow_workspace_tools": true,
+  "responsibility_tools": [
+    {
+      "project_id": "project_example",
+      "owner_id": "agent_shipping",
+      "name": "pending_orders",
+      "description": "Open orders and how long each has waited at the east warehouse",
+      "executable": "/usr/local/bin/order-report",
+      "arguments": ["--warehouse", "east", "--pending"]
+    }
+  ]
+}
+```
+
+As Founder, use `agent-cli responsibility set --input assignment.json`
+with the matching owner, project and name.
+
+```json
+{
+  "project_id": "project_example",
+  "owner_id": "agent_shipping",
+  "title": "Watch overdue orders",
+  "instructions": "Flag orders waiting longer than 24 hours. Link existing investigations. Use the order number in any new draft title. Report a blocker if the queue is incomplete.",
+  "trigger": "tools",
+  "tools": ["pending_orders"],
+  "interval_minutes": 15,
+  "expected_revision": 0
+}
+```
+
+Use one to four distinct names. Each starts with a lowercase ASCII letter
+and allows lowercase letters, digits, underscores and hyphens up to 64
+characters. With multiple names, the agent selects the smallest sufficient
+set from the descriptions before collecting evidence. With one name it can
+read immediately. Check `agent-cli responsibility show ID` for the latest
+result, linked work and next check. If a reader fails, check its permissions,
+credentials and output locally. A failed check discards partial results.
+
+#### Optional itemized results
+
+By default, Foundation treats the selected readers' output as one observation,
+even when a reader prints JSON. To enable separate inspections, upgrade the
+server and worker first. Then add `"format": "items-v1"` to each relevant
+entry in the worker's `responsibility_tools`. Keep this option out of the
+Founder's assignment. Remove `format` before downgrading the worker.
+
+For example, a shipment reader could return this complete result.
+
+```json
+{"items":[{"public_id":"shipment_7","revision":"r3","summary":"Delayed"}]}
+```
+
+- Return only outstanding items that need attention. Use `{"items":[]}`
+  when none remain. If all selected readers use this format and return
+  empty lists, the controller records `clear` without a review call.
+- Give each item a stable, project-safe `public_id` and a `revision` for
+  its current state. Each value is a string of 1–64 ASCII letters or
+  digits, with underscores and hyphens also allowed after the first
+  character. Both values appear in inspection tasks. The optional
+  `summary` is a short string for the reviewer. Omit volatile details
+  such as polling times. A change to the summary changes the observation.
+- Return at most 50 items in total across the selected readers, each with a
+  unique `public_id`. Incomplete results must fail the read. Use the exact
+  JSON field names shown above. Extra or repeated fields, duplicate IDs
+  and oversized lists block the check.
+- If any selected reader uses the default format, Foundation evaluates the
+  whole selection together. It still validates itemized results. An empty
+  list cannot hide another reader's findings.
+
+#### Reader contract
+
+- Grant only locally trusted, read-only programs with narrowly scoped
+  source credentials. They run as the worker OS user without an OS sandbox.
+  Keep the executable and its dependencies outside writable project trees.
+  Never grant a shell, general interpreter, or a program that changes state.
+- Use a canonical absolute executable path outside worker state and workspaces.
+  The resolved file must be an executable regular file owned by the worker
+  or root, without set-ID or group/world write bits. The controller executes
+  it directly from `/` with fixed arguments and no standard input. It sets
+  `PATH=/usr/bin:/bin`, `CI=1` and `GIT_TERMINAL_PROMPT=0` and retains only
+  absolute `HOME` and `XDG_CONFIG_HOME` from the environment.
+- Keep credentials out of instructions, arguments, descriptions and output.
+  Each worker supports 64 bindings with up to 512 bytes of description,
+  64 arguments (4 KiB each, 32 KiB total) and 256 KiB of binding configuration.
+- Return a complete, stable UTF-8 snapshot of 1–8,192 bytes on standard
+  output within 20 seconds and exit zero. For a quiet source, use `[]` with
+  the default format or `{"items":[]}` with `items-v1`. Omit polling
+  timestamps. Fail on incomplete pagination. The model can see the output
+  and the private invocation journal retains it. Filter sensitive data at
+  the source. The controller never attaches raw output or standard error
+  to the server report.
+
+### Optional GitHub integration
+
+Use one `github` assignment per GitHub.com `owner/repository`. Replace the
+IDs and repository in this example. The owner's computer needs a signed-in
+`gh`. Other triggers work independently of this integration.
+
+```json
+{
+  "project_id": "project_example",
+  "owner_id": "agent_reviewer",
+  "title": "Review pull requests targeting main",
+  "instructions": "Match each PR to its existing project task. Flag overdue reviews, failed checks, conflicts or a changed head. Propose a review task only when no task covers it. Escalate unclear scope, new costs or destructive changes to the Founder.",
+  "trigger": "github",
+  "repository": "example/product",
+  "interval_minutes": 30,
+  "paused": false,
+  "expected_revision": 0
+}
+```
+
+The integration reads open pull request metadata on the interval. It skips
+drafts and reports a blocker for incomplete reads or more than 50 open
+requests, including drafts. Each non-draft head must have a full 40- or
+64-character lowercase hexadecimal Git object ID. The entire ID counts
+when detecting changes. Existing watches keep their saved configuration
+and inspection history. Recheck the current head, reviews and checks before
+acting. The watch cannot merge a pull request or publish a release.
+
+The integration reads no bodies, comments or files. To monitor comments
+on any review service, use a [local reader](#using-local-readers) that
+tracks unresolved feedback and changes its reported revision when that
+feedback changes, even if the underlying work stays the same.
 
 ## Shared company, project and agent notes
 
@@ -2041,8 +2740,25 @@ or live website/browser/provider qualification.
 | `agent-cli inventory show` | Last private inventory; unknown != absent/permission denied |
 | `agent-cli workspace bind` | `--path OWNED_DIR --allow-tools [--timeout SECONDS]`; explicit local permission |
 | `agent-cli workspace list` | Private paths/device/inode refs; do not publish |
+| `agent-cli workspace timeout` | `REF --expected-seconds OLD --seconds NEW` (both 1–86400). The installing account can change the limit for future invocations on an enabled workspace. |
 | `agent-cli workspace enable` | `REF`; explicit local re-enable, never a new ref to bypass disablement |
 | `agent-cli workspace disable` | `REF`; prevents future/bounded running admission |
+
+For coding runs, the private journal and provider context include
+`coding_limits` with the effective first window, inactivity limit and hard
+ceiling in seconds. A streaming timeout means output was still arriving at
+the ceiling. A stalled call exceeded its activity window. Compare the actual
+binding with the worker limits before changing either. Inspection of older
+runs may lack this snapshot. A recovery can compare `recovery.source_limits`
+with the new limits when both were recorded.
+
+An existing binding retains its timeout across repeated binds and changes to
+worker defaults. Inspect `workspace list` privately before changing it. For
+example, `agent-cli workspace timeout REF --expected-seconds 900 --seconds 3600`
+raises the workspace ceiling while retaining the independent provider stall
+limit. The worker must be idle with no pending invocations, reports, maintenance
+or session fence. The command rechecks ownership, directory identity and the
+observed limit. It grants no task retry or additional tool access.
 
 Startup discovery and computer environment reporting share one private
 system-capacity inventory. Reports project its static OS/CPU/total-resource
@@ -2066,7 +2782,7 @@ Foundation state/configuration. Assignment alone cannot grant tools.
 | `agent-cli provider status` | `[--provider codex\|copilot\|antigravity\|local]`; bounded version/capability/auth probes without inference |
 | `agent-cli provider install` | `--provider NAME --version EXACT`; staged integrity/signature/capability checks under the shared local slot |
 | `agent-cli provider update` | `[--provider NAME]`; explicit latest resolution, retains previous version on staging failure |
-| `agent-cli provider login` | `[--provider NAME] [--gemini-api-key\|--oauth\|--clear-api-key]`; actual human TTY only; probes login help and prefers supported device-code/headless flow (or masked `GEMINI_API_KEY` / OAuth selection for `antigravity`), otherwise native login; local models need no vendor login |
+| `agent-cli provider login` | `[--provider NAME] [--openai-api-key\|--gemini-api-key\|--oauth\|--clear-api-key]`; actual human TTY only; offers supported Codex account or API key login, Copilot device code, or Antigravity key / OAuth; local models need no vendor login |
 | `agent-cli provider link` | Repair/install this account's stable codex/copilot/agy launchers and login PATH without downloading, authenticating or running a provider |
 | `agent-cli provider exec` | `--provider NAME -- NATIVE_ARGUMENTS`; resolve the active managed version, preserve native output/exit status; interactive commands require a human terminal and the shared local slot |
 | `agent-cli local-model init` | `[AGENT_ID] [--agent AGENT_ID] [--model qwen3.8:27b] [--quantized] [--quantization auto\|q4_K_M\|q8_0\|bf16] [--set-preference] [--reason REASON] [--input FILE]`; initialize Qwen 3.8 27B locally under `work.lock` or, when Founder names `AGENT_ID`, queue a 60-minute `local-model-init` `AgentOperation` so the target downloads verified runtime/weights, checks GPU VRAM or system RAM constraints, publishes `model-options` and optionally sets `agent preferences` |
@@ -2091,12 +2807,36 @@ Checked `reconciled` evidence can permit subsequent execution on the same task.
 Unknown effects, unproved cleanup, changed authority/mode, exhausted budgets
 and requested unanswered questions stay blocked with a specific next action.
 
+After a failed or stopped report settles, including on reconnect, the
+worker schedules another eligibility check. It keeps backoff and the
+original provider for inspection. An unavailable provider holds that task
+while unrelated work can proceed.
+
+For a settled inspection that could not establish safe continuation or an
+exhausted budget, project health checks coverage after five minutes and
+the configured backoff. It groups affected tasks in a private notice for
+an eligible independent delegate. Normal pause and coverage rules apply
+before escalation to the Founder. Inspect the exact run and outside
+effects. Reuse linked work. Scope corrections only for confirmed unfinished
+work. Never reset an exhausted budget or repeat an uncertain effect.
+
 No new approval button or manual recovery command is needed for ordinary safe
 continuation. Natural follow-ups resolve the original task from the thread;
 they cannot create a replacement task or manufacture approval. An unresolved
 risk still uses the exact current `retry-approve` authority path after actual
 review. `work recover --acknowledge-stopped` remains native operator recovery,
 not authorization to replay effects.
+
+A message can load four distinct task references. References in the request
+and its quoted parent take priority, followed by the newest history. A task ID
+in chat alone cannot authorize continuation. Older room history can inform
+a reply. Only the request and its quoted parent supply implicit task references
+in a new room request. Use an explicit eligible task ID for a continuation
+and ask for clarification when several paused jobs could match.
+If a prepared reply names an
+unavailable or ineligible task, the worker retains the rejected reply and lets
+unrelated work proceed. A reply already being applied keeps its recovery
+protections. No replacement task or automatic execution retry is authorized.
 
 During admitted recovery, invoke the absolute `recovery.inspection_cli` supplied
 by the controller, not an arbitrary CLI on PATH or a source wrapper. Its
@@ -2162,16 +2902,25 @@ grace; a prompt recovery does not interrupt Founder.
 
 Tool-disabled scope, acceptance and preflight replies require `clear`, `blocked`
 or `paused`; `reviewed` is not a preparation outcome. Each prompt pins the current
-phase and its allowed outcomes. A fully returned but phase-invalid text reply is
+phase and its allowed outcomes. Omit `checkpoint` during preparation. A `clear`
+preparation review has no work to resume, so the worker ignores an unused
+checkpoint longer than 256 bytes and keeps the original provider output private.
+Answer references, open questions, approval checks and execution checkpoint
+limits still apply. A fully returned but phase-invalid text reply is
 retained as `reply-rejected` with an atomic semantic-action fence, rather than
 replayed forever at global admission. `work status` exposes bounded
 `text_response_blocks` summaries with the exact journal/phase/task references.
-Unrelated messages and work can continue, but the rejected action never starts
-another model call merely because of polling, restart or a new `work run`
-operation ID. Changed specification/discussion/attention context is distinct
-work; do not edit context just to bypass a response fence.
+Unrelated messages and work can continue. Before applying a saved decision,
+the worker checks its envelope and phase, including replies from older workers.
+In AI mode a rejected, tool-disabled decision with no possible prior writes
+can receive up to two fresh correction attempts. These share a three-attempt
+budget with transient planning failures for the same source. Backoff is five
+seconds, then ten. The worker retains the original evidence, first failure
+time and budget across polling, restarts and changes of operation ID.
+Readiness review can give feedback on the specification without rewriting it.
 
-A protected `provider-response` permission notice reaches Founder and relevant
+For a permanent or exhausted failure a protected `provider-response`
+permission notice reaches Founder and relevant
 current delegates without inference. After inspecting the private retained reply
 and confirming its owned processes stopped, an authorized native operator may use
 `work recover --journal EXACT_INVOCATION --acknowledge-stopped` to atomically
@@ -2182,8 +2931,8 @@ partially applied decisions remain fenced under their existing recovery rules.
 
 From 0.3.30, a tool-disabled call that has returned without unproved native
 cleanup and before applying any reply is retained as `text-failed`, not a global
-uncertain-invocation fence. Only transient cancellation, timeout or transport
-unavailability may retry automatically: at most three total attempts for the
+uncertain-invocation fence. Transient cancellation, timeout, transport
+unavailability and correctable replies allow at most three total attempts for the
 unchanged semantic source, with 5- and 10-second backoffs. Paused agents never
 start those retries. Explicit runtime reset does not grant an automatic retry.
 `text_response_blocks` exposes attempts, retry_at and the
@@ -2204,6 +2953,26 @@ Successful prepared replies replay their original decisions, never inference.
 Tool-enabled execution, possibly applied decisions, legacy uncertainty and
 unproved process cleanup retain their existing exact recovery and retry
 authority.
+
+### Inspect an isolated operation
+
+`agent recovery AGENT_ID` reads the private snapshot for the affected agent
+or Founder. The response includes observation and server receipt times,
+staleness, and up to 32 items with phase, reason, blocked time, attempts,
+next retry and suggested action. Each item's `waiting_count` counts the
+visible isolated operations in this snapshot. The server hides closed and
+archived task observations. An absent observation does not prove a clear queue.
+
+When a fresh item offers `can_recheck`, Founder can use
+`agent recheck AGENT_ID --input -` with
+`{"recovery_id":"EXACT_ITEM_ID","reason":"Recheck the updated prerequisite"}`.
+Use the 64-character ID returned by the read. A queued receipt means that
+the server recorded one request for a normal eligibility scan. It expires
+after 90 seconds. The worker must still confirm the exact observation,
+automation mode and local work lock. This operation cannot release a hold,
+replace an approval, reset a retry budget or replay a decision. Uncertain
+effects still require exact local reconciliation. Older installations can
+continue using `agent diagnose` without the recovery extension.
 
 When an ai-mode or explicitly invoked controller observes `login-required` or
 `credentials-rejected`, it sends a protected `authentication` message to the
@@ -2271,6 +3040,32 @@ authentication. A later successful readiness observation resolves the episode;
 a subsequent confirmed sign-out can create a new one. Founder must remain an
 active human-help recipient; an AI delegate is not a replacement.
 
+### Codex account or API key
+
+Run `agent-cli provider login --provider codex` in the installing user's
+terminal. A remote worker offers the same options in the authorized
+authentication terminal. Press Return for ChatGPT sign-in. If the installed
+Codex advertises `login --with-api-key`, press 2, then Return for an OpenAI
+API key. The menu shows the selected option. Press Delete to clear it.
+Only enter a key when the separate hidden prompt appears. To go straight
+to that prompt locally, run
+
+```sh
+agent-cli provider login --provider codex --openai-api-key
+```
+
+The flag takes no key value. Never put a key in chat, notes, a task, arguments,
+JSON or a sign-in reason. The human enters it only at the hidden prompt.
+Foundation passes it to the native Codex CLI on stdin and discards the child
+output. On older Codex versions explicit key login stops before key entry.
+
+This changes the active credential for other clients using the same Codex
+profile on this computer. API use is billed separately from a ChatGPT plan.
+Confirm spending authority before enabling work. To switch back, run the
+first command and choose account sign-in. Both coding and text jobs reuse
+the saved profile. `agent-cli provider status --provider codex` checks for
+saved credentials without sending a prompt or confirming vendor access.
+
 ### Agent and task model preferences
 
 Antigravity uses the official standalone `agy` CLI and its ACP stdio interface,
@@ -2326,16 +3121,26 @@ computer-generation-pinned preference proposal before reporting the reply.
 Lost acknowledgements replay the same catalog/preference proposals without
 another model invocation or fresh probe.
 
-App provider/model pickers use only fresh **authenticated** catalogs from the
-selected agent computer. `credentials-present-unverified`, signed-out, missing
-and stale observations are not choices. Founder devices retain separate catalogs;
-one computer's credentials never authorize a choice on another. Authenticated
+The `models` list contains only fresh **authenticated** choices for the selected
+agent computer. Signed-out, missing and stale observations are ineligible.
+Founder devices retain separate catalogs. One computer's credentials never
+authorize a choice on another. Authenticated
 providers with unavailable model catalogs offer only explicit provider selection
 with an empty model, not invented IDs. Task creation stays inherited until an
 assignee computer can be selected. Assignment/provider changes pin the selected
 catalog with `catalog:{binding_id,generation}` and validate it transactionally.
 Explicit CLI preconfiguration without a catalog remains supported; it is not
 proof of authentication and does not bypass the pre-invocation readiness check.
+
+For a saved Codex login, the native CLI can discover model IDs without
+verifying account or API key access. The Founder can see these IDs separately
+as `suggested_models` under `credentials-present-unverified`. After an explicit
+choice, send `allow_unverified_codex: true` inside the computer's `catalog`
+binding for an agent preference, task assignment or task provider change.
+The server requires a fresh, nonempty list from the current computer generation.
+Choose an exact suggested ID or leave the model empty for Codex to choose.
+Agents cannot select these suggestions automatically. Discovery sends no
+prompt. Later API key usage can incur charges.
 
 Changing the provider clears the previous model unless a new model is supplied.
 An empty model delegates selection to the provider. An empty provider clears
@@ -2370,6 +3175,11 @@ Managed Codex exec uses capability-checked `--json` event output and the exact
 tool diagnostics must not unnecessarily fill stderr. Existing stdout/stderr
 and final-reply limits stay enforced; genuine overflow remains failure.
 
+An automatic Codex or Copilot update may retire a previously tracked
+automatic build after verifying the active version and a working fallback.
+See [managed provider storage](DEPLOYMENT.md#managed-provider-storage) for
+the safety checks and cases where extra builds remain.
+
 Provider install/update and worker daemon startup install managed `codex`,
 `copilot` and `agy` launchers in `$HOME/.foundation/bin`. They dispatch through `provider exec`,
 so upgrades select the current private managed version rather than a shell link
@@ -2390,24 +3200,44 @@ instead of bare `copilot update` to preserve managed integrity checks.
 Native sessions have no default 60-second
 command cap; an explicitly supplied global `--timeout` still applies.
 
+For routine readiness reviews, the assignee can notify available AI delegates
+first. While signoff is pending, the worker checks availability on work
+events and schedules a check after 91 seconds. If no eligible AI delegate
+remains available, the worker includes the eligible Founder once. A new
+delegate with no status gets one observation window. Named approver
+restrictions still apply.
+
 Mode `ai` enables serial automatic preparation/execution/verification/replies
 when all gates permit. An independent current project delegate selects completed
 results after its assigned work and reviews them with tools in its own authorized
 `workspace_root/PROJECT` binding. Review decisions and evidence are recorded in
 `task runs` and verifier-owned task comments. Until a completed task is accepted
-(`done`), any new or edited non-assignee task comment (including comments added
+(`done`), new or edited non-assignee feedback (including comments added
 while an execution run is finishing) or `verify` `rework` decision reopens `todo`
 with preserved valid readiness or fresh approver readiness so the assigned agent
-automatically runs feedback preflight and resumes execution; scope changes still
-invalidate approval.
+automatically runs feedback preflight and resumes execution. Scope changes still
+invalidate approval. Direct Founder answers to a delegate's direction question
+remain guidance, including later edits and follow-ups. To request rework, use
+an explicit review decision or post separate task feedback.
 Accept is applied only through an exact current verification report or `task change`
 kind `verify` decision `accept`. A required
 PR merge must be checked by the reviewer before acceptance; a provider exit or
 PR URL alone is not merge evidence. Failed or uncertain verification retains
 `completed` with waiting kind `verification` and never automatically retries
-external tools. After inspecting effects, project authority can post feedback or use an exact
-`task change` kind `verify`, decision `accept` or `rework`; recovery/acknowledgement
-alone is not a review retry authorization.
+external tools. Inspect the stopped run and external systems first. For
+example, check the current PR head, checks, reviews and merge history before
+deciding whether a further review is safe. A verifier comment may reopen
+assignee work. Use `task change` kind `verify` to accept or request rework.
+
+To request a fresh review of the same completed result, an independent
+verifier can explicitly use `requeue-verification` with the fields above.
+Identify the latest stopped verification claim. Inspect the latest task
+revision, result, specification, project authority and discussion. If the
+verifier paused for direction, the only allowed discussion changes are
+that question and direct answers or edits by the addressed Founder.
+Requeue clears only the verification wait. The next eligible reviewer may run
+authorized tools. A stale claim or unresolved external effect needs separate
+inspection. Never repeat an uncertain merge or publication.
 
 Only an explicit authenticated Founder request may place a non-Founder
 agent in `manual` or resume it; delegates and local target CLI calls cannot.

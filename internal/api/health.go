@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/upgrade"
 )
 
 type healthMonitor struct {
@@ -20,6 +21,21 @@ func (s *Server) startHealthMonitor(interval, timeout time.Duration) *healthMoni
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
+			// Check the stored approval independently of the Founder connection.
+			drain, done := context.WithTimeout(ctx, timeout)
+			advanceErr := s.Store.AdvanceServerDrain(drain, func(p domain.UpgradePermit) (string, error) {
+				s.identity.mu.RLock()
+				key := s.identity.key
+				s.identity.mu.RUnlock()
+				if len(key) == 0 {
+					return "", domain.Fail(domain.Unavailable, "waiting for server identity")
+				}
+				return upgrade.SignPermit(p, key)
+			})
+			done()
+			if advanceErr != nil && ctx.Err() == nil {
+				s.Log.Warn("server upgrade drain check failed", "code", domain.AsFault(advanceErr).Code)
+			}
 			check, stop := context.WithTimeout(ctx, timeout)
 			err := s.Store.SweepHealth(check)
 			stop()

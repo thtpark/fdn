@@ -21,15 +21,32 @@ import (
 )
 
 type Server struct {
-	DistributionKeyFile string `json:"distribution_key_file,omitempty"`
-	StateDir            string `json:"state_dir"`
-	FileDir             string `json:"file_dir,omitempty"`
-	CertFile            string `json:"cert_file"`
-	KeyFile             string `json:"key_file"`
-	IngressSocket       string `json:"ingress_socket,omitempty"`
-	JoinSocket          string `json:"join_socket,omitempty"`
-	IngressGroup        int    `json:"ingress_group,omitempty"`
-	AccountSocket       string `json:"account_socket,omitempty"`
+	ControllerLimits    *ControllerLimits `json:"controller_limits,omitempty"`
+	WorkSupervision     *WorkSupervision  `json:"work_supervision,omitempty"`
+	DistributionKeyFile string            `json:"distribution_key_file,omitempty"`
+	StateDir            string            `json:"state_dir"`
+	FileDir             string            `json:"file_dir,omitempty"`
+	CertFile            string            `json:"cert_file"`
+	KeyFile             string            `json:"key_file"`
+	IngressSocket       string            `json:"ingress_socket,omitempty"`
+	JoinSocket          string            `json:"join_socket,omitempty"`
+	IngressGroup        int               `json:"ingress_group,omitempty"`
+	AccountSocket       string            `json:"account_socket,omitempty"`
+}
+
+// WorkSupervision uses the server clock, independently of worker poll rates.
+// Thresholds are cumulative since eligible work first stopped advancing.
+type WorkSupervision struct {
+	InvestigateAfterSeconds int64 `json:"investigate_after_seconds"`
+	NotifyAfterSeconds      int64 `json:"notify_after_seconds"`
+	EscalateAfterSeconds    int64 `json:"escalate_after_seconds"`
+}
+
+func (c *WorkSupervision) Effective() WorkSupervision {
+	if c == nil {
+		return WorkSupervision{InvestigateAfterSeconds: 300, NotifyAfterSeconds: 600, EscalateAfterSeconds: 1200}
+	}
+	return *c
 }
 
 func (c Server) FileDirectory() string {
@@ -50,6 +67,7 @@ type SSH struct {
 }
 
 type Worker struct {
+	ControllerLimits         *ControllerLimits `json:"controller_limits,omitempty"`
 	StateDir                 string            `json:"state_dir"`
 	URL                      string            `json:"url"`
 	CAFile                   string            `json:"ca_file"`
@@ -72,7 +90,9 @@ type Worker struct {
 	VNCVerified              bool              `json:"vnc_verified,omitempty"`
 	Screens                  []Screen          `json:"screens,omitempty"`
 	SSH                      *SSH              `json:"ssh,omitempty"`
-	sourcePath               string
+
+	ResponsibilityTools []ResponsibilityTool `json:"responsibility_tools,omitempty"`
+	sourcePath          string
 }
 
 type Screen struct {
@@ -147,6 +167,14 @@ func URL(raw string) error {
 }
 
 func (c Server) Validate() error {
+	if err := c.ControllerLimits.Validate(); err != nil {
+		return err
+	}
+	w := c.WorkSupervision.Effective()
+	if w.InvestigateAfterSeconds <= 0 || w.NotifyAfterSeconds <= w.InvestigateAfterSeconds ||
+		w.EscalateAfterSeconds <= w.NotifyAfterSeconds {
+		return domain.Fail(domain.Invalid, "work_supervision requires positive, increasing investigation, notification and escalation thresholds in seconds")
+	}
 	if c.DistributionKeyFile != "" && (!filepath.IsAbs(c.DistributionKeyFile) || filepath.Clean(c.DistributionKeyFile) != c.DistributionKeyFile ||
 		strings.ContainsAny(c.DistributionKeyFile, "\x00\r\n")) {
 		return domain.Fail(domain.Invalid, "distribution signing key requires an explicit canonical protected path")
@@ -177,6 +205,9 @@ func (c Worker) Validate() error {
 // ValidateForOwner lets a native inspector check an already-bound runner UID.
 // Worker execution must use Validate, which always requires its actual EUID.
 func (c Worker) ValidateForOwner(ownerUID uint32) error {
+	if err := c.ControllerLimits.Validate(); err != nil {
+		return err
+	}
 	if !filepath.IsAbs(c.StateDir) || !filepath.IsAbs(c.CredentialFile) || !filepath.IsAbs(c.CAFile) || !filepath.IsAbs(c.WorkspaceRoot) {
 		return domain.Fail(domain.Invalid, "worker paths must be absolute")
 	}
@@ -212,6 +243,9 @@ func (c Worker) ValidateForOwner(ownerUID uint32) error {
 		if err := Loopback(c.VNCAddress); err != nil {
 			return err
 		}
+	}
+	if err := c.ValidateResponsibilityTools(); err != nil {
+		return err
 	}
 	if err := c.validateScreensForOwner(ownerUID); err != nil {
 		return err

@@ -26,7 +26,9 @@ the enrollment CA or an arbitrary URL. New/existing tool and consumer/adoption
 scenarios must verify actual bytes and interfaces, not metadata alone.
 
 From 0.3.42, keep authenticated model catalogs bound to the current computer/key
-generation, with server-clock freshness and unchanged replay. Default writes
+generation, with server-clock freshness and unchanged replay. Test saved
+Codex suggestions separately. Require a Founder opt-in for bound choices
+and exclude suggestions from authenticated options and worker prompts. Default writes
 allow Founder or self, never another ordinary actor or a task-pin override.
 Antigravity uses the official standalone CLI/ACP, verified native assets and
 fixed tool-isolated profiles. Qualify parser bounds, protected human login,
@@ -86,7 +88,8 @@ native cancellation and no-inference authentication/model probes locally.
    adapters must prove non-prompting coding approval and tool-disabled text calls.
 5. Add ordered compatibility-tested migrations, never rewrite shipped schemas
    or reset state. Application/schema contract is 2, native message protocol 2,
-   server SQL migration 15, local SQL 1. SQL5 preserves private message bytes,
+   server SQL migration 18, local SQL 1. SQL18 indexes task dependencies and
+   outcome owners. SQL17 indexes maintenance and queued verification by worker. SQL5 preserves private message bytes,
    insertion order, receipts and scoped updates while admitting the exact
    Foundation maintenance mailbox, never an enrolled synthetic agent.
    SQL5 is the existing server-state floor; older and future unsupported
@@ -189,7 +192,24 @@ native cancellation and no-inference authentication/model probes locally.
    Windows adapters remain separate, unimplemented work. Fresh recovery
    uses a new empty sub-StateDir in the same user's HOME and retains old keys/
    all runner state; never invent `--rotate` or rotate during normal retries.
-9. PRs into main run separate Linux/macOS suites. Real packaging only follows
+9. Before preparing or reviewing a release, inspect the actual checkout's
+   `release-policy.json` and follow DEVELOPMENT.md, Release preparation and
+   review. Read `agent-cli release policy --root .`, apply the checklist for
+   your role and validate the candidate with `agent-cli release check --root .
+   --product foundation`. Check the diff and upgrade path. The Foundation
+   release requires a prepared version record and matching generated history.
+   Check every changed capability against every client named in the product
+   policy. Cite test or version evidence, justify exclusions and provide
+   next steps for all gaps. Verify the version-specific assessment against
+   the diff and include unresolved gaps in the review.
+   For each change ID, record interruption after partial effects, replay
+   safety, recovery, scope release and upgrade behavior in the matching
+   reliability assessment. Cite automated fault tests and verify their
+   assertions and passing results on the candidate with `bash scripts/test.sh
+   unit`. A structural release check alone cannot establish test results.
+   Review the published receipt independently of the candidate. Never execute
+   policy text or infer approval from a checklist.
+   PRs into main run separate Linux/macOS suites. Real packaging only follows
    an authorized PR merge into release on the exact source commit. Never push
    directly or force-push to `release`, including through a `HEAD:release`
    refspec. Every change must use a PR with passing required checks before
@@ -204,6 +224,11 @@ native cancellation and no-inference authentication/model probes locally.
    Preserve current authority, recipient autonomy/reasons, linked non-forcing
    insistence and immediate central safety controls. Test queued, not installed,
    upgrade submission plus separately supervised native target receivers.
+   Exercise delegated approval through an offline Founder, server restart,
+   fresh per-worker challenge, overlapping batch, changed mode decision and
+   expired start. Test final source and archive verification, durable
+   timeout, distinct mode revisions and pre-lease recovery with a fresh
+   approval. Keep the shared receiver protocol compatible.
    Test Founder-only `upgrade check/plan/apply/status`, administrator-pinned
    native policies, Foundation-routed typed read-only preflight and optional
    explicit operator recovery. Keep Founder-device/target generations and

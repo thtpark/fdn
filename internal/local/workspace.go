@@ -144,6 +144,68 @@ func (s *State) Workspace(ctx context.Context, ref string) (Binding, error) {
 	return Binding{}, domain.Fail(domain.NotFound, "private workspace binding not found")
 }
 
+// Compare the full binding so a concurrent disable cannot be lost to a timeout
+// update, or restore the old timeout after an operator changed it.
+func (s *State) replaceBinding(ctx context.Context, prior, next Binding) error {
+	before, err := json.Marshal(prior)
+	if err != nil {
+		return err
+	}
+	after, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, "UPDATE bindings SET data=? WHERE id=? AND data=?", after, prior.Ref, before)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return domain.Fail(domain.Conflict, "workspace binding changed; inspect workspace list")
+	}
+	return err
+}
+
+// SetWorkspaceTimeout changes only future invocations on the same owned directory.
+func (s *State) SetWorkspaceTimeout(ctx context.Context, ref string, expected, seconds int) error {
+	if expected < 1 || expected > 86400 || seconds < 1 || seconds > 86400 {
+		return domain.Fail(domain.Invalid, "expected and new workspace limits must be 1–86400 seconds")
+	}
+	slot, err := secure.Acquire(filepath.Join(s.Root, "work.lock"))
+	if err != nil {
+		return err
+	}
+	defer slot.Close()
+	snapshot, err := s.WorkSnapshot(ctx, []string{"maintenance", "session-fence"})
+	if err != nil {
+		return err
+	}
+	if len(snapshot.Journals) != 0 || snapshot.PendingReports != 0 {
+		return domain.Fail(domain.Prerequisite, "pending work or reports prevent workspace timeout changes")
+	}
+	for _, value := range snapshot.Values {
+		var fence struct {
+			Active bool `json:"active"`
+		}
+		if err := json.Unmarshal(value, &fence); err != nil {
+			return err
+		}
+		if fence.Active {
+			return domain.Fail(domain.Prerequisite, "maintenance or session cleanup prevents workspace timeout changes")
+		}
+	}
+	b, err := s.Workspace(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if b.TimeoutSeconds != expected {
+		return domain.Fail(domain.Conflict, "workspace timeout changed; inspect workspace list")
+	}
+	next := b
+	next.TimeoutSeconds = seconds
+	return s.replaceBinding(ctx, b, next)
+}
+
 func (s *State) EnableWorkspace(ctx context.Context, ref string, enabled bool) error {
 	items, err := s.Bindings(ctx)
 	if err != nil {
@@ -151,13 +213,9 @@ func (s *State) EnableWorkspace(ctx context.Context, ref string, enabled bool) e
 	}
 	for _, b := range items {
 		if b.Ref == ref {
-			b.Enabled = enabled
-			data, err := json.Marshal(b)
-			if err != nil {
-				return err
-			}
-			_, err = s.db.ExecContext(ctx, "UPDATE bindings SET data = ? WHERE id = ?", data, ref)
-			return err
+			next := b
+			next.Enabled = enabled
+			return s.replaceBinding(ctx, b, next)
 		}
 	}
 	return domain.Fail(domain.NotFound, "private workspace binding not found")

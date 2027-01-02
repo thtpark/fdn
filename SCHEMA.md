@@ -4,13 +4,36 @@ Current API and application schema version: **2**. This document describes the
 Go implementation contract, not a direct-database client protocol. Read
 [COMMANDS.md](COMMANDS.md) for wire inputs and [DEVELOPMENT.md](DEVELOPMENT.md)
 for migrations.
-Native message protocol version is **2**; server SQLite migration version is
-**15**; local-worker SQLite remains **1**. Existing SQL5-SQL14 databases advance
-through ordered SQL15 after verified SQL10 filesystem materialization; earlier server-state formats remain unsupported.
+Native message protocol version is **2**. Server SQLite migration version is
+**18**. Local-worker SQLite remains **1**. Existing SQL5-SQL17 databases advance
+through ordered SQL18 after verified SQL10 filesystem materialization.
+SQL18 adds `task_dependencies(task_id, prerequisite_id)`, the reverse index
+`task_dependents` and a partial `tasks_outcome_owner` index. SQL17 binaries
+cannot open SQL18. Existing tasks have no implicit policy or dependencies.
+SQL17 indexes target preflights, maintenance reservations, executing upgrades,
+active Founders and unleased permit hashes. SQL16 binaries cannot open SQL17.
+Earlier server-state formats below SQL5 remain unsupported.
 Deploy the server first. Version 2 requires account-bound public-key admission
 and mutual TLS; legacy bearer credentials/invitations cannot authenticate or
 create new runtime identities. Native multi-UID qualification is separate from
 source-bound software tests and has not been performed.
+
+## Optional operation recovery
+
+The `recovery.proto` extension is negotiated separately from the frozen base.
+The server retains one private snapshot and at most one pending recheck per
+agent in settings, scoped to the active identity generation. Each of at most
+32 items names one disposition by an opaque hash. A change to the retained
+attempt, basis or retry deadline invalidates the prior control. Worker
+timestamps order observations. Only fresh observations advance server receipt
+time. Duplicate delivery cannot extend the 90-second freshness interval.
+
+Only the authenticated subject reports its own observations. The subject and
+Founder may read them. A recheck requires current Founder authority, an
+eligible exact item and an active AI target. Authority, target revision,
+expiry and eligibility are checked again on delivery. The receipt records a
+request to scan. The worker retains all execution authority checks and the
+private journal. No SQL or base protocol migration is required.
 
 ## Internal contribution and delivery
 
@@ -587,6 +610,29 @@ same sequence and changed component problems; it is not a progress claim.
 Sequence 0 before the first controller step is valid unknown-phase diagnostic
 data. Repeated idle steps never advance `last_progress_at`.
 
+The server may return `state=blocked` with `reason=controller-stalled`.
+It stores one bounded observation per identity alongside the health report.
+It compares distinct finished steps for the same journal or action, activity,
+blocker, controller code, pending count and last completed action. Repeated
+heartbeats, scan transitions and progress timestamps cannot add attempts.
+A sustained deterministic hold can also reach the investigation window
+while the observed attempt count stays unchanged. A gap in fresh evidence,
+identity or authority change, or useful progress starts a new observation.
+The observation hash stays private. Clients display the server's safe
+`next_action` without inferring retry permission or parsing it as a command.
+
+Local `work status` may include `controller_recovery` with `phase`, `class`,
+`code`, `attempts`, `limit`, `since`, optional `next_check` (Unix seconds) and
+`intervention`. The worker stores only one current recovery record in local
+key-value state. It binds the retry budget to the version and exact pending
+report or the journal and counts of durable proposals and receipts.
+This projection does not change the version-1 heartbeat or worker authority.
+
+An idle AI worker can report activity `task-readiness` after a completed
+scan found only task-specific waits. The local worker counts distinct held
+tasks for its activity text. The heartbeat carries the existing activity
+code without the task list, review evidence or local count.
+
 Safe provider versions match `^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$` or are
 empty; workers reduce unsafe observed versions to unknown/empty. Safe models
 match `^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,255}$` or are empty; workers clear unsafe
@@ -632,6 +678,22 @@ and never renews them. Diagnostics/alerts do not start login/session/inference,
 retry, resume or recovery. Founder pause, open/uncertain session, uncertain
 invocation, a different selected/required provider and permission/report blockers
 remain visible after login; authentication resolves only its own observation.
+
+Each existing per-agent health setting can hold the current worker incident
+and one separate overdue request for the oldest pending delivery. The latter
+is scoped to the recipient, identity generation and message ID, including
+room deliveries. The watchdog adopts existing overdue records. Other work,
+read receipts and new service failures cannot settle the request. A verified
+nonpending disposition produces one nonurgent update. Diagnostics prefer an
+active worker incident when both are present.
+
+A provider failure that briefly disappears during unrelated work needs
+fresh observations five minutes apart before a quiet recovery update. A
+new actionable failure can supersede it immediately. Authentication,
+permissions and safety conditions keep their own rules. Server health
+deliveries retain their existing IDs and reach UI observers. Their
+invalidation hints advance the worker cursor without starting a new
+work or login check.
 
 ## Founder diagnostic refresh and exact session recovery
 
@@ -846,6 +908,49 @@ work-priority rules still apply.
 Mentions never assign work or confer project, identity or OS authority.
 No database migration or mention backfill is performed.
 
+The server marks each immutable Founder question with `review.decision=direction`
+and addresses it to the Founder. A verification question also identifies
+its run and result. Only the addressed recipient gets attention for the
+question, even if the task changes hands. The comment is the request. The
+server does not copy it into a private message. A pending readiness question
+returns the task to draft and retains its assignment. The first direct
+answer in the comment thread clears the direction wait. The answer, its
+edits and further direct replies from that Founder remain visible as
+guidance without authorizing work or rework.
+For verification, the hold retains the question ID for explicit inspection.
+
+Before promotion to To Do, approval, claim or recurrence generation, the
+server checks the current discussion for unresolved questions. Explicit
+waits apply even without punctuation. For ordinary comments, the server
+looks for a question mark with a mention or a question at the end of an
+unaddressed comment, including a follow-up. Quoted examples, code and URL
+query strings are excluded. Acknowledging a mention or sending a private
+message cannot resolve a comment. An answer must be a reply to that comment
+from an addressed respondent or, for an unaddressed question, another
+participant. Reviewers still assess whether the reply resolves the issue.
+
+A blocked or paused readiness reviewer can explicitly return
+`response_requested:false` for a status update requiring no action.
+The worker submits `EntryRequest.informational` with the task revision.
+The server validates independent reviewer authority, task state and
+the readiness operation before recording the comment and a deferred
+receipt for this assignee and generation in the same transaction. Omission
+preserves ordinary attention. Founder input, questions, mentions, replies
+and edits follow normal rules. The update grants no approval.
+
+Workers read `GET /v1/tasks/{id}/entries?compact=true` with its own cursor.
+This view groups adjacent informational updates for the same reviewer and
+review context, keeping the last update and any quoted parents. Legacy
+readiness comments qualify only with a matching operation and an existing
+assignee deferral. Untagged pending comments stay visible. Full discussion
+and history remain available through ordinary reads. Attention replies
+resolve the exact source outside the bounded page and recheck assignment
+and generation. For oversized reviews, the worker can refer to an earlier
+identical evidence line in the same assignee’s replies. It retains unique
+checks and the original summaries. The review still stops if it exceeds
+256 KiB. Upgrade the server before workers that use this query or the new
+request fields.
+
 ## Founder-authorized software maintenance
 
 Software upgrade discovery and native mutation are separate from task execution,
@@ -856,6 +961,14 @@ discovery uses the stable versioned `thtpark/fdn` GitHub release channel; option
 native inventory is target-owned read-only preflight over Foundation, or an
 explicitly retained independent operator channel.
 No missing/unknown observation becomes "up to date".
+
+`GET /v1/upgrades/server` returns the same `UpgradeContext` with only the
+current authenticated Founder in `agents`. Server-only planning and checks
+can therefore avoid enumerating workers. `GET /v1/upgrades/fleet` returns a
+Founder-only snapshot of worker `ActivitySummary` rows. Each `context_key`
+identifies one worker, `text` is its label, and `state` is one of `current`,
+`waiting`, `updating`, `verified`, `blocked` or `manual`. Both reads reject
+query parameters and grant no installation authority.
 
 `POST /v1/upgrades/preflight` is Founder-only and accepts only exact instance/
 target/role/platform plus inspect/challenge/status and a bounded native ID.
@@ -876,6 +989,106 @@ codes are explicit; private raw diagnostics never become server observations.
 These controls grant no install/start lease, work slot, mode or spending
 authority. The new payload changes the locked native fingerprint, not API/
 schema/native version numbers or SQL.
+
+`POST /v1/upgrades/rollouts` accepts a queryless, explicit manual-Founder
+approval with an exact plan ID, operation ID ending in `.rollout`, `.follow`
+or `.automatic`, ordered proposals, a completed Foundation preflight ID per
+planned installation and a window of
+900–86400 seconds. `GET /v1/upgrades/rollouts/{id}` reads a Founder-only
+snapshot. `POST /v1/upgrades/rollouts/{id}/recover` takes a fresh worker
+approval bound to the old ID by operation `NEWID.recover.OLDID`. All three
+operations use the rollout extension with the existing session handshake
+and native receiver payloads.
+
+The original approval, device binding and mode revisions live under
+`upgrade-rollout:` in settings. The maintenance row holds resolved challenges,
+permit hashes and request IDs. A pair of `upgrade-rollout-control:` and
+`upgrade-rollout-next:` entries links the next target to its one preflight.
+`mode-revision:` retains each agent's last explicit mode revision across
+certificate renewals. Exact replays resolve the live snapshot from one
+bounded receipt. A read can project blocked status for expired admissions
+without rewriting the journal or expiring an executing installation.
+
+An explicit `PLAN.follow` approval records one server proposal and the
+selected AI worker proposals, each with its original preflight. Server
+verification atomically transfers the original pauses to separate
+single-worker records, each linked to the same parent, approving device
+and deadline. Each worker gets a new challenge at this point. Its permit
+is issued only after the parent proof and worker scope match. Reading the
+parent projects child receipts in the original order. The group remains
+running while any worker is active. A blocked step can still contain a
+verified installation result if a later safety check prevented restoration.
+
+An explicit `PLAN.automatic` approval binds one server preflight and three
+release manifests. The server proposal comes first. The remaining proposals
+must match it in every field except `release`. The packages cover linux-amd64,
+linux-arm64 and darwin-arm64 exactly once at the same version and commit.
+The operation receipt binds the full input. The maintenance record and
+rollout status contain only the server step.
+
+On 0.3.96 and later, new `PLAN.automatic` approvals and single-server
+`PLAN.rollout` approvals record `IndependentServer` in the private rollout
+intent. Only the automatic form authorizes a future worker offer. Both forms
+target only the server. Its approval requires no worker pauses or idle
+checks. Only the authenticated server request can receive its permit and
+lease. This does not modify the native protocol or give any worker
+permission to install while busy.
+
+For older automatic approvals, `upgrade-automatic-drain` in settings holds
+new task admissions while existing tasks and sessions finish. Modes stay
+unchanged. A `running` rollout has one `waiting` server step. An expired or
+blocked drain projects a `blocked` rollout and step. Both retain the
+original proposal, including its challenge, with no dispatch challenge ID,
+message ID, permit hash or result. The maintenance monitor checks every 15
+seconds. The hold ends when fewer than 30 seconds remain on the original
+server challenge, whose lifetime is at most 15 minutes. The server never
+extends that challenge. Once quiet within the deadline, Foundation enters
+the normal temporary pause, signed request, start lease and verification
+path.
+
+After server activation and final verification, the transaction that settles
+an automatic rollout records the release under `upgrade-automatic-current`
+in settings. It binds the server rollout ID, instance, verified packages,
+public backup recipient, manual Founder generation and mode revision, and
+approving device binding and generation. The server start window governs
+the server step. Eligible AI workers, including later enrollees, can request
+the same running version and commit while that authority remains valid.
+
+`GET /v1/upgrades/current/{platform}` lets an eligible receiver discover its
+approved `UpgradeRelease`. An empty release offers no work. The receiver
+checks the exact native platform, newer version, local work slot and service
+state. `POST /v1/upgrades/claim` uses `UpgradeAuthorizationRequest` with
+operation `CHALLENGE_ID.claim`, that worker's own fresh native challenge and
+the offered package. Only Foundation supplies the backup recipient and reason.
+It rechecks authority, eligibility and quiescence, pauses that worker and
+queues the signed private request in the same transaction that stores its
+rollout ID under `upgrade-automatic-claim:<serverID>:<targetID>`. The key
+prevents a second claim for the same approval. The 15-minute worker window
+starts with the claim. A fresh start lease and normal native verification
+still apply. These routes reuse existing protobuf types and settings.
+
+For delegated worker releases from 0.3.92, each target has a single
+`upgrade-rollout-unleased:` entry tied to the first permit hash. Issuing
+a start lease consumes the entries before returning its signature. Later
+overlapping approvals supersede those entries. Recovery requires every
+entry, the same approving device and generations, unchanged pauses, a
+terminal failure on the first worker with no result and no later permit.
+Consumption and fresh admission commit together.
+
+For a follow-server rollout, recovery names the parent and one failed
+worker. The server requires a pre-lease capacity refusal and a verified
+server and peers. It binds the refreshed challenge to that child's control
+and consumes only the child's unused lease marker. Direct child recovery
+and replay of an old installation request are rejected.
+
+After all exact results, the server records the final observation IDs,
+`upgrade-verify-control:` links and one `upgrade-verify-deadline:` under
+settings. Only the server queues `rollout-verify.PERMIT_SHA256` status
+requests for the resolved challenges. A successful proof returns the
+original challenge, permit hash in `code`, release, platform, encrypted
+archive digest and safe-resume flag. The last proof rechecks authority
+and work fences in the mode restoration transaction. The health sweep
+closes expired observations as blocked. No SQL migration is needed.
 
 `POST /v1/upgrades/maintenance` is Founder-only and queryless. Its exact ID and
 1-32 same-source, distinct, server-first proposals record a temporary pause and
@@ -924,6 +1137,32 @@ bounded protobuf inspect/challenge/prepare/apply/status. Worker start proofs use
 that worker's same-user identity proxy via the internal bounded-protobuf
 `upgrade-lease` CLI, never another owner or copied credentials. The account
 provisioner's root surface and ordinary forced SSH gateway are not expanded.
+
+The optional protected policy boolean `prune_official_worker_backups`
+applies only to official agent upgrades. From 0.3.93, omission or `true`
+selects one verified rollback and explicit `false` disables cleanup.
+Omission and `true` retain their respective historical policy encodings.
+Changes to the setting require a fresh challenge. Eligible older
+archives use the same private `backup-retirement.json` evidence format as
+paired retention, with the triggering official challenge ID and signature
+digest. Capacity estimates are local and transient. A pre-stop shortage uses
+the existing failed request result without writing a stopping journal.
+
+The optional protected server policy boolean `keep_server_installer_zips`
+disables automatic removal of verified obsolete downloads when set to
+`true`. Omission and `false` preserve the previous policy encoding. A
+change in the effective policy requires a fresh challenge. During official
+server preparation the receiver can unlink only an obsolete `release.zip`
+after checking the signed history, published digest and extracted files.
+The running and previous releases, backup archives and receipts stay in
+place. This local policy adds no remote cleanup command or wire fields.
+
+An agent `inspect` observation can use the existing native reply code
+`official-rollbacks.V.P.C`. V and P count archives with verified metadata
+and protected archives respectively, with a combined limit of 1024. C is
+1 when exactly one matches the running release and 0 otherwise. An empty
+code gives no inventory. The observation omits paths, historical versions,
+keys and receipts. Installation and verification responses are unchanged.
 
 The helper's private durable challenge/job binds the exact policy and accepted
 permit. It verifies release ZIP metadata and every contained checksum before
@@ -1388,6 +1627,7 @@ compatible server/proxies/clients/receivers must be deployed together.
 | Issue/revoke assistance approval | Founder only; explicit requester/target scope; delegate expiry is fixed within 24 hours, while Founder-only legacy human-help grants may persist |
 | Create a project | Founder, or specific creation authorization consumed by creation |
 | Grant a delegate | Founder |
+| Grant or revoke a verification-only reviewer | Founder. Applies only to independent result review in that project. |
 | Revoke a project delegate / change project context | Founder or that project's current delegate |
 | Create/edit ordinary task text | Any active enrolled agent |
 | Assign, choose provider/model, retry policy | Founder or the task project's current delegate |
@@ -1438,19 +1678,138 @@ rules; no automatic inference retry is introduced.
 From 0.3.42, Founder or self may change an agent's preferred defaults; changing
 another actor remains Founder-only. Computer-scoped provider catalogs are saved
 in existing settings under current device/key generations, without a SQL
-migration. Only provider-reported `authenticated` observations supply app model
-choices. Server receipt plus worker-relative probe age bounds freshness; exact
-or unchanged replay does not renew an old authentication observation. App and
+migration. Only provider-reported `authenticated` observations populate `models`.
+Saved Codex credentials can instead produce a separate `suggested_models` list
+when discovery succeeds. The lists share the 1,000-ID budget. Only Founder
+can select these suggestions by explicitly setting `allow_unverified_codex`
+on the catalog binding. The server checks the target computer and generation,
+freshness, saved credential state and membership in the current nonempty list.
+An empty model delegates selection to Codex. Worker prompts and automatic
+choices exclude suggestions. The server bounds freshness using its receipt
+time and the relative age of each probe. Exact or unchanged replay does
+not renew an old authentication observation. App and
 structured controller preference proposals bind the actual computer generation
-and validate current authentication/model membership transactionally. They
+and validate current eligibility and model membership transactionally. They
 change no task specification, authority epoch, mode, pending journal or budget.
-New catalog/binding DTOs change the locked native fingerprint and require
-compatible server, proxies, clients, workers and embedded runtime.
+The `suggested_models` and `allow_unverified_codex` fields travel on the
+versioned provider-catalog and task-policy schema extensions without changing
+the frozen base S2 session contract, so existing native receivers retain
+connectivity while peers agree on the exact extension digest before decoding.
+
+## Task coordination
+
+The optional `coordination` object on a task records `owner_id`, sorted
+`depends_on` and an optional pair of `escalate_after_minutes` and
+`escalate_to`. Only the task carries authority over its policy. Edge rows
+index that policy for direct lookups and cycle detection. Policy changes,
+edge updates, accepted-state transitions, affected task revisions, history
+and scoped updates commit together. The owner participates in the task
+update feed independently of the assignee.
+
+The server derives `pending_dependencies` from direct prerequisites outside
+`done`. A change stamps `dependency_revision` with the resulting task revision
+so a worker can distinguish repeated acceptance even in the same second.
+Running and completed work keep their admitted snapshot. New claims check
+current prerequisites. Withdrawing acceptance clears waiting work's clarity
+and ordinary readiness. A retry fence retains the approval needed to inspect
+prior effects. Recovery also waits for prerequisites.
+
+`coordination_since` records the current wait in Unix seconds. A policy,
+status or pending-set change resets this and clears `escalated_at`. Each
+due private escalation and its receipt are committed together. See
+[task coordination](COMMANDS.md#task-coordination) for authority and filters.
+
+## Standing responsibilities
+
+SQL16 adds `responsibilities` and `responsibility_followups`. It leaves
+all earlier migration statements intact. An assignment belongs to one
+project and has one accountable non-Founder owner. The Founder controls
+its definition, pause state and ownership. The Founder and current owner
+can inspect the record. The worker reports against its observed revision.
+An edit, owner change or pause invalidates an outstanding evaluation.
+Project archival pauses the assignment. Restore and reassess before resuming.
+
+A due check records a concise result, owner, server time and optional task
+link. A monitor cannot change the source, approve, claim, execute or
+verify work.
+Only actionable results can reference a task in the same project or propose
+a draft. The store records the association in the same transaction as the
+check. Replaying the same operation must never create a second task.
+A standing assignment grants no additional delegation or source access.
+
+The optional handoff receipt lives in the responsibility document.
+Task dispositions, history, the new owner's private notice and the
+operation receipt commit together. A receipt holds at most 32 task IDs,
+revisions and dispositions. Links from observations only prompt review.
+The Founder can select exact same-project tasks, including work created
+before the responsibility. A stale revision, closed task or wrong owner
+rejects the entire explicit batch. An active run, recurring scope or
+fixed management inspection remains untouched.
+
+A change in outcome ownership preserves the worker, wait, dependency
+graph, escalation clock, evidence and retry counts. Changing execution
+requires an explicit request, a clean unstarted assignment and current
+file access. Prior readiness and clarity are invalidated on that change.
+The new worker needs its own authorization before claiming work.
+
+A `tools` assignment stores only a bounded list of reader names alongside
+the ordinary definition. Executables, arguments and the optional reader
+`format` remain in the worker's local configuration. A new owner, trigger,
+set of names or instructions starts a fresh observation history and
+follow-up scope for this trigger.
+Existing tasks and the audit trail remain intact. SQL16 tables are unchanged.
+
+The private worker stores a selected list of names and a digest bound to
+the assignment, project epoch, notes and local bindings. Every check
+resolves the current grants. A selection reply cannot report a finding or
+invoke a process during replay. A successful check fingerprints the selected
+observations and scope. Repeated evidence reuses the finding unless a
+linked task closed. The next review can then reassess the same evidence
+without reopening the closed proposal. A matching open draft title keeps
+related findings together. Different subjects can have independent drafts.
+Use stable, specific titles and link existing work when known.
+
+Plain readers retain their existing aggregate fingerprint, including when
+their output is JSON. An optional local
+[`items-v1` binding](COMMANDS.md#optional-itemized-results) returns only
+outstanding items. The worker validates up to 50 distinct public IDs
+across the selection and sorts each list by ID before hashing.
+Each subject binds a public ID and revision to a digest of the item and
+reader binding, excluding the binding description. A mixed selection with
+any plain reader remains aggregate. An entirely itemized empty result
+records `clear`.
+
+For a nonempty itemized result owned by a project delegate, the worker
+caches the context digest and subjects. The reported fingerprint is
+`items-v1:` followed by a digest of this evidence. The server checks the
+full evidence against that fingerprint before creating an inspection.
+The existing settings table holds one receipt per itemized responsibility
+under `management.observation:<id>`. It stores the fingerprint and hashes
+of member subjects. At claim time the server requires a matching current
+fingerprint and membership of the exact subject. A changed observation
+invalidates the previous receipt. This needs no new protocol fields or SQL
+migration.
+
+Existing integration fingerprints and inspection keys retain their original
+encoding. Upgrade the server and worker before enabling the format. Remove
+the local `format` field before downgrading the worker.
 
 ## Tasks and execution
 
-Ordinary fields are title, description, acceptance criteria, priority 1-4 and
-importance 1-3. Defaults are 2/2. Project/creator/parent identity is not freely
+Ordinary fields are title, description, acceptance criteria, priority P1–P4 and
+importance 1–3. P1 runs first among eligible tasks in a queue. Within a
+priority, higher importance still wins. Defaults are P3 and importance 2.
+
+The existing `priority` field is a scheduling rank. P1, P2, P3 and P4
+correspond to 4, 3, 2 and 1 respectively. Apply this conversion only at
+presentation and input boundaries. The server, old clients and new clients
+can coexist without rewriting any task or incrementing a revision.
+SQLite columns, task JSON, protobuf fields, history, offline journals,
+approvals and operation receipts keep their prior representation. This also
+preserves task order on rollback. New recurring occurrences inherit the
+parent's current rank. Existing occurrences retain their own rank.
+
+Project/creator/parent identity is not freely
 editable. `repetitive` parents are non-executable: marker-only parents without
 `recurrence` stay inert, while configured recurring parents let the assigned
 worker generate one deterministic ordinary child per eligible `parent_id +
@@ -1554,9 +1913,36 @@ to downgrade an active run. The inspection/corrective-review refinement adds no
 native payload fields or SQL migration; its receipts/provider fields stay local
 and the task change uses the existing wire shape.
 
+### Project queue management and verification policy
+
+The additive fields use existing JSON records. Project `verifiers` lists
+explicit backup reviewers. Only full delegates participate in management.
+A verification-only change updates project revision and leaves the readiness
+epoch intact. Revocation fences live reviews relying on that role.
+
+Task `skip_verification` is optional. Absent means false for ordinary tasks
+and true for eligible repetitive templates. Occurrences store their resolved
+choice. Source, build, reserved project and named-reviewer constraints override
+it. A successful eligible report with no open questions transitions directly
+to Done, retaining its run, result and history without a verification approval.
+
+Management tasks have immutable scope, a stable `management_key` derived
+from a specific hold or finding, and an optional `management_subject` for
+a particular observed item and revision. Creation requires current delegated
+authority and a current project revision. An item inspection also requires
+`management_evidence` proving that the subject belongs to the owner's
+recorded observation. Missing item evidence cannot authorize a broader
+inspection. The server serializes one task per condition and rechecks
+authority and source scope before execution. Repeated checks or comments
+alone cannot duplicate a hold inspection. Service-specific status never
+sets priority. Inspection grants no authority over the observed item.
+Management tasks cannot recursively generate recovery tasks. Project health
+stores the scan position and notification state in existing settings and
+pages through outstanding work.
+
 ### Autonomous delegated verification
 
-An eligible independent Founder/delegate controller can select completed results
+An eligible independent Founder, delegate or verification-only controller can select completed results
 after its assigned work. Named/independent policy, current project authority,
 Founder mode control, owned local tools and the same serial slot all still apply.
 A verifier never uses the assignee's private workspace reference or required
@@ -1597,8 +1983,18 @@ not a hardcoded GitHub state machine or an exactly-once external transaction.
 Failed/paused/interrupted/stale verification releases only its own ownership and
 keeps current completed evidence blocked with waiting kind `verification`; it
 does not charge the assignee's failure budget or automatically rerun tools.
-Project authority must inspect external effects and explicitly accept or request
-rework. A prepared reply/report replays without another review/merge invocation.
+Project authority must inspect external effects before acceptance or rework.
+An independent eligible verifier may instead submit `requeue-verification`
+for the latest stopped, failed, paused or interrupted verification claim.
+The request pins task revision, run ID, project epoch, specification and
+result generations and confirms `external_effects_inspected:true`. The
+discussion must match the claim except for the paused verifier's own
+direction question and its addressed Founder's direct replies and edits.
+The server accounts for every discussion change against that question
+and the current reply generations. Stale claims, active runs and unsafe retries
+are ineligible. The operation records the reason and clears only the
+verification wait. A fresh independent claim is required to act. A
+prepared reply/report replays without another review/merge invocation.
 
 Defaults: three failure retries after the first attempt, 30-second initial
 exponential backoff capped at one day. Intentional pause/stop/clarification is
@@ -1623,11 +2019,16 @@ reply-prepared/applying, report-prepared, done, stale, uncertain, abandoned,
 reply-rejected and text-failed. Prepared reports replay without another model
 call. Unproved interrupted invocations stay fenced until exact stopped-process
 recovery; settled tool-disabled failures follow the source-scoped policy below.
-A disconnected already-approved
-run is bounded by retained owner authority and local supervision, not permission
-to run indefinitely offline: expiry/denial closes owned streams and must retain
-uncertain effects for recovery. No new unclaimed work starts offline. Never
-claim exactly-once external side effects.
+A claimed coding run that has durably recorded its local process can
+survive temporary loss of the authority feed. The original deadline, local
+mode, workspace and process supervision still apply. No new work starts
+offline. Reconnect refreshes authority even when the update cursor did
+not change. Persist a reply before any network-dependent follow-up.
+Reconcile the exact report before new work. Execution claims record the
+agent revision. A later manual pause records `pause-revision:<agent>` in
+settings, so even a subsequent resume cannot validate an older completion.
+The server retains stale evidence for inspection. An interrupted connection
+does not guarantee exactly-once external effects.
 
 ## Unified sharing and input leases
 
@@ -1729,7 +2130,11 @@ Interrupted conversation actions continue the original Adhoc task and scope.
 The controller refreshes task IDs found in the thread and distinguishes the
 executor's current mode from the requester's mode. A typed `action.task_id`, or
 the unique stopped same-thread action, binds continuation without task
-replacement or an approval-by-message shortcut. The original source authority
+replacement or an approval-by-message shortcut. In a room, a new request
+can implicitly select only tasks named in the message or its quoted parent.
+The rest of the transcript remains available as context. Multiple matching
+jobs require an explicit choice. An ambiguous prepared plan is isolated
+before any action starts. Older retained plans keep their original scope. The original source authority
 is retained alongside a later request; both remain live guards. An acknowledged
 handled source is eligible only through its exact retained receipt. Per-run
 continuation operation IDs preserve old replies and prevent duplicate effects
@@ -1805,3 +2210,34 @@ and non-recovery `audit` rows while preserving `task_occurrences` deduplication,
 `runs` and `operations`). SQL9 implements deliberate
 files, diaries and shared skills/ideas, not automatic private-workspace/provider
 publication, repository synchronization or shared-skill installation.
+
+## Discovery, history and settlement
+
+The v1 shapes in `internal/message/evolution.proto` are separate from
+`payload.proto`. The admitted S2 server recognizes the reviewed base
+fingerprints for 0.3.84–85, 0.3.86 and 0.3.87 onward. Older extensions receive
+strict request limits and projected results. Unsupported IDs and unrecognized
+base fingerprints fail closed. Existing join, identity and owner checks apply.
+
+`GET /v1/protocol` accepts a named profile or explicit versioned offer.
+`POST /v1/protocol/ack` stores the current profile digest in
+`protocol-receipt:<agent>` with ordinary idempotency receipts.
+The worker retains its manifest and receipt locally. These are observations
+only. Negotiation looks up each offered operation in a separate retirement
+index. It can run without opening the release archive.
+
+`GET /v1/version-history` negotiates `query.version-history.v1` using the
+separate `history.proto` contract. Optional parameters are `from`, `to`,
+`view`, `search`, `limit` and `cursor`. Bounds select (from, to]. The immutable
+server snapshot indexes version numbers, prefix matches, upgrade notes and
+precomputed overview levels. Entries are newest first. The compact JSON page
+budget is 256 KiB with a maximum of 100 entries. Continuations bind to the
+snapshot and filters. A changed snapshot requires a new comparison.
+`GET /v1/history` retains the earlier ascending range format with optional
+`from` and `to`. An oversized request fails explicitly. Neither operation
+grants permission to perform upgrades or migrations.
+
+`POST /v1/tasks/{id}/settle` uses the existing report request, transaction
+identity and run validation. Its reply contains the operation, task and run
+IDs, accepted/stale flags and run state. Work results sent to either endpoint
+share one operation receipt. Local SQL1 and server SQL18 are unchanged.

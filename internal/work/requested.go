@@ -28,6 +28,9 @@ func requestedAction(ctx context.Context, launch Launch) string {
 	if operation, _ := ctx.Value(requestedActionContext{}).(string); operation != "" {
 		return "explicit:" + operation
 	}
+	if r := launch.Responsibility; r != nil {
+		return "responsibility:" + r.ID + ":" + r.Signal
+	}
 	if launch.RoomMessage != nil {
 		rev := int64(1)
 		if launch.RoomDelivery != nil && launch.RoomDelivery.Revision > 0 {
@@ -60,7 +63,7 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 	launches := []Launch{}
 	for index := range tasks {
 		task := &tasks[index]
-		if task.Status != domain.Todo || task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil {
+		if task.Status != domain.Todo || len(task.PendingDependencies) != 0 || task.ArchivedAt != 0 || task.Repetitive || task.ActiveRun != nil {
 			continue
 		}
 		project, err := api.Call[domain.Project](ctx, e.Client, "GET", api.Path("projects", task.ProjectID), nil)
@@ -123,9 +126,22 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 		if err != nil {
 			return err
 		}
+		if pendingDirection(task, item.EntryID) {
+			continue
+		}
+		// A question for the human does not need a provider sign-in.
+		if me.Founder {
+			entry, err := api.Call[domain.Entry](ctx, e.Client, "GET", api.Path("entries", item.EntryID), nil)
+			if err != nil {
+				return err
+			}
+			if founderQuestion(me, task, entry) {
+				continue
+			}
+		}
 		launches = append(launches, Launch{Task: &task, Attention: item})
 	}
-	reviews, err := e.verificationCandidates(ctx, me)
+	reviews, _, err := e.verificationCandidates(ctx, me)
 	if err != nil {
 		return err
 	}
@@ -144,7 +160,7 @@ func (e *Engine) requestedAuthentication(ctx context.Context, c config.Worker, m
 			providers = append(providers, launch.Task.Provider)
 		}
 		for _, name := range providers {
-			if _, _, err := e.selectProvider(actionCtx, c, name, "", launch.Task); err != nil {
+			if _, _, err := e.selectProvider(actionCtx, c, name, "", launch); err != nil {
 				blocked = errors.Join(blocked, err)
 			}
 		}

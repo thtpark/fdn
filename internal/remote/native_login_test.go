@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/thtpark/fdn/internal/config"
 	"github.com/thtpark/fdn/internal/domain"
+	"github.com/thtpark/fdn/internal/provider"
 )
 
 func TestNativeAuthenticationPrefersAdvertisedDeviceFlow(t *testing.T) {
@@ -66,4 +68,30 @@ func TestNativeAuthenticationPrefersAdvertisedDeviceFlow(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProtectedCodexLoginUsesPairedTerminalSelector(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "agent-service")
+	cli := filepath.Join(dir, "agent-cli")
+	cfg := filepath.Join(dir, "agent.json")
+	plan := provider.LoginPlan{Path: "/fixture/codex", Args: []string{"login", "--device-auth"}, OpenAIKey: true}
+	native := func(cfg string) {
+		t.Helper()
+		path, args := authenticationCommand(plan, "codex", cfg, exe)
+		if path != plan.Path || !slices.Equal(args, plan.Args) {
+			t.Fatal("lost native fallback", path, args)
+		}
+	}
+	native(cfg)
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	native("")
+	path, args := authenticationCommand(plan, "codex", cfg, exe)
+	if path != cli || !slices.Equal(args, []string{"--config", cfg, "provider", "login", "--provider", "codex", "--session-admitted"}) {
+		t.Fatal("expected the admitted terminal to select the login method", path, args)
+	}
+	plan.OpenAIKey = false
+	native(cfg)
 }

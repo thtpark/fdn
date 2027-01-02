@@ -30,12 +30,21 @@ func healthSince(report healthReport, eventAt int64) int64 {
 	return max(1, report.ReceivedAt-max(0, report.Health.ObservedAt-eventAt))
 }
 
+// Execution after a decision is tracked by the task. A queued decision
+// requires a response, even when its recipient has already marked it read.
+func workRequest(m domain.Message) bool {
+	return m.Kind == "request" && m.Request != nil && m.Request.Action.Kind == "work"
+}
+
+const pendingReplySQL = `state='pending' AND json_extract(data,'$.response_requested')=1 AND
+(json_extract(data,'$.kind')='direct' OR (json_extract(data,'$.kind')='request' AND
+ json_extract(data,'$.request.action.kind')='work' AND json_extract(data,'$.request.state')='queued'))`
+
 func pendingHealthReplies(ctx context.Context, q queryer, agent string) (int, int64, error) {
 	var msgCount, roomCount int
 	var msgOldest, roomOldest sql.NullInt64
 	if err := q.QueryRowContext(ctx, `SELECT count(*), min(json_extract(data,'$.created_at')) FROM messages
-WHERE recipient_id=? AND state='pending' AND json_extract(data,'$.kind')='direct'
-AND json_extract(data,'$.response_requested')=1`, agent).Scan(&msgCount, &msgOldest); err != nil {
+WHERE recipient_id=? AND `+pendingReplySQL, agent).Scan(&msgCount, &msgOldest); err != nil {
 		return 0, 0, err
 	}
 	if err := q.QueryRowContext(ctx, `SELECT count(*), min(m.created_at) FROM room_deliveries d
@@ -53,6 +62,25 @@ WHERE d.agent_id=? AND d.state='pending' AND d.response_requested=1`, agent).Sca
 		oldest = roomOldest.Int64
 	}
 	return total, oldest, nil
+}
+
+func (a healthAssessment) overdueReply(ctx context.Context, q queryer) (healthAssessment, error) {
+	d := &a.diagnostics
+	var messageID string
+	err := q.QueryRowContext(ctx, `SELECT id FROM (
+SELECT id, json_extract(data,'$.created_at') AS ts FROM messages WHERE recipient_id=? AND `+pendingReplySQL+`
+UNION ALL
+SELECT d.message_id AS id, m.created_at AS ts FROM room_deliveries d JOIN room_messages m ON m.id=d.message_id
+WHERE d.agent_id=? AND d.state='pending' AND d.response_requested=1
+) ORDER BY ts, id LIMIT 1`, d.AgentID, d.AgentID).Scan(&messageID)
+	if err != nil {
+		return a, err
+	}
+	a.actionKey, a.taskID = "message:"+messageID, ""
+	d.State, d.Reason = "blocked", "reply-overdue"
+	d.NextAction = "The recipient should inspect reply scheduling and retained reports; only authorized actors may intervene, and no reply was verified."
+	a.alert, a.since, a.cause = true, max(1, d.OldestReplyAt), d.Reason
+	return a, nil
 }
 
 func healthScopedTask(ctx context.Context, q queryer, a domain.Agent, h *domain.WorkerHealth) (string, error) {
@@ -243,6 +271,17 @@ func (s *Store) assessHealth(ctx context.Context, q queryer, a domain.Agent, now
 	}
 	assessment.fresh = true
 	h := d.Health
+	if r := report.Controller; r != nil && a.Mode == "ai" && a.Revision == r.Revision && h.Phase == "blocked" && s.controllerStalled(r, report.ReceivedAt) {
+		active, err := s.healthSessionActive(ctx, q, a.ID, now)
+		if err != nil {
+			return assessment, err
+		}
+		if !active {
+			result, _ := set("blocked", "controller-stalled", r.action(s.controllerLimits.Limit(r.Class), h.PendingReports > 0), true, r.Since)
+			result.cause += ":" + r.Signature
+			return result, nil
+		}
+	}
 	problems := append([]domain.HealthProblem{}, h.Problems...)
 	sort.Slice(problems, func(i, j int) bool { return problems[i].Component < problems[j].Component })
 	for _, problem := range problems {
@@ -310,19 +349,7 @@ func (s *Store) assessHealth(ctx context.Context, q queryer, a domain.Agent, now
 	}
 	if d.PendingReplies != 0 {
 		if now-d.OldestReplyAt > domain.HealthReplyWaitSeconds {
-			var messageID string
-			err := q.QueryRowContext(ctx, `SELECT id FROM (
-SELECT id, json_extract(data,'$.created_at') AS ts FROM messages WHERE recipient_id=? AND state='pending'
-AND json_extract(data,'$.kind')='direct' AND json_extract(data,'$.response_requested')=1
-UNION ALL
-SELECT d.message_id AS id, m.created_at AS ts FROM room_deliveries d JOIN room_messages m ON m.id=d.message_id
-WHERE d.agent_id=? AND d.state='pending' AND d.response_requested=1
-) ORDER BY ts, id LIMIT 1`, a.ID, a.ID).Scan(&messageID)
-			if err != nil {
-				return assessment, err
-			}
-			assessment.actionKey, assessment.taskID = "message:"+messageID, ""
-			return set("blocked", "reply-overdue", "The recipient should inspect reply scheduling and retained reports; only authorized actors may intervene, and no reply was verified.", true, d.OldestReplyAt)
+			return assessment.overdueReply(ctx, q)
 		}
 		return set("queued", "reply-queued", "Wait for the recipient's serial controller to schedule the requested reply.", false, d.OldestReplyAt)
 	}
@@ -356,14 +383,25 @@ func (s *Store) AgentDiagnostics(ctx context.Context, actor, target string) (dom
 		return d, err
 	}
 	d.Status = public.Status
-	incident, err := healthSetting[healthEpisode](ctx, tx, healthIncidentKey+target)
+	episodes, err := healthSetting[healthEpisodes](ctx, tx, healthIncidentKey+target)
 	if err != nil {
 		return d, err
 	}
+	incident := episodes.current(assessment)
 	if incident.Incident.ID != "" && incident.Generation == assessment.generation {
 		d.Incident = &incident.Incident
 		if assessment.authoritative || incident.Incident.State == "resolved" {
 			d.Incident.NextAction = d.NextAction
+		}
+	}
+	// Keep the safety alert and its observed transition visible. A stalled
+	// queue is an additional diagnosis, never a substitute for a live fence.
+	if w := episodes.Work; w != nil && w.Incident.ID != "" && w.Generation == assessment.generation &&
+		watchingWork(agent, assessment) && d.Health.LastActionAt <= w.LastActionAt &&
+		(d.Incident == nil || d.Incident.State == "resolved" && d.Incident.ResolvedAt < d.ReceivedAt) {
+		d.Incident = &w.Incident
+		if d.State == "healthy" || d.State == "queued" || d.Reason == "work-prerequisite" || d.Reason == "controller-error" {
+			d.State, d.Reason, d.NextAction = "blocked", w.Incident.Kind, w.Incident.NextAction
 		}
 	}
 	if d.Health != nil && actor != target {
@@ -428,8 +466,28 @@ func (s *Store) MessageDiagnostics(ctx context.Context, actor, id string) (domai
 		d.State, d.Stage, d.Reason, d.NextAction = state, stage, reason, next
 		return d, nil
 	}
-	if !m.ResponseRequest || m.Kind != "direct" {
+	if !m.ResponseRequest || m.Kind != "direct" && !workRequest(m) {
 		return set("not-requested", "receipt", "no-automatic-response-requested", "No automatic AI reply is requested by this message.")
+	}
+	if workRequest(m) {
+		switch state := m.Request.State; state {
+		case "queued":
+			if err := s.messageActionCurrent(ctx, tx, m, "accepted"); err != nil {
+				fault := domain.AsFault(err)
+				switch fault.Code {
+				case domain.Prerequisite:
+					return set("blocked", "request", "request-prerequisite", fault.Message)
+				case domain.NotFound, domain.Denied, domain.Conflict:
+					return set("blocked", "request", "request-changed", "The request scope changed. Review current authority and the linked task before a new request.")
+				default:
+					return d, err
+				}
+			}
+		case "accepted", "executing":
+			return set(state, "request", "request-"+state, "Check the task and the recipient's next update for an actual result.")
+		default:
+			return set("handled", "request", "request-"+state, "Read the recipient's recorded decision in the request thread.")
+		}
 	}
 	if m.State == "handled" {
 		return set("handled", "receipt", "handled-receipt-only", "A handled receipt is not proof of a verified AI reply; inspect any reply as a message party.")

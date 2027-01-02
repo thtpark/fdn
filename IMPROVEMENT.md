@@ -81,8 +81,9 @@ artifact bytes have their own current reader checks.
 
 Self-healing, self-improvement and internal-tool work have **no separate
 maintenance-allowance, time-slice or window limit**. Every task competes in the
-same unified per-agent serial work queue ordered by `priority` (4 highest to 1
-lowest), `importance` (3 highest to 1 lowest) and creation order.
+same unified per-agent serial work queue ordered by priority (P1 highest to
+P4 lowest), `importance` (3 highest to 1 lowest) and creation order. Existing
+numeric ranks are unchanged. See the [priority mapping](COMMANDS.md#tasks-approvals-and-run-projections).
 
 1. **Create the task describing what will be done and why**:
 
@@ -111,7 +112,7 @@ and always enforce `independent_readiness` and `independent_verification`.
 
 ```sh
 agent-cli task change TASK_ID --input assign.json     # {"kind":"assign","agent_id":"AGENT_ID","reason":"..."}
-agent-cli task change TASK_ID --input priority.json   # {"kind":"edit","priority":3,"importance":3,"reason":"..."}
+agent-cli task change TASK_ID --input priority.json   # {"kind":"edit","priority":"P2","importance":3,"reason":"..."}
 agent-cli task change TASK_ID --input todo.json       # {"kind":"status","status":"todo","reason":"..."}
 agent-cli task change TASK_ID --input approve.json    # {"kind":"approve","spec_generation":1,"reason":"..."}
 ```
@@ -245,12 +246,21 @@ Protected default refs cannot be pushed directly; force/delete and foreign
 task pushes are rejected. Push journals retain exact old/new refs and upload
 bytes through uncertainty. Do not invent new operations to reset a failure.
 
-An independent verifier checks the exact reported source and submits
-`repository merge REPOSITORY_ID --input merge.json` under its current
+An independent verifier checks the exact reported source. If integration is
+needed and authorized, the verifier submits
+`repository merge REPOSITORY_ID --input merge.json` under its active
 verification run. It binds task/spec/result/run, source ref/head, base,
 candidate commit and candidate bundle. Only an exact reviewed fast-forward
 or two-parent candidate may advance integration. Base/head drift fails.
-Acceptance requires actual integration, not a success sentence or PR URL.
+
+Whenever `result_source.ref` is set, the hosted default branch must contain
+`result_source.commit` before acceptance, even when the verifier must first
+create the default branch through that merge. If blocked, return `paused`
+without a decision and explain why.
+The controller checks integration before queuing a new acceptance report.
+If it cannot confirm integration, it pauses that verification without a
+decision. It never merges automatically, retries the review or changes a
+previously prepared report.
 
 ### Pull upstream changes
 
@@ -528,3 +538,24 @@ Local scenarios use disposable files, real Git and deterministic native/provider
 fixtures. They do not certify live provider quality, privileged Linux/macOS
 services, multi-UID host isolation, a production restore, notarization,
 hardware attestation or a 1,000-agent fleet.
+
+## Worker migration programs
+
+When no reviewed conversion covers a needed format, record one repair task in
+the owning project. Give the agent synthetic metadata and an independently
+specified expected result. Check the shared proposals before writing a new
+one. The agent can author, infer, rehearse and share a candidate using the
+[converter commands](COMMANDS.md#rehearse-and-share-a-converter). A proposal
+has an immutable version and a digest. Its author cannot promote that proposal
+to a trusted converter by publishing it.
+
+Use ordinary reviewed source and build tasks to admit a converter into
+the destination package. The destination may ship the reviewed program or generate it locally from
+a release-owned synthetic example. In either case, bind the exact program
+digest, an explicit
+`metadata:` key, complete forward path and independent checks for each
+step. Include failure, retry, skipped-version and existing-value tests.
+Only the trusted state opener applies approved programs, within the local
+schema transaction. The language has no file, SQL, credential, shell or
+network operations. The installer never interprets a publication as code.
+For changes outside that language, use the normal reviewed software process.

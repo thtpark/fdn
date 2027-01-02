@@ -61,7 +61,7 @@ func ValidateRelease(release domain.UpgradeRelease) error {
 	}
 	if !sourceCommit.MatchString(release.Commit) || !domain.ValidHash(release.BundleSHA256) ||
 		release.BundleBytes <= 0 || release.BundleBytes > MaxBundleBytes ||
-		(release.Platform != "linux-amd64" && release.Platform != "linux-arm64" && release.Platform != "darwin-arm64") {
+		!domain.ValidUpgradePlatform(release.Platform) {
 		return domain.Fail(domain.Invalid, "invalid bounded release source/platform/checksum")
 	}
 	expected := "https://github.com/" + Repository + "/releases/download/v" + release.Version +
@@ -214,6 +214,42 @@ func ExtractBundle(filename, destination string, release domain.UpgradeRelease) 
 		return nil, err
 	}
 	defer archive.Close()
+	checksums, err := bundleChecksums(&archive.Reader, release)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(destination, 0700); err != nil {
+		return nil, err
+	}
+	for _, file := range archive.File {
+		name := file.Name
+		source, err := file.Open()
+		if err != nil {
+			return nil, err
+		}
+		target, err := os.OpenFile(filepath.Join(destination, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			source.Close()
+			return nil, err
+		}
+		hash := sha256.New()
+		_, copyErr := io.Copy(io.MultiWriter(target, hash), io.LimitReader(source, MaxBundleBytes+1))
+		err = errors.Join(copyErr, source.Close(), target.Close())
+		if err != nil {
+			return nil, err
+		}
+		if hex.EncodeToString(hash.Sum(nil)) != checksums[name] {
+			return nil, domain.Fail(domain.Denied, fmt.Sprintf("native release payload checksum mismatch: %s", name))
+		}
+	}
+	delete(checksums, "SHA256SUMS")
+	return checksums, nil
+}
+
+// The receipt covers all extracted files, including the manifest itself.
+// Cleanup reads the same metadata from a checksum-verified ZIP without
+// staging a second copy on the volume that needs space.
+func bundleChecksums(archive *zip.Reader, release domain.UpgradeRelease) (map[string]string, error) {
 	want := 5
 	if release.Platform == "darwin-arm64" {
 		want = 3
@@ -303,28 +339,6 @@ func ExtractBundle(filename, destination string, release domain.UpgradeRelease) 
 			return nil, domain.Fail(domain.Denied, "release payload names do not match the authorized version/platform")
 		}
 	}
-	if err := os.Mkdir(destination, 0700); err != nil {
-		return nil, err
-	}
-	for name, file := range entries {
-		source, err := file.Open()
-		if err != nil {
-			return nil, err
-		}
-		target, err := os.OpenFile(filepath.Join(destination, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			source.Close()
-			return nil, err
-		}
-		hash := sha256.New()
-		_, copyErr := io.Copy(io.MultiWriter(target, hash), io.LimitReader(source, MaxBundleBytes+1))
-		err = errors.Join(copyErr, source.Close(), target.Close())
-		if err != nil {
-			return nil, err
-		}
-		if name != "SHA256SUMS" && hex.EncodeToString(hash.Sum(nil)) != checksums[name] {
-			return nil, domain.Fail(domain.Denied, fmt.Sprintf("native release payload checksum mismatch: %s", name))
-		}
-	}
+	checksums["SHA256SUMS"] = domain.Hash(string(manifest))
 	return checksums, nil
 }

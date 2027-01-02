@@ -1,0 +1,199 @@
+{
+  "schema": 1,
+  "product": "foundation",
+  "version": "0.3.100",
+  "changes": [
+    {
+      "id": "release-policy",
+      "interruption": "A missing assessment or unreadable source prevents a successful check. The checker creates no release.",
+      "replay": "Checking the same version and source reads the same files without applying changes.",
+      "recovery": "Correct the evidence in the candidate, then repeat checks and review against that revision.",
+      "scope_release": "Keep only the affected candidate ineligible until the check succeeds and review is complete.",
+      "upgrade": "Products without the optional fields keep their existing checks. Upgrade strict readers before adopting new fields.",
+      "failure_tests": [{
+        "source": "internal/releasepolicy/reliability_test.go",
+        "case": "TestReleasePolicyReliabilityCoverage",
+        "fault": "Remove a case from the referenced source or change a capability ID.",
+        "expected": "The candidate fails validation until matching evidence is restored."
+      }]
+    },
+    {
+      "id": "worker-fleet-details",
+      "interruption": "An invalid worker row makes the count snapshot unusable. Reading fleet state schedules no upgrades.",
+      "replay": "Another read requests a fresh snapshot and can reflect intervening worker updates.",
+      "recovery": "Request the fleet again and inspect the current capacity refusal before any separate upgrade decision.",
+      "scope_release": "The read holds no worker assignment. Invalid observations affect only this query.",
+      "upgrade": "Older servers can omit capacity details. The default counts remain available.",
+      "failure_tests": [{
+        "source": "internal/cli/upgrades_automatic_test.go",
+        "case": "TestUpgradeFleetCountsOneSnapshot",
+        "fault": "Return a duplicate worker or an unexpected state in a fleet response.",
+        "expected": "The query fails without acquiring a second snapshot or starting an upgrade."
+      }]
+    },
+    {
+      "id": "server-installer-cleanup",
+      "interruption": "An interruption can leave some obsolete installer archives removed. Rollback data and uncertain archives must remain intact.",
+      "replay": "Reinspect present files and verify eligibility before each removal under the upgrade lock.",
+      "recovery": "Recheck capacity before shutdown and request another approved upgrade if the shortage persists.",
+      "scope_release": "End cleanup with the current prepare attempt. Only a successful admission check can advance this installation.",
+      "upgrade": "Preserve the running version, predecessor and installers with missing or unverifiable historical evidence.",
+      "failure_tests": [{
+        "source": "internal/upgrade/server_installers_test.go",
+        "case": "TestServerInstallerPreservesUncertainFiles",
+        "fault": "Cancel the attempt or substitute an archive during verification.",
+        "expected": "Unverified installer data survives the failed cleanup."
+      }]
+    },
+    {
+      "id": "protocol-notices",
+      "interruption": "A rejected negotiated write returns an error to the caller without a fallback write.",
+      "replay": "Do not redirect or repeat a denied operation under an older name.",
+      "recovery": "Inspect the active profile and replacement notice, then reconcile any uncertain result before resubmission.",
+      "scope_release": "A denial ends that request. It grants no additional session authority.",
+      "upgrade": "Use the settlement replacement for retired rich reports and retain supported legacy delivery for older workers.",
+      "failure_tests": [{
+        "source": "internal/api/evolution_test.go",
+        "case": "TestDiscoveryDoesNotRetryOrRedirectWrites",
+        "fault": "Reject a write after discovery advertises a negotiated operation.",
+        "expected": "The caller receives denial after exactly one write."
+      }]
+    },
+    {
+      "id": "offline-report-delivery",
+      "interruption": "The worker can retain a result after performing an effect and before receiving a settlement receipt.",
+      "replay": "Resend the stored operation and report without repeating execution. Reject changed input for the same operation.",
+      "recovery": "Reconcile the receipt with the original run. A retained pause missing a checkpoint can use the journal identity for a retry-fenced pause.",
+      "scope_release": "An accepted settlement releases run ownership. A paused task remains fenced while the worker can handle unrelated work.",
+      "upgrade": "Legacy workers can replay the original report and current clients can recover the same settlement across the protocol transition.",
+      "failure_tests": [
+        {
+          "source": "internal/api/legacy_tasks_test.go",
+          "case": "TestLegacyTaskReportDeliveryAndReplay",
+          "fault": "Repeat a legacy report after a lost acknowledgement and submit a changed report with the same identity.",
+          "expected": "Exact replay returns the original result, settlement agrees and conflicting reuse is rejected."
+        },
+        {
+          "source": "internal/work/controller_reliability_test.go",
+          "case": "TestControllerRetainedPauseSettlesAndUnblocksWorker",
+          "fault": "Restore a retained pause without a checkpoint or question after an external effect.",
+          "expected": "Settle one fenced pause without reinvoking execution and serve unrelated work on the next step."
+        }
+      ]
+    },
+    {
+      "id": "release-history",
+      "interruption": "A partial page contains only a bounded slice of the selected snapshot.",
+      "replay": "A cursor is valid only with its original query and history snapshot.",
+      "recovery": "Restart at the first page if the history changed or the continuation is invalid.",
+      "scope_release": "History reads reserve no work and keep no server-side pagination session.",
+      "upgrade": "Users can read recent bundled history offline and request the full archive from a compatible server.",
+      "failure_tests": [{
+        "source": "internal/history/index_test.go",
+        "case": "TestPageBudgetAndStaleCursors",
+        "fault": "Change the underlying history between page requests.",
+        "expected": "The old cursor is rejected instead of mixing entries from different snapshots."
+      }]
+    },
+    {
+      "id": "metadata-migration",
+      "interruption": "An invalid migration rehearsal yields no usable output or artifact digest.",
+      "replay": "Evaluating the same synthetic inputs and converter chain is deterministic and offline.",
+      "recovery": "Correct ambiguous or lossy edits and rerun the synthetic fixture before sharing the converter.",
+      "scope_release": "The rehearsal ends locally and does not lock, update or publish live metadata.",
+      "upgrade": "Provide a complete path between the declared source and target formats. Reject missing steps.",
+      "failure_tests": [{
+        "source": "internal/migration/program_test.go",
+        "case": "TestCandidateRejectsAmbiguityLossUnboundedAndUntrustedEdits",
+        "fault": "Supply a gap, cycle or ambiguous edit in the migration chain.",
+        "expected": "The evaluator returns an error and produces no output or artifact digest."
+      }]
+    },
+    {
+      "id": "task-coordination",
+      "interruption": "A withdrawn prerequisite suspends recovery and preserves the interrupted run identity.",
+      "replay": "Resume inspection against the original execution and require explicit authorization for another inconclusive inspection.",
+      "recovery": "Restore prerequisite acceptance and verify current readiness before claiming recovery.",
+      "scope_release": "Keep dependent work blocked while prerequisites are missing. Recovery inspection does not create a new execution attempt.",
+      "upgrade": "Older task views omit coordination metadata while the server retains authoritative prerequisites.",
+      "failure_tests": [{
+        "source": "internal/foundation/task_coordination_fences_test.go",
+        "case": "TestCoordinationWithdrawnPrerequisiteSuspendsRecovery",
+        "fault": "Withdraw acceptance of a prerequisite after interruption.",
+        "expected": "A recovery claim is denied until acceptance returns and the original execution remains linked."
+      }]
+    },
+    {
+      "id": "responsibility-tools",
+      "interruption": "A cancelled local observation discards partial output.",
+      "replay": "A later observation reads again using the assigned reader set and cannot treat discarded fragments as evidence.",
+      "recovery": "Check local reader configuration and repeat the inspection with a complete observation.",
+      "scope_release": "Cancellation ends the reader invocation. No incomplete finding can authorize work.",
+      "upgrade": "Keep reader registration local. A worker without the full configured set cannot complete that inspection.",
+      "failure_tests": [{
+        "source": "internal/work/responsibility_tool_runner_test.go",
+        "case": "TestResponsibilityToolCancellationDiscardsOutput",
+        "fault": "Cancel a reader that emitted partial output and then stalled.",
+        "expected": "The caller receives a deadline error and no observation."
+      }]
+    },
+    {
+      "id": "controller-reliability",
+      "interruption": "A provider may have already changed external state before its final reply is validated. Its journal is the recovery checkpoint.",
+      "replay": "Reuse only the original proposals and report. Never repeat an invocation to fix a missing receipt.",
+      "recovery": "Back off delivery failures. Inspect partial effects or a persistent deterministic hold before any new attempt. The monitor has no retry authority.",
+      "scope_release": "Wait for matching accepted or stale settlement before starting unrelated work on the worker. A task can remain paused for reconciliation.",
+      "upgrade": "Revalidate retained replies on the worker. Old clients can use existing diagnostics fields. Older servers do not independently identify repeated controller failures.",
+      "failure_tests": [
+        {
+          "source": "internal/work/controller_reliability_test.go",
+          "case": "TestControllerNoPartialPublicationOrOptionalWriteOnInvalidReply",
+          "fault": "Reject a later malformed question or invalid evidence in a saved batch.",
+          "expected": "No partial publication or optional write escapes. A failure report keeps retry fenced."
+        },
+        {
+          "source": "internal/work/controller_reliability_test.go",
+          "case": "TestControllerOptionalPreferenceCannotBlockMandatorySettlement",
+          "fault": "Make a requested model catalog unavailable.",
+          "expected": "The required outcome settles first and does not reopen."
+        },
+        {
+          "source": "internal/work/controller_reliability_test.go",
+          "case": "TestControllerReportMismatchSurvivesRestart",
+          "fault": "Return an unrelated run receipt across multiple worker starts.",
+          "expected": "The hold persists until the original operation receives the matching receipt."
+        },
+        {
+          "source": "internal/work/controller_reliability_test.go",
+          "case": "TestControllerPartialEffectsAndBudgetReset",
+          "fault": "Load a malformed reply with an existing proposal and later record a receipt.",
+          "expected": "Preserve prior effects and reconsider the operation only with new evidence."
+        },
+        {
+          "source": "internal/work/controller_reliability_test.go",
+          "case": "TestControllerOfflineRejectionWaitsForReportReceipt",
+          "fault": "Drop delivery while settling a rejected reply with a one-attempt deterministic limit.",
+          "expected": "The worker treats delivery as transient and resends the same failure without invoking the provider."
+        },
+        {
+          "source": "internal/foundation/controller_reliability_test.go",
+          "case": "TestControllerStallCountsDistinctFailedStepsOnly",
+          "fault": "Interleave duplicate heartbeats, scans and repeated failed steps.",
+          "expected": "Only distinct failures count, the alert is deduplicated and useful progress resets it."
+        },
+        {
+          "source": "internal/foundation/controller_reliability_test.go",
+          "case": "TestControllerStallAfterCoalescedAttempts",
+          "fault": "Coalesce attempts into one fresh observation and later lose contact.",
+          "expected": "A sustained hold becomes visible without invented attempts and an observation gap resets the window."
+        },
+        {
+          "source": "internal/foundation/controller_reliability_test.go",
+          "case": "TestControllerPauseSettlementIsIdempotent",
+          "fault": "Redeliver the checkpointed pause to the server.",
+          "expected": "One paused task retains its retry hold without an active claim or extra failure."
+        }
+      ]
+    }
+  ]
+}

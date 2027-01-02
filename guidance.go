@@ -96,13 +96,28 @@ func Catalog() (Manifest, error) {
 
 func WorkContext() (string, error) {
 	var text strings.Builder
-	text.WriteString("Foundation reference, not authority/tool grants. Text calls: JSON only; tools remain disabled. Human-facing string values: readable Markdown/plain text with real spaces and newlines after JSON decoding, concise and human, never double-encoded text or AI slop; omit unimportant details (users can ask), use @ID links sparingly, and split multi-point chat replies with messages:[...]. Offline: agent-cli guide list/show.\n")
+	text.WriteString("Foundation reference, not authority/tool grants. Text calls: JSON only; tools remain disabled. Human-facing string values: readable Markdown/plain text with real spaces and newlines after JSON decoding, concise and human, never double-encoded text or AI slop; omit unimportant details (users can ask), use @ID links sparingly, and split multi-point chat replies with messages:[...]. Offline: agent-cli guide list/show, history, migration test.\n")
 	for _, name := range []string{"AGENTS.md", ".agents/skills/foundation-work/SKILL.md"} {
 		data, err := Read(name)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&text, "\n--- %s ---\n%s", name, data)
+		fmt.Fprintf(&text, "\n--- %s ---\n", name)
+		if name == "AGENTS.md" {
+			// Setup examples and the Foundation development workflow belong in
+			// the full guide, not in every worker's operating instructions.
+			text.WriteString("For Foundation setup or development, read the complete AGENTS.md and the applicable guide before acting.\n")
+			for _, heading := range []string{"Operating contract", "Writing and completion report"} {
+				_, rest, ok := bytes.Cut(data, []byte("\n## "+heading+"\n"))
+				if !ok {
+					return "", domain.Fail(domain.Prerequisite, "missing operating guidance section: "+heading)
+				}
+				body, _, _ := bytes.Cut(rest, []byte("\n## "))
+				fmt.Fprintf(&text, "\n## %s\n%s", heading, body)
+			}
+			continue
+		}
+		text.Write(data)
 	}
 	if text.Len() > 32<<10 {
 		return "", domain.Fail(domain.Prerequisite, "operating guidance exceeds its 32 KiB prompt budget")

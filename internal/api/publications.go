@@ -9,11 +9,11 @@ import (
 
 func publicationRead(r *operationRequest, names ...string) error {
 	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-		return domain.Fail(domain.Invalid, "file and publication reads must be bodyless")
+		return domain.Fail(domain.Invalid, "reads must be bodyless")
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return domain.Fail(domain.Invalid, "invalid file/publication query")
+		return domain.Fail(domain.Invalid, "invalid query")
 	}
 	allowed := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -21,7 +21,7 @@ func publicationRead(r *operationRequest, names ...string) error {
 	}
 	for name, values := range query {
 		if !allowed[name] || len(values) != 1 {
-			return domain.Fail(domain.Invalid, "unsupported or repeated file/publication query field")
+			return domain.Fail(domain.Invalid, "unsupported or repeated query field")
 		}
 	}
 	return nil

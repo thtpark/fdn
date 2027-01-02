@@ -27,8 +27,12 @@ notice/control is durable context, not successful sign-in or permission to start
 login, inference, a session, or another worker.
 
 Foundation 0.3.42 publishes safe computer-generation-bound provider/model
-observations. App options exclude unverified credentials and signed-out/stale
-catalogs. Founder or self may change the agent's shared preferred defaults;
+observations. Signed-out and stale catalogs cannot supply choices. A saved
+Codex login may report separate `suggested_models` to Founder. These IDs
+prove neither access nor spending authorization. Only Founder may explicitly
+choose one of those models or the provider default from a fresh nonempty
+list with `catalog.allow_unverified_codex`. Never use these suggestions for
+automatic selection. Founder or self may change the agent's shared preferred defaults;
 task choices, mode and running calls remain unchanged. A model-choice message
 requests a decision, not authentication or execution approval.
 
@@ -138,12 +142,13 @@ after an upgrade without its exact supported stopped-process recovery.
    attachment still refuses JSON/captured credential UI. Send non-secret references/actions and
    live-session UTC expiry through messaging; protected authentication/permission/
    session kinds have response_requested=false. A message is not a grant or open action.
-8. Prefer headless/device-code authentication when the selected CLI supports
-   it: `codex login --device-auth`, `copilot login --device-code`. Foundation's
-   local provider-login and authentication tmux paths probe that executable's
-   `login --help`, use only its advertised device-flow flag and retain native
-   login if unsupported; never guess flags or substitute token transfer.
-   Copilot retains `--no-auto-update`. A failed capability probe starts no login.
+8. Codex offers account sign-in (Return) or an OpenAI API key (2) when
+   supported. `provider login --provider codex --openai-api-key` opens the
+   hidden prompt directly. Only the human enters a key there. Never request
+   it in messages or arguments. Switching replaces this profile's saved login.
+   API usage is billed separately. Local and protected tmux logins probe
+   `login --help` for supported flags. Older CLIs retain native login.
+   Copilot retains `--no-auto-update`. A failed probe starts no login.
    Device login can require enabling the provider/workspace's device-code
    permission; the human/admin handles that decision, not an automated consent.
    For graphical help, first `screen list`: only actual physical/virtual screens
